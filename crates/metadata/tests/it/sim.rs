@@ -1,0 +1,195 @@
+//! Simulated time and a store of jobs in memory, for tests in which weeks pass.
+
+use std::collections::BTreeMap;
+use std::convert::Infallible;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime};
+
+use media_browser_metadata::*;
+use tokio::sync::watch;
+
+struct Now {
+    time: SystemTime,
+    /// How far time may run.
+    until: SystemTime,
+    /// Whether the lookups wait for something after `until`.
+    is_idle: bool,
+}
+
+/// Time that jumps to whatever is waited for, up to where the test lets it.
+#[derive(Clone)]
+pub struct SimClock(Arc<watch::Sender<Now>>);
+
+impl SimClock {
+    pub fn new() -> Self {
+        let time = SystemTime::UNIX_EPOCH + Duration::from_secs(1_800_000_000);
+        Self(Arc::new(watch::Sender::new(Now {
+            time,
+            until: time,
+            is_idle: false,
+        })))
+    }
+
+    /// Lets time run, until everything that falls within it is done.
+    pub async fn advance(&self, time: Duration) {
+        self.0.send_modify(|now| {
+            now.until = now.until.max(now.time) + time;
+            now.is_idle = false;
+        });
+        let idle = async {
+            self.0
+                .subscribe()
+                .wait_for(|now| now.is_idle)
+                .await
+                .map(|_| ())
+        };
+        tokio::time::timeout(Duration::from_secs(20), idle)
+            .await
+            .expect("the lookups come to rest")
+            .unwrap();
+    }
+}
+
+struct Waiting<'a>(&'a SimClock);
+
+impl Drop for Waiting<'_> {
+    fn drop(&mut self) {
+        self.0.0.send_modify(|now| now.is_idle = false);
+    }
+}
+
+impl Clock for SimClock {
+    fn now(&self) -> SystemTime {
+        self.0.borrow().time
+    }
+
+    async fn sleep_until(&self, time: SystemTime) {
+        let mut changes = self.0.subscribe();
+        let _waiting = Waiting(self);
+        loop {
+            let is_over = {
+                let now = self.0.borrow();
+                // The short pauses between requests are no reason to stop in the middle of a job.
+                time <= now.until.max(now.time + Duration::from_secs(1))
+            };
+            if is_over {
+                self.0.send_modify(|now| now.time = now.time.max(time));
+                tokio::task::yield_now().await;
+                return;
+            }
+            let until = self.0.borrow().until;
+            self.0.send_modify(|now| {
+                now.time = now.time.max(now.until);
+                now.is_idle = true;
+            });
+            changes.wait_for(|now| now.until > until).await.unwrap();
+        }
+    }
+
+    fn random(&self) -> f64 {
+        0.5
+    }
+}
+
+#[derive(Default)]
+struct Kept {
+    jobs: BTreeMap<JobId, Job>,
+    last: JobId,
+    outcomes: Vec<(JobId, Outcome)>,
+}
+
+/// Keeps the jobs, each written and read back as a database would, and what became of them.
+#[derive(Clone, Default)]
+pub struct Jobs(Arc<Mutex<Kept>>);
+
+impl Jobs {
+    pub fn add(&self, work: Work, now: SystemTime) -> JobId {
+        let mut kept = self.0.lock().unwrap();
+        kept.last += 1;
+        let job = Job::new(kept.last, work, now);
+        kept.jobs.insert(job.id, written(&job));
+        job.id
+    }
+
+    pub fn remove(&self, id: JobId) {
+        self.0.lock().unwrap().jobs.remove(&id);
+    }
+
+    pub fn waiting(&self) -> Vec<Job> {
+        self.0.lock().unwrap().jobs.values().cloned().collect()
+    }
+
+    /// What was found so far, by job.
+    pub fn found(&self) -> Vec<(JobId, String)> {
+        let kept = self.0.lock().unwrap();
+        let found = kept
+            .outcomes
+            .iter()
+            .filter_map(|(id, outcome)| match outcome {
+                Outcome::Found(found) => Some((*id, found.entry.title().to_owned())),
+                _ => None,
+            });
+        found.collect()
+    }
+
+    pub fn take_outcomes(&self) -> Vec<(JobId, Outcome)> {
+        std::mem::take(&mut self.0.lock().unwrap().outcomes)
+    }
+}
+
+impl JobStore for Jobs {
+    type Error = Infallible;
+
+    async fn due(
+        &self,
+        source: Source,
+        now: SystemTime,
+        running: &[JobId],
+        limit: usize,
+    ) -> Result<Vec<Job>, Infallible> {
+        let kept = self.0.lock().unwrap();
+        let mut due: Vec<&Job> = kept.jobs.values().collect();
+        due.retain(|job| {
+            job.work.source() == source && job.due <= now && !running.contains(&job.id)
+        });
+        due.sort_by_key(|job| {
+            let is_retry = job.failures + job.misses > 0;
+            (
+                is_retry,
+                if is_retry {
+                    job.id
+                } else {
+                    JobId::MAX - job.id
+                },
+            )
+        });
+        Ok(due.into_iter().take(limit).cloned().collect())
+    }
+
+    async fn next_due(&self, source: Source) -> Result<Option<SystemTime>, Infallible> {
+        let kept = self.0.lock().unwrap();
+        let of_source = kept.jobs.values().filter(|job| job.work.source() == source);
+        Ok(of_source.map(|job| job.due).min())
+    }
+
+    async fn settle(&self, id: JobId, settled: Settled) -> Result<(), Infallible> {
+        let mut kept = self.0.lock().unwrap();
+        let Some(mut job) = kept.jobs.get(&id).cloned() else {
+            return Ok(());
+        };
+        if let Some(next) = settled.next {
+            job.due = next.due;
+            job.failures = next.failures;
+            job.misses = next.misses;
+            kept.jobs.insert(id, written(&job));
+        } else {
+            kept.jobs.remove(&id);
+        }
+        kept.outcomes.push((id, settled.outcome));
+        Ok(())
+    }
+}
+
+fn written(job: &Job) -> Job {
+    serde_json::from_str(&serde_json::to_string(job).unwrap()).unwrap()
+}

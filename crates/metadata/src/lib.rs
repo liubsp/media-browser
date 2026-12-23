@@ -8,6 +8,8 @@ mod clean;
 mod clues;
 mod find;
 mod fit;
+mod jobs;
+mod polite;
 mod provider;
 mod score;
 mod searches;
@@ -16,6 +18,9 @@ mod tmdb;
 
 pub use clues::{Clues, ExternalId, Kind};
 pub use find::{Match, find};
+pub use jobs::{
+    Clock, Job, JobId, JobStore, Lookups, NextTry, Outcome, Settled, Source, SystemClock, Work,
+};
 pub use provider::{
     Candidate, Entry, EntryId, EntryKind, Episode, ErrorKind, Film, PictureId, PictureUse,
     Provider, ProviderError, Query, Season, Series,
