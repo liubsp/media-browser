@@ -14,9 +14,6 @@ use super::probe::Technical;
 use super::store::FileRow;
 use crate::link::MediaId;
 
-/// How long a film that is gone keeps its link, in case it turns up again.
-const REMEMBERED: Duration = Duration::from_secs(30 * 24 * 60 * 60);
-
 /// What is kept of a file, on the disk too.
 #[derive(Clone, Debug)]
 pub struct Record {
@@ -67,7 +64,8 @@ pub struct Finished {
 
 impl Catalogue {
     /// What a scan didn't see is gone, unless it couldn't be read.
-    pub fn finish_scan(&mut self, root: usize, sight: Sight, now: SystemTime) -> Finished {
+    pub fn finish_scan(&mut self, root: usize, sight: Sight, remember: Duration) -> Finished {
+        let now = SystemTime::now();
         let mut done = Finished {
             changed: !std::mem::replace(&mut self.roots[root].available, true),
             ..Finished::default()
@@ -103,7 +101,7 @@ impl Catalogue {
 
         let expired = |gone: &Gone| {
             let age = now.duration_since(gone.since);
-            age.is_ok_and(|age| age > REMEMBERED)
+            age.is_ok_and(|age| age > remember)
         };
         for (id, _) in self.gone.extract_if(|_, gone| expired(gone)) {
             done.forgotten.push(id);

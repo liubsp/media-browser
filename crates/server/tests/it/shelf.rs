@@ -47,7 +47,10 @@ impl Shelf {
     pub fn write(&self, path: &str, content: impl AsRef<[u8]>) {
         let path = self.path(path);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, content).unwrap();
+        // At once, so that a scan never meets half of it.
+        let unfinished = path.with_file_name(".unfinished");
+        std::fs::write(&unfinished, content).unwrap();
+        std::fs::rename(unfinished, path).unwrap();
     }
 
     pub fn set_modified(&self, path: &str, time: SystemTime) {

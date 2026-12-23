@@ -132,7 +132,8 @@ impl Scanner {
         }
         self.look_at_twins(&mut sight);
         let videos = sight.seen.len();
-        self.inner.scanned(self.index, folder, sight);
+        let remember = self.options.remember;
+        self.inner.scanned(self.index, folder, sight, remember);
         let took = started.elapsed();
         tracing::debug!("the root {:?}: {videos} videos in {took:?}", self.root.name);
     }

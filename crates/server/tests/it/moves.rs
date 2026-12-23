@@ -1,6 +1,8 @@
 //! Links that outlive what happens to the files. Players remember where a film stopped by its whole link, so every test
 //! here compares whole links.
 
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime};
 
 use axum::http::StatusCode;
@@ -134,6 +136,57 @@ async fn a_film_that_is_away_during_a_scan_keeps_its_link() {
     shelf.rename("outside.mkv", NEW);
     library.rescan().await;
     assert_eq!(shelf.link(&library, NEW), LINK);
+}
+
+#[tokio::test]
+async fn a_film_that_was_away_for_too_long_is_a_new_one() {
+    let shelf = shelf();
+    let options = Options {
+        remember: Duration::ZERO,
+        ..quick()
+    };
+    let library = shelf.open_with(options).await;
+    shelf.rename(OLD, "outside.mkv");
+    library.rescan().await;
+    library.rescan().await;
+    shelf.rename("outside.mkv", NEW);
+    library.rescan().await;
+    assert_ne!(shelf.link(&library, NEW), LINK);
+}
+
+/// The scan meets it at both places, in one of the two rounds: which folder comes first is up to the disk.
+#[tokio::test]
+async fn a_film_moved_during_a_scan_keeps_its_link() {
+    for (from, to) in [("a", "b"), ("b", "a")] {
+        let shelf = shelf();
+        let [old, new] = [from, to].map(|folder| format!("Media/{folder}/Film.mkv"));
+        shelf.add(&old);
+        shelf.add(&format!("Media/{to}/Other.mkv"));
+        let library = shelf.open().await;
+        let link = shelf.link(&library, &old);
+        library.close().await;
+
+        let [old_path, new_path] = [&old, &new].map(|path| shelf.path(path));
+        let was_there = AtomicBool::new(false);
+        let on_folder = move |folder: &Path| {
+            if old_path.parent() == Some(folder) {
+                was_there.store(true, Ordering::Relaxed);
+            } else if new_path.parent() == Some(folder)
+                && was_there.load(Ordering::Relaxed)
+                && old_path.exists()
+            {
+                std::fs::rename(&old_path, &new_path).unwrap();
+            }
+        };
+        let options = Options {
+            on_folder: Box::new(on_folder),
+            ..quick()
+        };
+        let library = shelf.open_with(options).await;
+        let now = if shelf.path(&new).exists() { new } else { old };
+        until(&library, |library| at(library, &now).is_some()).await;
+        assert_eq!(shelf.link(&library, &now), link, "{now}");
+    }
 }
 
 #[tokio::test]

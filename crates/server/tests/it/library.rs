@@ -2,6 +2,7 @@
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -326,29 +327,34 @@ async fn a_burst_of_deletions_is_one_change() {
 
 #[tokio::test]
 async fn a_series_removed_during_a_scan_goes_as_a_whole() {
-    /// As another program would, once the scan is in the middle of it. The scan may still meet folders it listed before.
-    fn remove(folder: &Path) {
-        if folder
-            .parent()
-            .is_some_and(|above| above.ends_with("Doomed"))
-        {
-            let _ = std::fs::remove_dir_all(folder.parent().unwrap());
-        }
-    }
     let shelf = Shelf::new(&["Media"]);
     shelf.add(ALIEN);
     for n in 1..=40 {
         shelf.add(&format!("Media/Doomed/Season {}/{n:02}.mkv", n % 4 + 1));
     }
     shelf.open().await.close().await;
-    let on_folder = remove;
-    let library = shelf
-        .open_with(Options {
-            on_folder,
-            ..quick()
-        })
-        .await;
-    assert!(library.series().is_empty());
+
+    // As another program would, once the scan has seen the first half.
+    let seasons = AtomicUsize::new(0);
+    let on_folder = move |folder: &Path| {
+        let above = folder.parent().unwrap();
+        if above.ends_with("Doomed") && seasons.fetch_add(1, Ordering::Relaxed) == 2 {
+            std::fs::remove_dir_all(above).unwrap();
+        }
+    };
+    let options = Options {
+        on_folder: Box::new(on_folder),
+        ..quick()
+    };
+    let library = Library::open(&shelf.settings, options).await.unwrap();
+    let episodes = |library: &Library| {
+        let series = library.series();
+        let seasons = series.iter().flat_map(|series| &series.seasons);
+        seasons.map(|season| season.episodes.len()).sum::<usize>()
+    };
+    assert_eq!(episodes(&library), 40);
+    until(&library, |library| episodes(library) < 40).await;
+    assert_eq!(episodes(&library), 0);
     assert!(library.films()[0].available);
 }
 
@@ -446,18 +452,24 @@ async fn a_hanging_disk_holds_up_neither_the_start_nor_other_roots_nor_streams()
     let shelf = Shelf::new(&["Media", "More"]);
     shelf.add("Media/hangs/Alien (1979).mkv");
     shelf.write("More/Brazil (1985).mkv", pattern(1000));
-    shelf.open().await.close().await;
+    shelf.add("Media/Deleted.2002.mkv");
+    let library = shelf.open().await;
+    shelf.remove("Media/Deleted.2002.mkv");
+    library.rescan().await;
+    library.close().await;
 
     let stuck = Stuck::new();
     shelf.add("More/Contact (1997).mkv");
     let options = Options {
         stall: Duration::from_millis(300),
-        on_folder: wait_while_stuck,
+        on_folder: Box::new(wait_while_stuck),
         ..quick()
     };
     let library = Library::open(&shelf.settings, options).await.unwrap();
     // What was known is there before any scan.
-    assert!(film_titles(&library).starts_with(&["Alien".to_owned(), "Brazil".to_owned()]));
+    let titles = film_titles(&library);
+    assert!(titles.starts_with(&["Alien".to_owned(), "Brazil".to_owned()]));
+    assert!(!titles.contains(&"Deleted".to_owned()));
     until(&library, |library| library.films().len() == 3).await;
     until(&library, |library| !library.films()[0].available).await;
     let brazil = shelf.link(&library, "More/Brazil (1985).mkv");
@@ -485,7 +497,7 @@ async fn a_database_that_cannot_be_used_is_set_aside() {
     let files = shelf.settings.data_dir.read_dir().unwrap();
     let kept = files.filter(|file| {
         let path = file.as_ref().unwrap().path();
-        std::fs::read(path).unwrap() == garbage.as_bytes()
+        std::fs::read(path).is_ok_and(|content| content == garbage.as_bytes())
     });
     assert_eq!(kept.count(), 1);
 }

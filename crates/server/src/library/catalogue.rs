@@ -49,12 +49,12 @@ pub struct Item {
     pub version: Version,
     /// When it was first seen.
     pub added: SystemTime,
-    /// `None` until it is read, and for a file ffprobe can't read.
+    /// Of a file that changed, what was read before, until `probed`.
     pub technical: Option<Arc<Technical>>,
+    /// Whether ffprobe has looked at this version of the file. Without technical data then, it can't read it.
+    pub probed: bool,
     /// `false` while its disk is gone.
     pub available: bool,
-    /// Whether ffprobe has seen this version of it.
-    pub(super) probed: bool,
     pub(super) root_index: usize,
     /// The words it is found by.
     search: String,

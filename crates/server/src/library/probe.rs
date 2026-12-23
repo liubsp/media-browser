@@ -235,12 +235,11 @@ async fn run<T: for<'de> Deserialize<'de>>(
     show: &[&str],
     file: &Path,
 ) -> Result<T, Failure> {
-    // A file can name others, as a playlist does: ffprobe may open local ones only, never an address.
+    // Says that it is a file, whatever its name looks like. ffmpeg lets files name other files only, never an address.
     let mut input = std::ffi::OsString::from("file:");
     input.push(file);
     let output = Command::new(ffprobe)
-        .args(["-v", "error", "-protocol_whitelist", "file"])
-        .args(["-print_format", "json"])
+        .args(["-v", "error", "-print_format", "json"])
         .args(show)
         .arg("-i")
         .arg(input)

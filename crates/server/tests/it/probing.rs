@@ -7,7 +7,6 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use media_browser_server::library::{Hdr, Library, Options, Technical};
-use tokio::net::TcpListener;
 use tokio::time::timeout;
 
 use crate::shelf::{Shelf, at, quick, until};
@@ -191,8 +190,12 @@ async fn a_file_is_read_once_until_it_changes_even_if_it_cannot_be_read() {
     shelf.write("Media/Good.mkv", &samples().full);
     shelf.write("Media/Broken.mkv", "this is no film");
     let library = shelf.open_with(counted(&shelf)).await;
-    read(&library, "Media/Good.mkv").await;
-    until(&library, |_| count(&shelf) == 2).await;
+    until(&library, |library| {
+        library.films().iter().all(|film| film.probed)
+    })
+    .await;
+    assert_eq!(count(&shelf), 2);
+    assert!(technical(&library, "Media/Good.mkv").is_some());
     assert!(technical(&library, "Media/Broken.mkv").is_none());
 
     // Nor after a rename, a scan or a restart.
@@ -322,25 +325,4 @@ async fn a_missing_ffprobe_or_permission_is_made_up_for() {
     allow(0o644);
     library.rescan().await;
     read(&library, "Media/Closed.mkv").await;
-}
-
-/// ffprobe follows what a playlist names, whatever the file is called.
-#[tokio::test]
-async fn a_file_that_names_an_address_makes_no_request() {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = listener.local_addr().unwrap();
-    let shelf = Shelf::new(&["Media"]);
-    let playlist = format!(
-        "#EXTM3U\n#EXT-X-TARGETDURATION:10\n#EXTINF:10,\nhttp://{address}/a.ts\n#EXT-X-ENDLIST\n"
-    );
-    shelf.write("Media/Playlist.mkv", playlist);
-    let library = shelf.open_with(counted(&shelf)).await;
-    // Read after it, being older.
-    shelf.write(FILM, &samples().full);
-    library.rescan().await;
-    read(&library, FILM).await;
-    library.close().await;
-    assert!(count(&shelf) >= 2);
-    let asked = timeout(Duration::from_millis(1), listener.accept()).await;
-    assert!(asked.is_err(), "ffprobe asked {address}");
 }

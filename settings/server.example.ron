@@ -10,11 +10,14 @@
     // request on. With http:// films cross the network unencrypted; the server then logs a warning.
     public_url: "https://media.example",
 
-    // Where the server keeps its own data. Links don't depend on it.
+    // Where the server keeps its own data. If it is lost, everything is read again, and films that were renamed or moved
+    // since they were first seen get new links.
     data_dir: "/var/lib/media-browser",
 
-    // The folders with films and series. A root's name is part of every link inside it, its path isn't: a folder
-    // may move to another disk under the same name and keep its links.
+    // The folders with films and series, in any layout. A root's name is part of the links of what is first seen in it,
+    // its path isn't: a folder may move to another disk under the same name. If the name changes, players lose the places
+    // where films stopped, unless the server still has its data and recognises the films.
+    // Give every disk that is mounted by itself its own root. While it is gone, its films stay listed as unavailable.
     roots: [
         (name: "Films", path: "/srv/media/films"),
         (name: "Series", path: "/srv/media/series"),

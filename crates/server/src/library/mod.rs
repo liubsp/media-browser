@@ -52,8 +52,10 @@ pub struct Options {
     pub probe_limit: Duration,
     /// A disk that doesn't answer for this long counts as gone.
     pub stall: Duration,
+    /// How long a film that is gone keeps its link, in case it turns up again.
+    pub remember: Duration,
     /// Called for every folder a scan meets, on the scan's thread: a test can hold up a disk here.
-    pub on_folder: fn(&Path),
+    pub on_folder: Box<dyn Fn(&Path) + Send + Sync>,
 }
 
 impl Default for Options {
@@ -64,7 +66,8 @@ impl Default for Options {
             ffprobe: "ffprobe".into(),
             probe_limit: Duration::from_secs(60),
             stall: Duration::from_secs(60),
-            on_folder: |_| {},
+            remember: Duration::from_secs(30 * 24 * 60 * 60),
+            on_folder: Box::new(|_| {}),
         }
     }
 }
@@ -296,11 +299,11 @@ impl Inner {
     }
 
     /// The end of a whole scan of a root.
-    fn scanned(&self, root: usize, folder: FolderId, sight: Sight) {
+    fn scanned(&self, root: usize, folder: FolderId, sight: Sight, remember: Duration) {
         let mut catalogue = self.write();
         let was_available = catalogue.roots[root].available;
         let videos = sight.seen.len();
-        let done = catalogue.finish_scan(root, sight, SystemTime::now());
+        let done = catalogue.finish_scan(root, sight, remember);
         let state = &mut catalogue.roots[root];
         // An empty root may be a disk that isn't mounted yet: its first films are still to come.
         if state.folder != Some(folder) && videos > 0 {
