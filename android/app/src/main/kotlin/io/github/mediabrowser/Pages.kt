@@ -206,6 +206,8 @@ class Pages(private val activity: Activity, private val frame: ViewGroup, privat
         val web = web ?: return
         // A load that ended without a page, such as a download, leaves the page before it as it was.
         if (web.progress == 100 && stay()) return
+        // Android doesn't tell the end of a page that a script put into the history.
+        if (web.progress == 100 && load == Load.ARRIVING) return show()
         web.stopLoading()
         fail(activity.getString(R.string.no_answer, server()))
     }
@@ -283,7 +285,12 @@ class Pages(private val activity: Activity, private val frame: ViewGroup, privat
         }
 
         override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
-            if (load == Load.FAILED) return
+            if (load == Load.FAILED) {
+                // Its error stands where a link led. Asked for there again, it replaces the error; asked for by the
+                // link, each try would leave one more to go back through.
+                if (page != home) page = url
+                return
+            }
             if (load == Load.WAITING) {
                 if (page == home) landing = url.substringBefore('#')
                 load = Load.ARRIVING

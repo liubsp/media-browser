@@ -109,8 +109,14 @@ class MainActivity : Activity(), Pages.Events {
                 setup.hide()
                 if (pages.isOpen) arrange() else openPages(home)
             }
-            setup.isShown || !pages.back() -> moveTaskToBack(true)
+            setup.isShown || !pages.back() -> leave()
         }
+    }
+
+    private fun leave() {
+        if (moveTaskToBack(true)) return
+        val homeScreen = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+        startActivity(homeScreen.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 
     override fun onKeyLongPress(keyCode: Int, event: KeyEvent): Boolean {
@@ -131,16 +137,15 @@ class MainActivity : Activity(), Pages.Events {
 
     /** Opens one player per press: a second start would load the film again. */
     override fun openPlayer(request: PlayerRequest) {
-        val now = SystemClock.uptimeMillis()
-        if (now - playerStart < PLAYER_START_MS || missing?.isShowing == true) return
-        playerStart = now
-        start(request)
+        val isStarting = SystemClock.uptimeMillis() - playerStart < PLAYER_START_MS
+        if (!isStarting && missing?.isShowing != true) start(request)
     }
 
     private fun start(request: PlayerRequest) {
         pages.keepCookies()
         try {
             startActivity(request.intent())
+            playerStart = SystemClock.uptimeMillis()
         } catch (_: ActivityNotFoundException) {
             offerPlayer(request)
         }

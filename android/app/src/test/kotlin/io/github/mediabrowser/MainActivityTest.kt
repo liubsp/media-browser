@@ -6,6 +6,7 @@ import android.content.ComponentName
 import android.content.DialogInterface
 import android.content.Intent
 import android.content.IntentFilter
+import android.graphics.Rect
 import android.net.Uri
 import android.net.http.SslCertificate
 import android.net.http.SslError
@@ -15,6 +16,7 @@ import android.os.Bundle
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.RoboCookieManager
 import android.webkit.SslErrorHandler
 import android.webkit.WebResourceRequest
@@ -40,9 +42,12 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
 import org.robolectric.shadow.api.Shadow
+import org.robolectric.shadows.ShadowActivity
 import org.robolectric.shadows.ShadowAlertDialog
+import org.robolectric.shadows.ShadowInstrumentation
 import org.robolectric.shadows.ShadowLooper
 import org.robolectric.shadows.ShadowWebView
+import org.robolectric.util.ReflectionHelpers.ClassParameter
 
 private const val HOME = "http://media.example:8080/"
 private const val FILM = "http://media.example:8080/film/1"
@@ -51,13 +56,14 @@ private const val PLAY = "intent://media.example:8090/media/abc/Film.mkv#Intent;
 
 /** The app as its user meets it; the test plays the web, the network and the installed players. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34], shadows = [Web::class, Cookies::class])
+@Config(sdk = [34], shadows = [Web::class, Cookies::class, Task::class])
 class MainActivityTest {
     private val app = RuntimeEnvironment.getApplication()
     private lateinit var controller: ActivityController<MainActivity>
 
     private val activity get() = controller.get()
-    private val web get() = activity.findViewById<ViewGroup>(R.id.pages).getChildAt(0) as WebView
+    private val webOrNull get() = activity.findViewById<ViewGroup>(R.id.pages).getChildAt(0) as WebView?
+    private val web get() = webOrNull!!
     private val client get() = shadowOf(web).webViewClient
     private val asked get() = Shadow.extract<Web>(web).asked
     private val hasLeft get() = shadowOf(activity).isTaskMovedToBack
@@ -69,6 +75,8 @@ class MainActivityTest {
     @Before
     fun setUp() {
         Cookies.atFlush = {}
+        Task.canMoveBack = true
+        ShadowInstrumentation.getInstrumentation().setInTouchMode(false)
         shadowOf(app).checkActivities(true)
         remember(HOME)
     }
@@ -105,6 +113,11 @@ class MainActivityTest {
     /** What a proxy answers while the library behind it is off. */
     private fun fail(address: String) = answerError(address, 404, mapOf("Server" to "proxy"))
 
+    private fun endProcess() = client.onRenderProcessGone(web, object : RenderProcessGoneDetail() {
+        override fun didCrash() = true
+        override fun rendererPriorityAtExit() = 0
+    })
+
     private fun startAtFilm() {
         start()
         arrive(HOME)
@@ -139,9 +152,21 @@ class MainActivityTest {
         startAtFilm()
         back()
         assertFalse(hasLeft)
+        assertEquals(HOME, web.url)
         arrive(HOME)
         back()
         assertTrue(hasLeft)
+        assertNull(shadowOf(app).nextStartedActivity)
+    }
+
+    @Test
+    fun `Back at home shows the home screen where Android can't put the app behind`() {
+        Task.canMoveBack = false
+        shadowOf(app).checkActivities(false)
+        start()
+        arrive(HOME)
+        back()
+        assertTrue(shadowOf(app).nextStartedActivity.hasCategory(Intent.CATEGORY_HOME))
     }
 
     @Test
@@ -162,9 +187,25 @@ class MainActivityTest {
         press(FILM)
         fail(FILM)
         back()
+        assertEquals(HOME, web.url)
         val before = asked.size
         pass(10)
         assertEquals(before, asked.size)
+    }
+
+    @Test
+    fun `Back from a link that led to an unreachable page returns to the page before it`() {
+        startAtFilm()
+        press("$HOME?latest")
+        fail("http://media.example:8080/film/2")
+        pass(6)
+        // Any other address would leave one more error in the history with each try.
+        assertEquals("http://media.example:8080/film/2", asked.last())
+        fail("http://media.example:8080/film/2")
+        back()
+        assertEquals(FILM, web.url)
+        arrive(FILM)
+        assertTrue(showsPage)
     }
 
     @Test
@@ -214,6 +255,74 @@ class MainActivityTest {
         start()
         pass(60)
         assertTrue(isUnreachable)
+    }
+
+    @Test
+    fun `an empty answer leaves the page before it as it was`() {
+        startAtFilm()
+        press("$FILM?nothing")
+        pass(90)
+        assertTrue(showsPage)
+        back()
+        assertEquals(HOME, web.url)
+    }
+
+    @Test
+    fun `a page that says nothing about its end stays on screen`() {
+        startAtFilm()
+        // Back to a place that a script put into the history.
+        press("$FILM?part")
+        shadowOf(web).pushEntryToHistory("$FILM?part")
+        client.doUpdateVisitedHistory(web, "$FILM?part", false)
+        val before = asked.size
+        pass(90)
+        assertTrue(showsPage)
+        assertEquals(before, asked.size)
+    }
+
+    @Test
+    fun `a page whose process ended comes back, at once or on return from a player`() {
+        startAtFilm()
+        endProcess()
+        assertFalse(showsPage)
+        pass(6)
+        assertEquals(FILM, web.url)
+        arrive(FILM)
+        assertTrue(showsPage)
+
+        leave()
+        endProcess()
+        pass(60)
+        assertNull(webOrNull)
+        comeBack()
+        assertEquals(FILM, web.url)
+        arrive(FILM)
+        assertTrue(showsPage)
+    }
+
+    @Test
+    fun `the selection is on the screen in front`() {
+        start()
+        // As the real one; only what has a size takes the focus.
+        web.isFocusable = true
+        web.right = 960
+        web.bottom = 540
+        arrive(FILM)
+        assertTrue(web.hasFocus())
+        press("$FILM?again")
+        fail("$FILM?again")
+        assertTrue(activity.findViewById<View>(R.id.try_again).isFocused)
+        press(CHANGE_ADDRESS_LINK)
+        assertTrue(activity.findViewById<View>(R.id.setup).hasFocus())
+        back()
+        assertTrue(activity.findViewById<View>(R.id.try_again).isFocused)
+        pass(6)
+        arrive("$FILM?again")
+        assertTrue(web.hasFocus())
+        press(CHANGE_ADDRESS_LINK)
+        assertTrue(activity.findViewById<View>(R.id.setup).hasFocus())
+        back()
+        assertTrue(web.hasFocus())
     }
 
     @Test
@@ -301,15 +410,28 @@ class MainActivityTest {
     }
 
     @Test
+    fun `after closing the question a film can be opened at once`() {
+        startAtFilm()
+        press(PLAY)
+        ShadowAlertDialog.getLatestDialog().dismiss()
+        install(Player.JUST_PLAYER)
+        press(PLAY)
+        assertNotNull(shadowOf(app).nextStartedActivity)
+    }
+
+    @Test
     fun `a missing player's film opens in the one that is there`() {
         install(Player.VLC)
         startAtFilm()
         press(PLAY)
+        pass(10)
         (ShadowAlertDialog.getLatestDialog() as AlertDialog).getButton(DialogInterface.BUTTON_NEUTRAL).performClick()
         pass(1)
         val started = shadowOf(app).nextStartedActivity
         assertEquals(Player.VLC.packageName, started.`package`)
         assertEquals("https://media.example:8090/media/abc/Film.mkv", started.dataString)
+        press(PLAY.replace(Player.JUST_PLAYER.packageName, Player.VLC.packageName))
+        assertNull(shadowOf(app).nextStartedActivity)
     }
 
     private val found get() = activity.findViewById<ViewGroup>(R.id.found)
@@ -389,7 +511,7 @@ private class Request(private val address: String) : WebResourceRequest {
     override fun getRequestHeaders() = emptyMap<String, String>()
 }
 
-/** Notes what is asked for, also by going back or restoring. */
+/** Notes the addresses it is given; pages come only when the test says so. */
 @Implements(WebView::class)
 class Web : ShadowWebView() {
     val asked = mutableListOf<String>()
@@ -403,6 +525,13 @@ class Web : ShadowWebView() {
 
     @Implementation
     fun getProgress() = percent
+
+    /** Takes the focus as any view does. */
+    @Implementation
+    fun requestFocus(direction: Int, from: Rect?): Boolean = Shadow.directlyOn(
+        realView, View::class.java, "requestFocus",
+        ClassParameter.from(Int::class.javaPrimitiveType, direction), ClassParameter.from(Rect::class.java, from),
+    )
 }
 
 @Implements(CookieManager::class)
@@ -416,4 +545,14 @@ class Cookies {
             override fun flush() = atFlush()
         }
     }
+}
+
+@Implements(Activity::class)
+class Task : ShadowActivity() {
+    companion object {
+        var canMoveBack = true
+    }
+
+    @Implementation
+    override fun moveTaskToBack(nonRoot: Boolean) = canMoveBack && super.moveTaskToBack(nonRoot)
 }
