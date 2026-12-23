@@ -110,7 +110,7 @@ impl Scanner {
             walk = self.walk();
             // A disk that goes in the middle takes its files with it one by one.
             let is_same = self.look_at_root().is_ok_and(|now| now == folder);
-            walk.folder = Some(folder).filter(|_| is_same);
+            walk.folder = is_same.then_some(folder);
             if is_same && !walk.met_removal {
                 break;
             }

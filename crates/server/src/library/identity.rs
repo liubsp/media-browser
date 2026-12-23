@@ -118,6 +118,8 @@ impl Catalogue {
             }
         }
         done.changed = std::mem::replace(&mut self.roots[root].available, false);
+        self.arrivals
+            .retain(|arrival| arrival.item.root_index != root);
         self.decide(root, Vec::new(), Vec::new(), &mut done);
         done
     }
@@ -173,7 +175,7 @@ impl Catalogue {
             let films = homeless.entry(version).or_default();
             let mut pairs = Vec::new();
             // Back where it was: that one is certain, whatever else is like it.
-            alike.retain_mut(|arrival| {
+            alike.retain(|arrival| {
                 let at_home = |id: &MediaId| {
                     let gone = self.gone.get(id).map(|gone| &gone.record);
                     gone.is_some_and(|g| {

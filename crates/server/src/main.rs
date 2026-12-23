@@ -10,14 +10,22 @@ use media_browser_server::tls::Certificates;
 use media_browser_server::{AppState, router, serve};
 use tokio::net::TcpListener;
 use tokio::signal::unix::{SignalKind, signal};
+use tracing_subscriber::filter::{LevelFilter, Targets};
+use tracing_subscriber::prelude::*;
 
 const USAGE: &str = "usage: media-browser-server --settings <file>
 Without --settings, the environment variable MEDIA_BROWSER_SETTINGS names the file.";
 
 fn main() -> anyhow::Result<()> {
-    tracing_subscriber::fmt()
+    let log = tracing_subscriber::fmt::layer()
         .with_writer(stderr)
-        .with_ansi(stderr().is_terminal())
+        .with_ansi(stderr().is_terminal());
+    // Toasty tells of every step of opening its database.
+    let levels = Targets::new()
+        .with_default(LevelFilter::INFO)
+        .with_target("toasty", LevelFilter::WARN);
+    tracing_subscriber::registry()
+        .with(log.with_filter(levels))
         .init();
     let settings = Settings::load(&settings_file()?)?;
     let runtime = tokio::runtime::Runtime::new()?;
