@@ -2,9 +2,12 @@
 
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use anyhow::Context;
+use tokio::task::spawn_blocking;
+use tokio::time::sleep;
 use tokio_rustls::TlsAcceptor;
 use tokio_rustls::rustls::ServerConfig;
 use tokio_rustls::rustls::crypto::aws_lc_rs;
@@ -12,6 +15,8 @@ use tokio_rustls::rustls::pki_types::pem::PemObject;
 use tokio_rustls::rustls::pki_types::{CertificateDer, PrivateKeyDer};
 
 use crate::settings::Tls;
+
+const LOOK_EVERY: Duration = Duration::from_secs(1);
 
 pub struct Certificates {
     files: Tls,
@@ -35,24 +40,46 @@ impl Certificates {
         Ok(Self { files, current })
     }
 
-    /// For the next connection. While the changed files don't work, such as half-way through a renewal, the last
-    /// ones that did stay in use, and the next connection tries again.
+    /// For the next connection. It never waits for the disk.
     pub fn acceptor(&self) -> TlsAcceptor {
-        let mut current = self.current.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Err(error) = self.refresh(&mut current) {
-            tracing::warn!("the last working certificate stays in use: {error:#}");
-        }
-        Arc::clone(&current.config).into()
+        Arc::clone(&self.current().config).into()
     }
 
-    fn refresh(&self, current: &mut Loaded) -> anyhow::Result<()> {
+    /// Looks at the files again and again, and uses them once they changed. While they don't work, such as half-way
+    /// through a renewal, the last ones that did stay in use.
+    pub async fn keep_current(self: Arc<Self>) {
+        let mut reported = None;
+        loop {
+            sleep(LOOK_EVERY).await;
+            let certificates = Arc::clone(&self);
+            let looked = spawn_blocking(move || certificates.refresh()).await;
+            let problem = match looked {
+                Ok(Ok(())) => None,
+                Ok(Err(error)) => Some(format!("{error:#}")),
+                Err(died) => Some(died.to_string()),
+            };
+            if let Some(problem) = &problem
+                && reported.as_ref() != Some(problem)
+            {
+                tracing::warn!("the last working certificate stays in use: {problem}");
+            }
+            reported = problem;
+        }
+    }
+
+    fn refresh(&self) -> anyhow::Result<()> {
         let versions = versions(&self.files)?;
-        if versions != current.versions {
+        if versions != self.current().versions {
             let config = read(&self.files)?;
-            *current = Loaded { config, versions };
+            *self.current() = Loaded { config, versions };
             tracing::info!("the certificate changed and is in use");
         }
         Ok(())
+    }
+
+    /// Never held while a file is read.
+    fn current(&self) -> MutexGuard<'_, Loaded> {
+        self.current.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 

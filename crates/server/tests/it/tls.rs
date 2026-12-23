@@ -1,20 +1,20 @@
 use std::io;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use axum::http::Method;
 use media_browser_server::settings::Tls;
 use media_browser_server::tls::Certificates;
 use tokio::net::TcpStream;
-use tokio::time::timeout;
+use tokio::time::{sleep, timeout};
 use tokio_rustls::TlsConnector;
 use tokio_rustls::client::TlsStream;
 use tokio_rustls::rustls::crypto::aws_lc_rs;
 use tokio_rustls::rustls::pki_types::CertificateDer;
 use tokio_rustls::rustls::{ClientConfig, RootCertStore};
 
-use crate::support::{Films, Server, collect, handshake, link_path, send};
+use crate::support::{Films, Server, collect, handshake, link_path, make_pipe, release_pipe, send};
 
 const FILM: &str = "Alien.mkv";
 
@@ -101,6 +101,9 @@ async fn a_film_plays_over_https() {
     assert_eq!(collect(response).await.body, b"the film");
 }
 
+/// Long enough for the server to have looked at changed files.
+const NOTICED: Duration = Duration::from_millis(2500);
+
 #[tokio::test]
 async fn a_renewed_certificate_is_used_without_a_restart() {
     let (a, b) = (Certificate::new(), Certificate::new());
@@ -109,16 +112,61 @@ async fn a_renewed_certificate_is_used_without_a_restart() {
     a.connect(&server).await.unwrap();
     assert!(b.connect(&server).await.is_err());
 
-    // Half-way through a renewal, certificate and key don't match: the old pair serves on.
     setup.install_certificate(&b);
-    a.connect(&server).await.unwrap();
-
     setup.install_key(&b);
+    sleep(NOTICED).await;
     b.connect(&server).await.unwrap();
     assert!(a.connect(&server).await.is_err());
+}
 
-    std::fs::remove_file(&setup.files.certificate).unwrap();
+#[tokio::test]
+async fn files_that_do_not_work_leave_the_last_certificate_in_use() {
+    let (a, b) = (Certificate::new(), Certificate::new());
+    let setup = Setup::new(&a);
+    let server = setup.serve().await;
+    let certificate = &setup.files.certificate;
+
+    std::fs::write(certificate, &b.pem[..b.pem.len() / 2]).unwrap();
+    sleep(NOTICED).await;
+    a.connect(&server).await.unwrap();
+
+    // Whole, but still with the old key.
+    setup.install_certificate(&b);
+    sleep(NOTICED).await;
+    a.connect(&server).await.unwrap();
+
+    std::fs::remove_file(certificate).unwrap();
+    sleep(NOTICED).await;
+    a.connect(&server).await.unwrap();
+
+    setup.install_certificate(&b);
+    setup.install_key(&b);
+    sleep(NOTICED).await;
     b.connect(&server).await.unwrap();
+}
+
+/// A pipe stands for a file on a disk that hangs: reading it doesn't come back.
+#[tokio::test]
+async fn a_disk_that_hangs_holds_up_no_connection() {
+    let certificate = Certificate::new();
+    let setup = Setup::new(&certificate);
+    let server = setup.serve().await;
+    std::fs::remove_file(&setup.files.certificate).unwrap();
+    let pipe = make_pipe(&setup.films, "cert.pem");
+    // From a thread, which goes on even where the server blocks this one.
+    let release = std::thread::spawn(move || {
+        std::thread::sleep(2 * NOTICED);
+        release_pipe(&pipe);
+    });
+
+    let started = Instant::now();
+    let first = certificate.connect(&server).await;
+    sleep(NOTICED).await;
+    let second = certificate.connect(&server).await;
+    let took = started.elapsed();
+    release.join().unwrap();
+    assert!(first.is_ok() && second.is_ok());
+    assert!(took < 2 * NOTICED - Duration::from_secs(1), "{took:?}");
 }
 
 #[tokio::test]

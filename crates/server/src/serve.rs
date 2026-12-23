@@ -24,8 +24,8 @@ const STOP_GRACE: Duration = Duration::from_secs(3);
 /// How long a client may take to set up TLS, which happens before any film is asked for.
 const HANDSHAKE_LIMIT: Duration = Duration::from_secs(30);
 
-/// Serves until `stop` completes. Idle connections and paused streams stay open for as long as their client is
-/// there; only TCP keep-alive ends them, once the client is gone.
+/// Serves until `stop` completes. A connection is never ended for being idle, nor a stream for being paused: only TCP
+/// ends them, once it finds the client gone.
 pub async fn serve(
     listener: TcpListener,
     tls: Option<Certificates>,
@@ -33,6 +33,11 @@ pub async fn serve(
     stop: impl Future<Output = ()>,
 ) {
     let tls = tls.map(Arc::new);
+    // Ends with this function, as everything in the set does.
+    let mut renewal = JoinSet::new();
+    if let Some(tls) = &tls {
+        renewal.spawn(Arc::clone(tls).keep_current());
+    }
     let (stopping, stopped) = watch::channel(());
     let mut connections = JoinSet::new();
     let mut stop = std::pin::pin!(stop);
@@ -82,7 +87,8 @@ async fn connection(
     }
 }
 
-/// A player may pause for hours, but one that vanished without closing must not hold its file for ever.
+/// Lets TCP find out that the client of a silent connection has vanished without closing it. While a stream has data
+/// waiting for its client, the system's own limits for unanswered data decide instead.
 fn keep_alive(stream: &TcpStream) -> std::io::Result<()> {
     stream.set_nodelay(true)?;
     let probes = TcpKeepalive::new()
