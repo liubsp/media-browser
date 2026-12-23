@@ -12,6 +12,7 @@ mod provider;
 mod score;
 mod searches;
 mod text;
+mod tmdb;
 
 pub use clues::{Clues, ExternalId, Kind};
 pub use find::{Match, find};
@@ -21,3 +22,4 @@ pub use provider::{
 };
 pub use score::{Evidence, Score, score};
 pub use searches::{MAX_SEARCHES, searches};
+pub use tmdb::{TMDB_API, Tmdb};

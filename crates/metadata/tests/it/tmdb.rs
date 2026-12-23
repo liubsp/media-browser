@@ -1,0 +1,421 @@
+//! The TMDB client: what it asks, how it reads the answers, and what it makes of failures.
+
+use std::io::Write;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use media_browser_metadata::*;
+use serde_json::{Value, json};
+
+use crate::stub::{Reply, Stub};
+
+const KEY: &str = "0123456789abcdef0123456789abcdef";
+const TOKEN: &str = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJub2JvZHkifQ.c2lnbmF0dXJlLW9mLW5vYm9keQ";
+
+fn tmdb(stub: &Stub) -> Tmdb {
+    Tmdb::new(KEY, "en", &format!("{}/3", stub.address)).unwrap()
+}
+
+fn answer(body: Value) -> impl Fn(&str) -> Option<Reply> + Send + Sync + 'static {
+    move |_| Some(Reply::json(&body))
+}
+
+fn query(title: &str, year: Option<u16>, kind: EntryKind) -> Query {
+    Query {
+        title: title.to_owned(),
+        year,
+        kind,
+    }
+}
+
+#[tokio::test]
+async fn a_search_asks_for_title_year_and_language() {
+    let stub = Stub::new(answer(json!({
+        "page": 1, "total_pages": 1, "total_results": 2,
+        "results": [
+            { "id": 11, "title": "The Silent Harbour", "original_title": "Тихая гавань", "release_date": "1988-05-01",
+              "vote_count": 321, "popularity": 4.5, "poster_path": null, "adult": false },
+            { "id": 12, "title": "Harbour", "original_title": "Harbour", "release_date": "", "vote_count": 0 },
+        ],
+    })))
+    .await;
+    let found = tmdb(&stub)
+        .search(&query("Тихая & гавань?", Some(1988), EntryKind::Film))
+        .await
+        .unwrap();
+
+    assert_eq!(found.len(), 2);
+    assert_eq!(found[0].id, EntryId::Film(11));
+    assert_eq!(
+        (found[0].title.as_str(), found[0].original_title.as_str()),
+        ("The Silent Harbour", "Тихая гавань")
+    );
+    assert_eq!((found[0].year, found[0].votes), (Some(1988), 321));
+    assert_eq!(found[1].year, None);
+
+    let asked = &stub.take_asked()[0].path;
+    assert!(asked.starts_with("/3/search/movie?"), "{asked}");
+    assert!(
+        asked.contains("language=en") && asked.contains("year=1988"),
+        "{asked}"
+    );
+    assert!(
+        asked.contains("query=%D0%A2%D0%B8%D1%85%D0%B0%D1%8F+%26+") && asked.contains("%3F"),
+        "{asked}"
+    );
+}
+
+#[tokio::test]
+async fn a_series_is_found_by_its_own_fields() {
+    let stub = Stub::new(answer(json!({ "results": [
+        { "id": 7, "name": "Night Shift", "original_name": "Nachtdienst", "first_air_date": "2015-09-01",
+          "origin_country": ["DE"], "vote_count": 50 },
+    ] })))
+    .await;
+    let found = tmdb(&stub)
+        .search(&query("Night Shift", None, EntryKind::Series))
+        .await
+        .unwrap();
+    assert_eq!(found[0].id, EntryId::Series(7));
+    assert_eq!(
+        (found[0].original_title.as_str(), found[0].year),
+        ("Nachtdienst", Some(2015))
+    );
+    assert_eq!(found[0].countries, ["DE"]);
+    assert!(stub.take_asked()[0].path.starts_with("/3/search/tv?"));
+}
+
+#[tokio::test]
+async fn a_film_comes_with_all_its_titles_in_one_request() {
+    let stub = Stub::new(answer(json!({
+        "id": 11, "imdb_id": "tt0099999", "title": "The Silent Harbour", "original_title": "Тихая гавань",
+        "release_date": "1988-05-01", "runtime": 104, "overview": "", "vote_count": 321,
+        "genres": [{ "id": 18, "name": "Drama" }], "origin_country": ["RU"],
+        "poster_path": "/poster.jpg", "backdrop_path": null,
+        "alternative_titles": { "titles": [{ "iso_3166_1": "RU", "title": "Tikhaya gavan", "type": "romanization" }] },
+        "translations": { "translations": [
+            { "iso_3166_1": "DE", "iso_639_1": "de", "data": { "title": "Der stille Hafen", "overview": "Ein Hafen." } },
+            { "iso_3166_1": "US", "iso_639_1": "en", "data": { "title": "", "overview": "A harbour." } },
+        ] },
+    })))
+    .await;
+    let film = tmdb(&stub).film(11).await.unwrap().unwrap();
+    assert_eq!(film.imdb_id.as_deref(), Some("tt0099999"));
+    assert_eq!(film.other_titles, ["Tikhaya gavan", "Der stille Hafen"]);
+    assert_eq!(film.running_time, Some(Duration::from_secs(104 * 60)));
+    assert_eq!(
+        (film.genres, film.countries),
+        (vec!["Drama".to_owned()], vec!["RU".to_owned()])
+    );
+    assert_eq!(
+        (film.poster, film.wide),
+        (Some(PictureId("/poster.jpg".to_owned())), None)
+    );
+    assert_eq!(
+        film.overview.as_deref(),
+        Some("A harbour."),
+        "a missing text is taken from the English one"
+    );
+    assert_eq!(stub.take_asked().len(), 1);
+}
+
+#[tokio::test]
+async fn an_entry_without_a_length_has_none() {
+    let stub = Stub::new(answer(
+        json!({ "id": 11, "title": "T", "original_title": "T", "runtime": 0 }),
+    ))
+    .await;
+    assert_eq!(
+        tmdb(&stub).film(11).await.unwrap().unwrap().running_time,
+        None
+    );
+}
+
+#[tokio::test]
+async fn a_series_comes_with_its_seasons_and_their_episodes() {
+    let stub = Stub::new(|path| {
+        Some(Reply::json(&if path.contains("season%2F1") || path.contains("season/1") {
+            json!({
+                "id": 7,
+                "season/1": { "season_number": 1, "name": "Season 1", "overview": "", "poster_path": "/s1.jpg", "episodes": [
+                    { "episode_number": 1, "name": "Pilot", "overview": "It begins.", "runtime": 46,
+                      "air_date": "2015-09-01", "still_path": "/e1.jpg", "crew": [], "guest_stars": [] },
+                    { "episode_number": 2, "name": "Second", "overview": "", "runtime": null, "air_date": null, "still_path": null },
+                ] },
+            })
+        } else {
+            json!({
+                "id": 7, "name": "Night Shift", "original_name": "Nachtdienst", "first_air_date": "2015-09-01",
+                "last_air_date": "2017-01-02", "episode_run_time": [], "last_episode_to_air": { "runtime": 45 },
+                "alternative_titles": { "results": [{ "iso_3166_1": "FR", "title": "Garde de nuit", "type": "" }] },
+                "seasons": [
+                    { "season_number": 0, "episode_count": 2, "name": "Specials" },
+                    { "season_number": 1, "episode_count": 2, "name": "Season 1" },
+                ],
+            })
+        }))
+    })
+    .await;
+    let tmdb = tmdb(&stub);
+    let series = tmdb.series(7).await.unwrap().unwrap();
+    assert_eq!((series.year, series.last_year), (Some(2015), Some(2017)));
+    assert_eq!(series.running_time, Some(Duration::from_secs(45 * 60)));
+    assert_eq!(series.other_titles, ["Garde de nuit"]);
+    let counts: Vec<_> = series
+        .seasons
+        .iter()
+        .map(|season| (season.number, season.episode_count))
+        .collect();
+    assert_eq!(counts, [(0, 2), (1, 2)]);
+
+    // Season 9 isn't there, and the answer says nothing about it.
+    let seasons = tmdb.seasons(7, &[1, 9]).await.unwrap();
+    assert_eq!(seasons.len(), 1);
+    assert_eq!(seasons[0].poster, Some(PictureId("/s1.jpg".to_owned())));
+    let first = &seasons[0].episodes[0];
+    assert_eq!((first.number, first.title.as_deref()), (1, Some("Pilot")));
+    assert_eq!(first.still, Some(PictureId("/e1.jpg".to_owned())));
+    assert_eq!(seasons[0].episodes[1].overview, None);
+    assert_eq!(stub.take_asked().len(), 2);
+}
+
+#[tokio::test]
+async fn an_imdb_id_leads_to_a_film_a_series_or_the_series_of_an_episode() {
+    let empty = || json!({ "movie_results": [], "tv_results": [], "tv_episode_results": [], "person_results": [] });
+    for (list, item, entry) in [
+        (
+            "movie_results",
+            json!({ "id": 11 }),
+            Some(EntryId::Film(11)),
+        ),
+        ("tv_results", json!({ "id": 7 }), Some(EntryId::Series(7))),
+        (
+            "tv_episode_results",
+            json!({ "id": 99, "show_id": 7 }),
+            Some(EntryId::Series(7)),
+        ),
+        ("person_results", json!({ "id": 5 }), None),
+    ] {
+        let mut body = empty();
+        body[list] = json!([item]);
+        let stub = Stub::new(answer(body)).await;
+        assert_eq!(
+            tmdb(&stub).by_imdb("tt0099999").await.unwrap(),
+            entry,
+            "{list}"
+        );
+        let asked = &stub.take_asked()[0].path;
+        assert!(
+            asked.starts_with("/3/find/tt0099999?") && asked.contains("external_source=imdb_id"),
+            "{asked}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_picture_comes_from_the_configured_address_in_a_fitting_size_and_without_the_key() {
+    let pictures = Stub::new(|path| match path {
+        "/t/p/w780/poster.jpg" => Some(Reply {
+            status: 200,
+            headers: vec![("content-type", "image/jpeg".to_owned())],
+            body: b"poster".to_vec(),
+        }),
+        "/t/p/original/still.jpg" => Some(Reply {
+            status: 200,
+            headers: Vec::new(),
+            body: b"still".to_vec(),
+        }),
+        "/t/p/w1280/locked.jpg" => Some(Reply::failure(403)),
+        _ => Some(Reply::failure(404)),
+    })
+    .await;
+    let api = Stub::new(answer(json!({ "images": {
+        "base_url": "http://unused.invalid/", "secure_base_url": format!("{}/t/p/", pictures.address),
+        "poster_sizes": ["w92", "w154", "w185", "w342", "w500", "w780", "original"],
+        "backdrop_sizes": ["w300", "w780", "w1280", "original"],
+        "still_sizes": ["w92", "w185", "w300", "original"],
+    } })))
+    .await;
+    let tmdb = tmdb(&api);
+    let picture = |id: &str, used_as| {
+        let id = PictureId(id.to_owned());
+        let tmdb = &tmdb;
+        async move { tmdb.picture(&id, used_as).await.unwrap() }
+    };
+    let locked = PictureId("/locked.jpg".to_owned());
+    let error = tmdb.picture(&locked, PictureUse::Wide).await.unwrap_err();
+    assert_eq!(
+        error.kind,
+        ErrorKind::Rejected,
+        "a picture says nothing about the key"
+    );
+    assert_eq!(
+        picture("/poster.jpg", PictureUse::Poster).await.as_deref(),
+        Some(&b"poster"[..])
+    );
+    assert_eq!(
+        picture("/still.jpg", PictureUse::Still).await.as_deref(),
+        Some(&b"still"[..])
+    );
+    assert_eq!(picture("/gone.jpg", PictureUse::Wide).await, None);
+    assert_eq!(
+        api.take_asked().len(),
+        1,
+        "the addresses are asked for once"
+    );
+    for asked in pictures.take_asked() {
+        assert!(!format!("{asked:?}").contains(KEY), "{asked:?}");
+    }
+}
+
+#[tokio::test]
+async fn failures_tell_whether_and_when_to_ask_again() {
+    use ErrorKind::*;
+    let date = "Wed, 21 Oct 2026 07:28:00 GMT";
+    let later = "Wed, 21 Oct 2026 07:30:00 GMT";
+    let html = Reply {
+        status: 200,
+        headers: vec![("content-type", "text/html".to_owned())],
+        body: b"<html>Please sign in to this network</html>".to_vec(),
+    };
+    let cases = [
+        (None, Unavailable, None),
+        (Some(Reply::failure(500)), Unavailable, None),
+        (Some(Reply::failure(502)), Unavailable, None),
+        (
+            Some(Reply::failure(503).with("retry-after", "90")),
+            Unavailable,
+            Some(90),
+        ),
+        (Some(Reply::failure(429)), Unavailable, None),
+        (
+            Some(Reply::failure(429).with("retry-after", "7")),
+            Unavailable,
+            Some(7),
+        ),
+        (
+            Some(
+                Reply::failure(429)
+                    .with("date", date)
+                    .with("retry-after", later),
+            ),
+            Unavailable,
+            Some(120),
+        ),
+        (
+            Some(Reply::failure(302).with("location", "http://unused.invalid/")),
+            Unavailable,
+            None,
+        ),
+        (Some(html), Unavailable, None),
+        (Some(Reply::failure(401)), KeyRefused, None),
+        (Some(Reply::failure(403)), KeyRefused, None),
+        (Some(Reply::failure(400)), Rejected, None),
+        (Some(Reply::failure(422)), Rejected, None),
+    ];
+    for (reply, kind, wait) in cases {
+        let what = format!("{reply:?}");
+        let stub = Stub::new(move |_| reply.clone()).await;
+        let error = tmdb(&stub)
+            .search(&query("Any", None, EntryKind::Film))
+            .await
+            .expect_err(&what);
+        assert_eq!(
+            (error.kind, error.retry_after),
+            (kind, wait.map(Duration::from_secs)),
+            "{what}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn an_entry_that_is_gone_is_no_failure() {
+    let stub = Stub::new(|_| Some(Reply::failure(404))).await;
+    let tmdb = tmdb(&stub);
+    assert_eq!(tmdb.film(1).await, Ok(None));
+    assert_eq!(tmdb.series(1).await, Ok(None));
+    assert_eq!(tmdb.by_imdb("tt0000001").await, Ok(None));
+}
+
+#[tokio::test]
+async fn a_key_goes_with_the_request_and_an_access_token_in_a_header() {
+    let stub = Stub::new(answer(json!({ "results": [] }))).await;
+    for (key, in_path) in [(KEY, true), (TOKEN, false)] {
+        let tmdb = Tmdb::new(key, "en", &stub.address).unwrap();
+        tmdb.search(&query("Any", None, EntryKind::Film))
+            .await
+            .unwrap();
+        let asked = stub.take_asked().remove(0);
+        assert_eq!(asked.path.contains(key), in_path, "{asked:?}");
+        assert_eq!(
+            asked.headers.contains(&format!("Bearer {key}")),
+            !in_path,
+            "{asked:?}"
+        );
+    }
+}
+
+#[derive(Clone, Default)]
+struct Log(Arc<Mutex<Vec<u8>>>);
+
+impl Write for Log {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn the_key_stays_out_of_logs_and_errors() {
+    let log = Log::default();
+    let writer = log.clone();
+    // For the whole process, as in the server, so that the libraries' own messages are caught as well.
+    tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::TRACE)
+        .with_writer(move || writer.clone())
+        .init();
+
+    // Its own keys, as other tests run beside this one.
+    let key = "fedcba9876543210fedcba9876543210";
+    let token = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJzb21lYm9keSJ9.YW5vdGhlci1zaWduYXR1cmU";
+    let echo = |path: &str| {
+        Some(Reply {
+            body: path.as_bytes().to_vec(),
+            ..Reply::failure(200)
+        })
+    };
+    let mut told = String::new();
+    for secret in [key, token] {
+        for answers in [
+            Box::new(|_: &str| None) as Box<dyn Fn(&str) -> Option<Reply> + Send + Sync>,
+            Box::new(|_: &str| Some(Reply::failure(500))),
+            Box::new(|_: &str| Some(Reply::failure(401))),
+            Box::new(echo),
+        ] {
+            let stub = Stub::new(answers).await;
+            let tmdb = Tmdb::new(secret, "en", &stub.address).unwrap();
+            let error = tmdb.film(1).await.unwrap_err();
+            told.push_str(&format!("{tmdb:?} {error} {error:?}\n"));
+        }
+        let nobody = Tmdb::new(secret, "en", "http://127.0.0.1:1").unwrap();
+        told.push_str(&format!("{:?}\n", nobody.film(1).await.unwrap_err()));
+        told.push_str(&format!(
+            "{:?}\n",
+            Tmdb::new(secret, "en", "not an address").map(|_| ())
+        ));
+    }
+    tracing::info!("the log works");
+    told.push_str(&String::from_utf8_lossy(&log.0.lock().unwrap()));
+    assert!(told.contains("the log works"));
+    for secret in [key, token] {
+        assert!(
+            !told.contains(secret),
+            "{}",
+            told.lines().find(|line| line.contains(secret)).unwrap()
+        );
+    }
+}

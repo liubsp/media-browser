@@ -2,4 +2,6 @@
 
 mod matching;
 mod names;
+mod stub;
+mod tmdb;
 mod world;
