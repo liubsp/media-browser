@@ -62,7 +62,7 @@
                 android:maxLines="1"
                 android:paddingHorizontal="16dp"
                 android:textColor="@color/text"
-                android:textColorHint="#7D8493"
+                android:textColorHint="#A5B3AC"
                 android:textSize="18sp" />
 
             <Button

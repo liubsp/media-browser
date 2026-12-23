@@ -1,10 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="background">#101216</color>
-    <color name="panel">#262A33</color>
-    <color name="text">#F2F3F5</color>
-    <color name="text_soft">#B4BAC6</color>
-    <color name="accent">#FFB84D</color>
+    <!-- The colours of the pages, from their style.css. -->
+    <color name="background">#0B0F0E</color>
+    <color name="panel">#26302D</color>
+    <color name="text">#EDF2EC</color>
+    <color name="text_soft">#A5B3AC</color>
+    <color name="accent">#62E6A0</color>
+    <color name="on_accent">#04190E</color>
 
     <style name="App" parent="android:Theme.Material.NoActionBar">
         <item name="android:colorAccent">@color/accent</item>
