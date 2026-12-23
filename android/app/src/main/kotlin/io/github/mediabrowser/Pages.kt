@@ -213,8 +213,10 @@ class Pages(private val activity: Activity, private val frame: ViewGroup, privat
         it.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
+            textZoom = 100 // The pages have sizes of their own; a larger system font would cut off their tiles.
             allowContentAccess = false
             allowFileAccess = false
+            setNeedInitialFocus(false) // Keeps the selection when a screen that covered the page goes away.
             val version = activity.packageManager.getPackageInfo(activity.packageName, 0).versionName
             userAgentString = "$userAgentString MediaBrowserApp/$version"
         }

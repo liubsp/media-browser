@@ -164,6 +164,7 @@ class MainActivity : Activity(), Pages.Events {
 
     private fun openPages(home: String) {
         showConnecting()
+        arrange()
         pages.open(home)
     }
 
