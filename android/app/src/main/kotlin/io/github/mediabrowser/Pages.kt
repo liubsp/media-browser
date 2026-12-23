@@ -2,6 +2,7 @@ package io.github.mediabrowser
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.net.Uri
 import android.net.http.SslError
 import android.os.Bundle
 import android.os.Handler
@@ -18,7 +19,15 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 
 /** How long a page may take to arrive before it counts as unreachable; Android itself waits minutes. */
-private const val LOAD_TIMEOUT_MS = 15_000L
+private const val LOAD_LIMIT_MS = 15_000L
+
+/** The same once the library has answered: it is there, but films may be filling the line. */
+private const val ANSWERED_LIMIT_MS = 60_000L
+
+private const val RETRY_MS = 5_000L
+
+/** The web program sends it with every answer; an error without it comes from something in between, like a proxy. */
+private const val LIBRARY_HEADER = "X-Media-Browser"
 
 /** Android ends an app that hands over much more than this when it goes to the background. */
 private const val MAX_STATE_BYTES = 200_000
@@ -26,6 +35,19 @@ private const val MAX_STATE_BYTES = 200_000
 private const val STATE_PAGE = "page"
 private const val STATE_LANDING = "landing"
 private const val STATE_HISTORY = "history"
+
+/** How far the current page is. */
+private enum class Load {
+    /** Asked for. The page before it, if there is one, is still in the WebView. */
+    WAITING,
+
+    /** It has replaced the page before it, but isn't drawn yet. */
+    ARRIVING,
+    SHOWN,
+
+    /** It didn't come, and is asked for again every few seconds. */
+    FAILED,
+}
 
 /** The library's web pages, shown in a WebView inside `frame`. */
 class Pages(private val activity: Activity, private val frame: ViewGroup, private val events: Events) {
@@ -41,22 +63,19 @@ class Pages(private val activity: Activity, private val frame: ViewGroup, privat
         fun changeAddress()
     }
 
-    private val timer = Handler(Looper.getMainLooper())
     private var web: WebView? = null
     private var home = ""
 
     /** Where the home address led, when the library sends its visitors on to another page of its own. */
     private var landing: String? = null
-    private var openingHome = false
 
-    /** The page on screen or on its way. */
+    /** The current page: on screen, on its way or failed, as `load` says. */
     private var page = ""
-    private var loading = false
+    private var load = Load.WAITING
 
-    /** Whether the page on its way has replaced the one before it. */
-    private var replaced = false
-    private var failed = false
-    private var visible = false
+    /** Ends a page that takes too long, or asks again for one that failed; only while the app is in front. */
+    private val timer = Handler(Looper.getMainLooper())
+    private var inFront = false
 
     /** The last state of the pages, for when Android takes away their process while a film plays. */
     private var kept: Bundle? = null
@@ -70,9 +89,10 @@ class Pages(private val activity: Activity, private val frame: ViewGroup, privat
         kept = null
         discard()
         create()
-        goHome()
+        load(home)
     }
 
+    /** Asks for the current page again. */
     fun reload() = load(page)
 
     /** Goes one page back; false on the home page, which is the last. */
@@ -85,22 +105,26 @@ class Pages(private val activity: Activity, private val frame: ViewGroup, privat
             expect(history.getItemAtIndex(history.currentIndex - 1).url)
             web.goBack()
         } else {
-            goHome()
+            load(home)
         }
         return true
     }
 
     /** Call when the app comes to the front. True when the page has to be loaded again, so isn't on screen yet. */
     fun start(): Boolean {
-        visible = true
+        inFront = true
         val web = web
-        if (web != null) {
-            web.onResume()
-            if (loading) startTimer()
-            return false
+        if (web == null) {
+            restore(kept ?: return false)
+            return true
         }
-        restore(kept ?: return false)
-        return true
+        web.onResume()
+        when (load) {
+            Load.WAITING, Load.ARRIVING -> startLimit()
+            Load.SHOWN -> Unit
+            Load.FAILED -> reload()
+        }
+        return false
     }
 
     /**
@@ -111,7 +135,7 @@ class Pages(private val activity: Activity, private val frame: ViewGroup, privat
 
     /** Call when the app leaves the front. */
     fun stop() {
-        visible = false
+        inFront = false
         timer.removeCallbacksAndMessages(null)
         web?.onPause()
         keepCookies()
@@ -149,11 +173,6 @@ class Pages(private val activity: Activity, private val frame: ViewGroup, privat
         if (history != null && web.restoreState(history) != null) expect(address) else load(address)
     }
 
-    private fun goHome() {
-        load(home)
-        openingHome = true
-    }
-
     private fun load(address: String) {
         expect(address)
         web?.loadUrl(address)
@@ -161,16 +180,15 @@ class Pages(private val activity: Activity, private val frame: ViewGroup, privat
 
     private fun expect(address: String) {
         page = address
-        loading = true
-        replaced = false
-        failed = false
-        openingHome = false
-        startTimer()
+        load = Load.WAITING
+        startLimit()
     }
 
-    private fun startTimer() {
+    private fun startLimit() = after(if (landing == null) LOAD_LIMIT_MS else ANSWERED_LIMIT_MS, ::giveUp)
+
+    private fun after(delay: Long, action: () -> Unit) {
         timer.removeCallbacksAndMessages(null)
-        timer.postDelayed(::giveUp, LOAD_TIMEOUT_MS)
+        if (inFront) timer.postDelayed(action, delay)
     }
 
     /** Gives up a page that hasn't replaced the one before it, which is then current again; false without one. */
@@ -179,26 +197,35 @@ class Pages(private val activity: Activity, private val frame: ViewGroup, privat
         val current = web.copyBackForwardList().currentItem?.url
         if (current == null || current == page) return false
         web.stopLoading()
-        timer.removeCallbacksAndMessages(null)
         page = current
-        loading = false
-        failed = false
-        events.pageShown()
+        show()
         return true
     }
 
     private fun giveUp() {
         val web = web ?: return
-        if (web.progress == 100) return
+        // A load that ended without a page, such as a download, leaves the page before it as it was.
+        if (web.progress == 100 && stay()) return
         web.stopLoading()
         fail(activity.getString(R.string.no_answer, server()))
     }
 
-    private fun fail(reason: String) {
+    private fun show() {
         timer.removeCallbacksAndMessages(null)
-        loading = false
-        failed = true
+        load = Load.SHOWN
+        events.pageShown()
+    }
+
+    private fun fail(reason: String) {
+        load = Load.FAILED
+        after(RETRY_MS, ::reload)
         events.pageFailed(reason)
+    }
+
+    /** A page the library's own script moved to, such as one step back, fails without having been expected. */
+    private fun fail(address: Uri, reason: Int) {
+        if (load == Load.SHOWN) page = address.toString()
+        fail(activity.getString(reason, server()))
     }
 
     private fun isHome(address: String): Boolean {
@@ -256,11 +283,12 @@ class Pages(private val activity: Activity, private val frame: ViewGroup, privat
         }
 
         override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
-            if (failed) return
-            replaced = true
+            if (load == Load.FAILED) return
+            if (load == Load.WAITING) {
+                if (page == home) landing = url.substringBefore('#')
+                load = Load.ARRIVING
+            }
             page = url
-            if (openingHome) landing = url.substringBefore('#')
-            openingHome = false
         }
 
         override fun onPageCommitVisible(view: WebView, url: String) = arrived()
@@ -269,36 +297,34 @@ class Pages(private val activity: Activity, private val frame: ViewGroup, privat
 
         /** Also called for a page the user has already left, and for Android's own page about an error. */
         private fun arrived() {
-            if (failed || !replaced) return
-            loading = false
-            timer.removeCallbacksAndMessages(null)
-            events.pageShown()
+            if (load == Load.ARRIVING) show()
         }
 
         override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
             if (!request.isForMainFrame) return
             val reason = if (error.errorCode == ERROR_HOST_LOOKUP) R.string.unknown_name else R.string.no_answer
-            fail(activity.getString(reason, server()))
+            fail(request.url, reason)
         }
 
         override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, answer: WebResourceResponse) {
-            // What a reverse proxy answers while the library behind it is off.
-            if (request.isForMainFrame && answer.statusCode in 502..504) {
-                fail(activity.getString(R.string.no_answer, server()))
-            }
+            if (!request.isForMainFrame) return
+            val isLibrary = answer.responseHeaders.orEmpty().keys.any { it.equals(LIBRARY_HEADER, ignoreCase = true) }
+            if (!isLibrary) fail(request.url, R.string.no_answer)
         }
 
         @SuppressLint("WebViewClientOnReceivedSslError") // Refuses, as the default does, and says so.
         override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) {
             handler.cancel()
-            if (loading) fail(activity.getString(R.string.not_trusted, server()))
+            // A page's pictures are only asked for once it has arrived; one that fails is no reason to give it up.
+            val address = Uri.parse(error.url)
+            if (load == Load.WAITING && belongsTo(home, address)) fail(address, R.string.not_trusted)
         }
 
         override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
             if (view !== web) return true
             discard()
             // In the background, start() brings the pages back: loading them now would take memory from the player.
-            if (visible) {
+            if (inFront) {
                 create()
                 fail(activity.getString(R.string.page_stopped, server()))
             }

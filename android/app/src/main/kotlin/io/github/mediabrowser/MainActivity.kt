@@ -3,12 +3,12 @@ package io.github.mediabrowser
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.ActivityNotFoundException
+import android.content.DialogInterface
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
+import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
@@ -18,21 +18,22 @@ import android.widget.TextView
 private const val CHANGE_ADDRESS = "io.github.mediabrowser.CHANGE_ADDRESS"
 private const val ADDRESS = "address"
 private const val PAGES = "pages"
-private const val RETRY_MS = 5_000L
 private const val CONNECTING_DELAY_MS = 700L
+
+/** How long a player may take to come to the front; until then the app still gets the keys. */
+private const val PLAYER_START_MS = 3_000L
 
 /** Shows the library's pages full screen and hands films to the player installed on the device. */
 class MainActivity : Activity(), Pages.Events {
     private val settings by lazy { getSharedPreferences("settings", MODE_PRIVATE) }
-    private val retries = Handler(Looper.getMainLooper())
     private lateinit var pages: Pages
     private lateinit var setup: SetupScreen
     private lateinit var pagesFrame: ViewGroup
     private lateinit var status: ViewGroup
     private lateinit var statusTitle: TextView
     private lateinit var statusText: TextView
-    private var unreachable = false
-    private var inFront = false
+    private var playerStart = -PLAYER_START_MS
+    private var missing: AlertDialog? = null
 
     private var address: String?
         get() = settings.getString(ADDRESS, null)
@@ -68,10 +69,13 @@ class MainActivity : Activity(), Pages.Events {
 
     override fun onStart() {
         super.onStart()
-        inFront = true
         if (pages.start()) showConnecting()
-        if (unreachable) pages.reload()
         setup.search()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        playerStart = -PLAYER_START_MS
     }
 
     override fun onPause() {
@@ -80,8 +84,6 @@ class MainActivity : Activity(), Pages.Events {
     }
 
     override fun onStop() {
-        inFront = false
-        retries.removeCallbacksAndMessages(null)
         setup.pause()
         pages.stop()
         super.onStop()
@@ -93,6 +95,7 @@ class MainActivity : Activity(), Pages.Events {
     }
 
     override fun onDestroy() {
+        missing?.dismiss()
         pages.close()
         super.onDestroy()
     }
@@ -117,21 +120,24 @@ class MainActivity : Activity(), Pages.Events {
     }
 
     override fun pageShown() {
-        retries.removeCallbacksAndMessages(null)
-        unreachable = false
         if (status.visibility != View.VISIBLE) return
         status.visibility = View.GONE
         arrange()
     }
 
     override fun pageFailed(reason: String) {
-        unreachable = true
         showStatus(getString(R.string.unreachable), reason + "\n" + getString(R.string.retrying), delay = 0)
-        retries.removeCallbacksAndMessages(null)
-        if (inFront) retries.postDelayed(pages::reload, RETRY_MS)
     }
 
+    /** Opens one player per press: a second start would load the film again. */
     override fun openPlayer(request: PlayerRequest) {
+        val now = SystemClock.uptimeMillis()
+        if (now - playerStart < PLAYER_START_MS || missing?.isShowing == true) return
+        playerStart = now
+        start(request)
+    }
+
+    private fun start(request: PlayerRequest) {
         pages.keepCookies()
         try {
             startActivity(request.intent())
@@ -144,20 +150,26 @@ class MainActivity : Activity(), Pages.Events {
         val wanted = request.player
         val other = Player.entries.map { request.copy(player = it) }
             .find { it.intent().resolveActivity(packageManager) != null }
-        val store = Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=${wanted.packageName}"))
-        AlertDialog.Builder(this)
-            .setTitle(getString(R.string.missing_title, wanted.label))
-            .setMessage(getString(R.string.missing_text, wanted.label))
-            .setNegativeButton(R.string.close, null)
-            .apply {
-                if (store.resolveActivity(packageManager) != null) {
-                    setPositiveButton(getString(R.string.install, wanted.label)) { _, _ -> startActivity(store) }
-                }
-                if (other != null) {
-                    setNeutralButton(getString(R.string.open_in, other.player.label)) { _, _ -> openPlayer(other) }
-                }
-            }
-            .show()
+        val dialog = AlertDialog.Builder(this).setNegativeButton(R.string.close, null)
+        if (other != null) {
+            dialog.setTitle(getString(R.string.missing_title, wanted.label))
+                .setMessage(getString(R.string.missing_text, wanted.label))
+                .setNeutralButton(getString(R.string.open_in, other.player.label)) { _, _ -> start(other) }
+            store(wanted)?.let { dialog.setPositiveButton(getString(R.string.install, wanted.label), it) }
+        } else {
+            dialog.setTitle(R.string.no_player_title).setMessage(R.string.no_player_text)
+            val (first, second) = Player.JUST_PLAYER to Player.VLC
+            store(first)?.let { dialog.setPositiveButton(getString(R.string.install, first.label), it) }
+            store(second)?.let { dialog.setNeutralButton(getString(R.string.install, second.label), it) }
+        }
+        missing = dialog.show()
+    }
+
+    /** Opens the player's page in the device's store, if it has one. */
+    private fun store(player: Player): DialogInterface.OnClickListener? {
+        val page = Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=${player.packageName}"))
+        if (page.resolveActivity(packageManager) == null) return null
+        return DialogInterface.OnClickListener { _, _ -> startActivity(page) }
     }
 
     override fun changeAddress() {
@@ -184,8 +196,6 @@ class MainActivity : Activity(), Pages.Events {
 
     /** Appears after a moment, so that a page that comes at once isn't preceded by a flash of text. */
     private fun showConnecting() {
-        retries.removeCallbacksAndMessages(null)
-        unreachable = false
         val delay = if (status.visibility == View.VISIBLE) 0 else CONNECTING_DELAY_MS
         showStatus(getString(R.string.connecting), address.orEmpty(), delay)
     }

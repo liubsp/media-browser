@@ -25,6 +25,8 @@
 
     <string name="missing_title">%1$s isn’t installed</string>
     <string name="missing_text">This device needs %1$s to play this film. Install it, or choose another player in the library.</string>
+    <string name="no_player_title">No player is installed</string>
+    <string name="no_player_text">Films open in Just Player, or in VLC. Install one of them and try again.</string>
     <string name="install">Install %1$s</string>
     <string name="open_in">Open in %1$s</string>
     <string name="close">Close</string>
