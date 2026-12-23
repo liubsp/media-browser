@@ -332,3 +332,38 @@ async fn a_missing_ffprobe_or_permission_is_made_up_for() {
     library.rescan().await;
     read(&library, "Media/Closed.mkv").await;
 }
+
+/// Such as after a disk that hung for a while. A film that never ends well isn't tried for ever.
+#[tokio::test]
+async fn a_read_that_did_not_finish_is_tried_again_a_few_times() {
+    let result = r#"echo '{"streams": [], "format": {"duration": "7.0"}}'"#;
+    for (failure, times, is_read) in [
+        ("sleep 100", 1, true),
+        ("kill -9 $$", 2, true),
+        ("kill -9 $$", 99, false),
+    ] {
+        let shelf = Shelf::new(&["Media"]);
+        shelf.add(FILM);
+        let script = format!(
+            "echo start >> \"$here/count\"\n\
+             if [ $(wc -l < \"$here/count\") -gt {times} ]; then {result}; else exec {failure}; fi",
+        );
+        let script = script.replace("exec kill", "kill");
+        let options = Options {
+            ffprobe: stand_in(&shelf, &script),
+            probe_limit: Duration::from_millis(500),
+            ..quick()
+        };
+        let library = shelf.open_with(options).await;
+        let probed = async || {
+            while !at(&library, FILM).unwrap().probed {
+                library.rescan().await;
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        };
+        timeout(Duration::from_secs(20), probed()).await.unwrap();
+        assert_eq!(at(&library, FILM).unwrap().technical.is_some(), is_read);
+        let starts = std::fs::read_to_string(shelf.path("count")).unwrap();
+        assert!(starts.lines().count() <= 3, "{failure}: {starts}");
+    }
+}

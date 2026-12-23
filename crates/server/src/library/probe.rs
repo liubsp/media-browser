@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::{self, ErrorKind, Read};
 use std::path::Path;
-use std::process::Stdio;
+use std::process::{ExitStatus, Stdio};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -20,6 +20,9 @@ use crate::link::MediaId;
 
 /// How many videos are read at once.
 pub const AT_ONCE: usize = 2;
+
+/// How often a video is tried that ffprobe didn't finish reading, once after each scan.
+const TRIES: u32 = 3;
 
 /// How long a disk may take to hand over a file's first byte, which includes spinning up.
 const DISK_LIMIT: Duration = Duration::from_secs(30);
@@ -66,6 +69,8 @@ struct Held {
     running: HashSet<MediaId>,
     /// These versions couldn't be opened, or changed meanwhile. The next scan clears this.
     skipped: HashMap<MediaId, Version>,
+    /// How often ffprobe didn't finish reading these versions.
+    unfinished: HashMap<MediaId, (Version, u32)>,
     /// Roots whose disk stopped answering. The next scan clears this too.
     paused: HashSet<usize>,
     /// What was logged already, by root.
@@ -108,6 +113,8 @@ enum Outcome {
     Read(Technical),
     /// The file is at fault: it isn't tried again until it changes.
     Unreadable(String),
+    /// ffprobe took too long or was killed, which may be the disk's or the machine's fault.
+    Unfinished(String),
     /// The file couldn't be opened, or is another by now.
     NotNow(io::Error),
     /// The disk is at fault.
@@ -135,6 +142,28 @@ fn settle(inner: &Inner, item: &Item, outcome: Outcome) {
         Outcome::Unreadable(reason) => {
             tracing::warn!("ffprobe can't read {}: {reason}", item.path.display());
             inner.probed(item, None);
+        }
+        Outcome::Unfinished(reason) => {
+            let is_last = {
+                let mut held = inner.probes.held();
+                let tries = held.unfinished.entry(item.id).or_insert((item.version, 0));
+                if tries.0 != item.version {
+                    *tries = (item.version, 0);
+                }
+                tries.1 += 1;
+                let is_last = tries.1 >= TRIES;
+                if is_last {
+                    held.unfinished.remove(&item.id);
+                } else {
+                    held.skipped.insert(item.id, item.version);
+                }
+                is_last
+            };
+            if is_last {
+                let path = item.path.display();
+                tracing::warn!("ffprobe didn't finish reading {path} in {TRIES} tries: {reason}");
+                inner.probed(item, None);
+            }
         }
         Outcome::NotNow(error) => {
             let mut held = inner.probes.held();
@@ -169,17 +198,15 @@ async fn probe(options: &Options, item: &Item) -> Outcome {
         return outcome;
     }
     let read = timeout(options.probe_limit, read(&options.ffprobe, &item.path)).await;
-    let reason = match read {
+    let failed = match read {
         Ok(Ok(technical)) => return Outcome::Read(technical),
         Ok(Err(Failure::NotStarted(error))) => return Outcome::NoFfprobe(error),
-        Ok(Err(Failure::Failed(reason))) => reason,
-        Err(_) => format!("no result within {:?}", options.probe_limit),
+        Ok(Err(Failure::Failed(reason))) => Outcome::Unreadable(reason),
+        Ok(Err(Failure::Killed(status))) => Outcome::Unfinished(status.to_string()),
+        Err(_) => Outcome::Unfinished(format!("no result within {:?}", options.probe_limit)),
     };
     // It may be the disk that failed, and then this film is fine.
-    match trouble(item).await {
-        Some(outcome) => outcome,
-        None => Outcome::Unreadable(reason),
-    }
+    trouble(item).await.unwrap_or(failed)
 }
 
 /// Why the file can't be judged now: it can't be opened, is another version, or its disk hangs.
@@ -203,6 +230,7 @@ async fn trouble(item: &Item) -> Option<Outcome> {
 enum Failure {
     NotStarted(io::Error),
     Failed(String),
+    Killed(ExitStatus),
 }
 
 /// Ends ffprobe when it is dropped before it is done.
@@ -252,6 +280,9 @@ async fn run<T: for<'de> Deserialize<'de>>(
         .wait_with_output()
         .await
         .map_err(|error| Failure::Failed(error.to_string()))?;
+    if output.status.code().is_none() {
+        return Err(Failure::Killed(output.status));
+    }
     if !output.status.success() {
         let said = String::from_utf8_lossy(&output.stderr);
         let reason = said.lines().last().unwrap_or("it gave no reason");
