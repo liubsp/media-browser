@@ -4,10 +4,9 @@ A private media library for the TV, phones, tablets and computers. Private, non-
 
 ## Licences and names
 
-- Code and dependencies that become part of media-browser: MIT, MIT-0, Apache-2.0, BSD-2-Clause, BSD-3-Clause, ISC,
-  Zlib, Unicode-3.0, CC0-1.0, and OFL-1.1 for fonts. No copyleft, source-available or unlicensed code.
-- Programs media-browser only starts or hands a link to (ffmpeg, ffprobe, Just Player, VLC) may have any licence and
-  are never vendored, linked or bundled.
-- Media metadata and artwork are fetched at run time into the user's own data directory, with the attribution
-  the provider asks for shown in the app; none of it is committed.
-- Real product names may appear where they name the product itself (Just Player, VLC, Google TV, TMDB).
+- Any dependency, code or asset may be used whose licence lets us use and share it free of charge, copyleft (GPL,
+  AGPL) and non-commercial ones included. Never ask the owner about a licence, nor pass over the best choice for one.
+- Our own code is MIT. Where a dependency asks for more, the released programs follow its terms (such as the GPL for
+  the whole program, or extra notices); the release build generates the notices.
+- Media metadata and artwork are fetched at run time into the user's own data directory and never committed.
+- Real product names may appear (Just Player, VLC, Google TV, TMDB).
