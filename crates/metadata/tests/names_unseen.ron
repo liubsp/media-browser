@@ -1,8 +1,5 @@
 // Messy names as in names.ron, written after the matching was done. The first run found 25 of 30; two misses then led to
 // more spellings being searched.
-//
-// namesake: without the right entry, one of the same name and nearly the same length is taken. The clues can't tell a
-// remake from the film played 4 % faster.
 [
     (name: "Nosferatu.1922.RESTORED.mkv", titles: ["Nosferatu"], year: 1922, m: 95, is: "Nosferatu", at: 1922),
     (name: "nosferatu 2024 web.mp4", titles: ["nosferatu 2024 web"], m: 132, is: "Nosferatu", at: 2024),
@@ -12,7 +9,7 @@
     (name: "Mummy Returns.mkv", titles: ["Mummy Returns"], m: 130, is: "The Mummy Returns", at: 2001),
     (name: "Shichinin_no_samurai_[Seven_Samurai].mkv", titles: ["Shichinin no samurai [Seven Samurai]"], m: 198, is: "Seven Samurai", at: 1954),
     (name: "7 Samurai 1954.mkv", titles: ["7 Samurai"], year: 1954, m: 207, is: "Seven Samurai", at: 1954),
-    (name: "The Magnificent Seven.mkv", titles: ["The Magnificent Seven"], m: 128, is: "The Magnificent Seven", at: 1960, namesake: true),
+    (name: "The Magnificent Seven.mkv", titles: ["The Magnificent Seven"], m: 128, is: "The Magnificent Seven", at: 1960),
     (name: "Les Miserables.mkv", titles: ["Les Miserables"], m: 158, is: "Les Misérables", at: 2012),
     (name: "Les.Miserables.2018.FRENCH.mkv", titles: ["Les Miserables"], year: 2018, m: 104, is: "Les Misérables", at: 2019),
     (name: "Jagten.AKA.The.Hunt.mkv", titles: ["Jagten AKA The Hunt"], m: 111, is: "The Hunt", at: 2012),

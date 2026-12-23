@@ -179,7 +179,9 @@ impl Reading {
 }
 
 /// Reads a title in every sensible way; `None` if it holds nothing but advertising.
-pub(crate) fn read(title: &str, kind: Kind) -> Option<Name> {
+///
+/// `season` is the one that all known episodes are of.
+pub(crate) fn read(title: &str, kind: Kind, season: Option<u16>) -> Option<Name> {
     let title = ID.replace_all(title, " ");
     let title = SITE.replace_all(&title, " ");
     let title = ADVERTISING.replace(&title, " ");
@@ -191,7 +193,7 @@ pub(crate) fn read(title: &str, kind: Kind) -> Option<Name> {
     let title = BRACKETED_YEAR.replace_all(&title, " $1 ");
 
     let mut parts = Vec::new();
-    let year_in = |text: &str| by_year(text).first().and_then(|(_, year)| *year);
+    let year_in = |text: &str| by_year(text).first().and_then(|(_, year, _)| *year);
     let outside = BRACKETS.replace_all(&title, |found: &Captures| match year_in(&found[1]) {
         Some(year) => format!(" {year} "),
         None => " ".to_owned(),
@@ -210,10 +212,32 @@ pub(crate) fn read(title: &str, kind: Kind) -> Option<Name> {
     let bare = before_tags(&bare);
 
     let mut readings = Vec::new();
-    for (text, year) in by_year(&bare) {
+    for (text, year, rest) in by_year(&bare) {
         for reading in without_leftovers(&text, kind) {
-            readings.push(Reading { year, ..reading });
+            let length = if PIECE.is_match(&rest) {
+                Length::Piece
+            } else {
+                reading.length
+            };
+            readings.push(Reading {
+                year,
+                length,
+                ..reading
+            });
         }
+    }
+    // `Forbrydelsen II` with episodes of the second season.
+    if kind == Kind::Series
+        && let Some(season) = season.filter(|season| *season > 1)
+        && let Some((before, last)) = readings[0].text.rsplit_once(' ')
+        && words(last)
+            .iter()
+            .all(|word| word.number == Some(u32::from(season)))
+    {
+        readings.push(Reading {
+            year: readings[0].year,
+            ..Reading::new(before, 6)
+        });
     }
     let whole = readings.first().map(|reading| reading.text.clone())?;
     if TWO_NAMES.is_match(&whole) {
@@ -228,7 +252,15 @@ pub(crate) fn read(title: &str, kind: Kind) -> Option<Name> {
             ..Reading::new(part, 8)
         });
     }
-    parts.extend(SUBTITLE.split(&whole).map(tidy));
+    let around: Vec<String> = SUBTITLE.split(&whole).map(tidy).collect();
+    // `James Bond 007 - Casino Royale`: the title may follow the name of the films it belongs to.
+    if let [_, .., last] = &around[..] {
+        readings.push(Reading {
+            year,
+            ..Reading::new(last, crate::fit::SUBTITLE)
+        });
+    }
+    parts.extend(around);
     parts.retain(|part| *part != whole && words(part).iter().any(|word| word.is_telling()));
 
     let mut distinct: Vec<Reading> = Vec::new();
@@ -296,10 +328,11 @@ fn before_tags(text: &str) -> String {
         .join(" ")
 }
 
-/// The title split at each year it holds, the last first, and then as a whole: the year may be part of it.
-fn by_year(text: &str) -> Vec<(String, Option<u16>)> {
+/// The title split at each year it holds, the last first, with the year and what follows it, and then as a whole: the year
+/// may be part of it.
+fn by_year(text: &str) -> Vec<(String, Option<u16>, String)> {
     let all: Vec<&str> = text.split_whitespace().collect();
-    let mut readings: Vec<(String, Option<u16>)> = all
+    let mut readings: Vec<(String, Option<u16>, String)> = all
         .iter()
         .enumerate()
         .rev()
@@ -309,11 +342,15 @@ fn by_year(text: &str) -> Vec<(String, Option<u16>)> {
                 .parse()
                 .ok()
                 .filter(|year| digits.len() == 4 && YEARS.contains(year))?;
-            let rest = if at == 0 { &all[1..] } else { &all[..at] };
-            (!rest.is_empty()).then(|| (rest.join(" "), Some(year)))
+            let (title, rest) = if at == 0 {
+                (&all[1..], &[][..])
+            } else {
+                (&all[..at], &all[at + 1..])
+            };
+            (!title.is_empty()).then(|| (title.join(" "), Some(year), rest.join(" ")))
         })
         .collect();
-    readings.push((all.join(" "), None));
+    readings.push((all.join(" "), None, String::new()));
     readings
 }
 

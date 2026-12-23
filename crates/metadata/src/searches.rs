@@ -12,12 +12,16 @@ const SHORTENED: usize = 4;
 
 /// The clues' titles with their readings. The second value is the title's place in the clues.
 pub(crate) fn names(clues: &Clues) -> Vec<(usize, Name)> {
+    let mut seasons = clues.episodes.iter().map(|(season, _)| *season);
+    let season = seasons
+        .next()
+        .filter(|first| seasons.all(|season| season == *first));
     clues
         .titles
         .iter()
         .enumerate()
         .filter(|(at, title)| *at == 0 || !is_shelf(title))
-        .filter_map(|(at, title)| Some((at, clean::read(title, clues.kind)?)))
+        .filter_map(|(at, title)| Some((at, clean::read(title, clues.kind, season)?)))
         .collect()
 }
 

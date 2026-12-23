@@ -23,6 +23,8 @@ pub struct Score {
     pub(crate) by_title: Option<usize>,
     /// Whether anything but the title speaks for the entry.
     pub(crate) is_backed: bool,
+    /// Whether the length differs and nothing else tells the entry from another of the same name.
+    is_open: bool,
 }
 
 /// One observation and what it adds or takes away.
@@ -35,6 +37,16 @@ pub struct Evidence {
 impl Score {
     pub fn points(&self) -> i32 {
         self.evidence.iter().map(|evidence| evidence.points).sum()
+    }
+
+    /// Whether the entry may be taken, if no other comes close.
+    pub(crate) fn is_enough(&self) -> bool {
+        self.points() >= ENOUGH && !self.is_open
+    }
+
+    /// Whether a title of the entry fits.
+    pub(crate) fn has_title(&self) -> bool {
+        self.evidence[0].points > 0
     }
 
     fn add(&mut self, points: i32, reason: impl Into<String>) {
@@ -63,12 +75,65 @@ pub fn score(clues: &Clues, candidate: &Candidate) -> Score {
     score_names(clues, &names(clues), candidate)
 }
 
+/// Whether no title of the entry fits, and the year, the length, the episodes or the country speak against it as well.
+pub(crate) fn contradicts(clues: &Clues, names: &[(usize, Name)], candidate: &Candidate) -> bool {
+    if names.is_empty() || score_names(clues, names, candidate).has_title() {
+        return false;
+    }
+    let titled = Candidate {
+        other_titles: known_titles(names),
+        ..candidate.clone()
+    };
+    let score = score_names(clues, names, &titled);
+    score.evidence[1..]
+        .iter()
+        .any(|evidence| evidence.points <= -20)
+}
+
+/// Every reading of the names, as an entry might be called.
+fn known_titles(names: &[(usize, Name)]) -> Vec<String> {
+    let readings = names.iter().flat_map(|(_, name)| &name.readings);
+    readings.map(|reading| reading.text.clone()).collect()
+}
+
+/// The most points `candidate`, as a search showed it, may have once its page is known: with the best title, length,
+/// episodes and countries the page could tell.
+pub(crate) fn best_case(clues: &Clues, names: &[(usize, Name)], candidate: &Candidate) -> Score {
+    let readings = names.iter().flat_map(|(_, name)| &name.readings);
+    let country = readings
+        .clone()
+        .find_map(|reading| reading.country.as_ref());
+    let country = clues.country.as_ref().or(country);
+    let years = readings.clone().filter_map(|reading| reading.year);
+    let last_year = clues.year.into_iter().chain(years).max();
+    let seasons = clues.episodes.iter().map(|(season, _)| *season);
+    let page = Candidate {
+        other_titles: known_titles(names),
+        last_year: last_year.max(candidate.year),
+        running_time: clues.running_time,
+        seasons: (candidate.id.kind() == EntryKind::Series).then(|| {
+            seasons
+                .chain([1])
+                .map(|season| (season, u16::MAX))
+                .collect()
+        }),
+        countries: if candidate.countries.is_empty() {
+            country.cloned().into_iter().collect()
+        } else {
+            candidate.countries.clone()
+        },
+        ..candidate.clone()
+    };
+    score_names(clues, names, &page)
+}
+
 /// [`score`] with the readings of the clues' titles at hand.
 pub(crate) fn score_names(clues: &Clues, names: &[(usize, Name)], candidate: &Candidate) -> Score {
     let mut score = Score {
         evidence: Vec::new(),
         by_title: None,
         is_backed: false,
+        is_open: false,
     };
     let titles = Titles::of(candidate);
     let Some(best) = best_title(clues, names, candidate, &titles) else {
@@ -87,25 +152,28 @@ pub(crate) fn score_names(clues: &Clues, names: &[(usize, Name)], candidate: &Ca
     if best.agree {
         score.add(10, "several names lead here");
     }
-    year(&mut score, best.year, candidate);
-    running_time(&mut score, clues, best.length, candidate);
+    let has_year = year(&mut score, best.year, candidate);
+    let has_length = running_time(&mut score, clues, best.length, candidate);
     if candidate.id.kind() == EntryKind::Series {
         episodes(&mut score, clues, best.episode, candidate);
     }
-    country(
+    let has_country = country(
         &mut score,
         clues.country.as_ref().or(best.country.as_ref()),
         candidate,
     );
+    score.is_open = !has_length
+        && !(has_year || has_country || best.is_unmistakable || best.fit.is_numbered || best.agree);
     if !score.is_backed && best.is_single_word {
         score.add(-8, "a single word and nothing else to go by");
     }
     score
 }
 
-fn year(score: &mut Score, year: Option<u16>, candidate: &Candidate) {
+/// Tells whether the year is exactly the entry's.
+fn year(score: &mut Score, year: Option<u16>, candidate: &Candidate) -> bool {
     let (Some(year), Some(of)) = (year, candidate.year) else {
-        return;
+        return false;
     };
     match year.abs_diff(of) {
         0 => score.add(25, format!("year {year}")),
@@ -120,15 +188,21 @@ fn year(score: &mut Score, year: Option<u16>, candidate: &Candidate) {
         },
         _ => score.add(-40, format!("year {year}, not {of}")),
     }
+    year == of
 }
 
 /// Films run 4 % faster on European television and discs, lose their credits or gain scenes; a shorter file may be one
 /// part of a film.
-fn running_time(score: &mut Score, clues: &Clues, named: Length, candidate: &Candidate) {
+///
+/// Tells whether the length is the entry's, as far as anybody knows it.
+fn running_time(score: &mut Score, clues: &Clues, named: Length, candidate: &Candidate) -> bool {
     let known = |time: Option<Duration>| time.filter(|time| time.as_secs() >= 60);
-    let (Some(file), Some(entry)) = (known(clues.running_time), known(candidate.running_time))
-    else {
-        return;
+    let Some(file) = known(clues.running_time) else {
+        return true;
+    };
+    let Some(entry) = known(candidate.running_time) else {
+        // Only films hardly anybody knows have none, but many a series.
+        return candidate.id.kind() == EntryKind::Series;
     };
     let ratio = file.as_secs_f64() / entry.as_secs_f64();
     let lengths = format!(
@@ -138,20 +212,22 @@ fn running_time(score: &mut Score, clues: &Clues, named: Length, candidate: &Can
     );
     if candidate.id.kind() == EntryKind::Series {
         match ratio {
-            0.8..1.25 => score.add(10, format!("length {lengths}")),
-            0.4..0.7 => score.add(-6, format!("length {lengths}")),
-            0.7..2.6 => {}
+            0.89..1.12 => score.add(10, format!("length {lengths}")),
+            0.75..1.25 => {}
+            // Two episodes in one file, or a length told with the advertisements.
+            0.4..2.6 => score.add(-6, format!("length {lengths}")),
             _ => score.add(-20, format!("length {lengths}")),
         }
-        return;
+        return (0.89..1.12).contains(&ratio);
     }
     let (points, what) = match ratio {
         0.97..1.035 => (20, "length"),
         0.945..0.97 => (14, "length at another speed"),
         0.86..0.945 => (0, "somewhat shorter"),
-        1.035..1.36 => (-6, "longer"),
+        1.035..1.45 => (-6, "longer"),
         0.75..0.86 => (-12, "shorter"),
-        _ => (-25, "length far off"),
+        // As much against the entry as another year.
+        _ => (-40, "length far off"),
     };
     let is_explained = match named {
         Length::Usual => false,
@@ -164,6 +240,7 @@ fn running_time(score: &mut Score, clues: &Clues, named: Length, candidate: &Can
         _ => points,
     };
     score.add(points, format!("{what}: {lengths}"));
+    is_explained || (0.97..1.035).contains(&ratio)
 }
 
 fn episodes(score: &mut Score, clues: &Clues, number: Option<u32>, candidate: &Candidate) {
@@ -222,16 +299,18 @@ fn episodes(score: &mut Score, clues: &Clues, number: Option<u32>, candidate: &C
     }
 }
 
-fn country(score: &mut Score, wanted: Option<&String>, candidate: &Candidate) {
+/// Tells whether the country is the entry's.
+fn country(score: &mut Score, wanted: Option<&String>, candidate: &Candidate) -> bool {
     let Some(wanted) = wanted.filter(|_| !candidate.countries.is_empty()) else {
-        return;
+        return false;
     };
     let code = match wanted.to_uppercase().as_str() {
         "UK" => "GB".to_owned(),
         "USA" => "US".to_owned(),
         code => code.to_owned(),
     };
-    if candidate.countries.contains(&code) {
+    let is_there = candidate.countries.contains(&code);
+    if is_there {
         score.add(15, format!("country {code}"));
     } else {
         score.add(
@@ -239,10 +318,13 @@ fn country(score: &mut Score, wanted: Option<&String>, candidate: &Candidate) {
             format!("country {code}, not {}", candidate.countries.join(", ")),
         );
     }
+    is_there
 }
 
 struct BestTitle {
     fit: Fit,
+    /// The name as it was read.
+    text: String,
     /// Of the title in the clues.
     place: usize,
     year: Option<u16>,
@@ -265,7 +347,7 @@ fn best_title(
 ) -> Option<BestTitle> {
     let independent = independent(names);
     let mut best: Option<BestTitle> = None;
-    let mut fitting = 0;
+    let mut fitting: Vec<Vec<Word>> = Vec::new();
     for (place, name) in &independent {
         let mut of_name: Option<BestTitle> = None;
         for (reading, year) in dated(name, clues.year, candidate) {
@@ -293,6 +375,7 @@ fn best_title(
                         .count()
                         < 2,
                     is_unmistakable: fit.telling >= 4,
+                    text: reading.text.clone(),
                     fit,
                     place: *place,
                     year,
@@ -305,7 +388,12 @@ fn best_title(
             }
         }
         let Some(of_name) = of_name else { continue };
-        fitting += usize::from(of_name.fit.points >= ENOUGH - 10);
+        // The same words once more tell nothing new.
+        let own = words(&of_name.text);
+        if of_name.fit.points >= ENOUGH - 10 && !fitting.iter().any(|other| is_within(&own, other))
+        {
+            fitting.push(own);
+        }
         if best
             .as_ref()
             .is_none_or(|best| of_name.fit.points > best.fit.points)
@@ -314,7 +402,7 @@ fn best_title(
         }
     }
     let mut best = best?;
-    best.agree = fitting > 1 || holds_two_names(&names[0].1, titles);
+    best.agree = fitting.len() > 1 || holds_two_names(&names[0].1, titles);
     best.disagrees_with_first = names.first().is_some_and(|(place, name)| {
         *place != best.place
             && !words(&name.readings[0].text)
@@ -326,7 +414,11 @@ fn best_title(
 
 /// The names that aren't just a part of an earlier one.
 fn independent(names: &[(usize, Name)]) -> Vec<&(usize, Name)> {
-    let words_of = |name: &Name| words(&name.readings[0].text);
+    // Of all readings, as `Blade Runner 2049` may be read as `Blade Runner` of the year 2049.
+    let words_of = |name: &Name| -> Vec<Word> {
+        let readings = name.readings.iter();
+        readings.flat_map(|reading| words(&reading.text)).collect()
+    };
     names
         .iter()
         .enumerate()
@@ -355,7 +447,6 @@ fn dated(name: &Name, year: Option<u16>, candidate: &Candidate) -> Vec<(Reading,
     let is_in_title = |year: u16| {
         [&candidate.title, &candidate.original_title]
             .into_iter()
-            .chain(&candidate.other_titles)
             .any(|title| {
                 words(title)
                     .iter()
@@ -377,25 +468,31 @@ fn dated(name: &Name, year: Option<u16>, candidate: &Candidate) -> Vec<(Reading,
     dated
 }
 
-/// Whether the name holds two of the entry's titles that share no telling word.
+/// Whether the name holds two of the entry's titles, neither of them a part of the other.
 fn holds_two_names(name: &Name, titles: &Titles) -> bool {
-    let own = words(&name.readings[0].text);
+    let texts = name.parts.iter().chain([&name.readings[0].text]);
+    let own: Vec<Word> = texts.flat_map(|text| words(text)).collect();
     let held: Vec<&Title> = titles
         .0
         .iter()
         .filter(|title| {
             title.words.iter().any(Word::is_telling)
-                && title
-                    .words
-                    .iter()
-                    .all(|word| own.iter().any(|other| other.same(word)))
+                && [Some(&title.words), title.latin.as_ref()]
+                    .into_iter()
+                    .flatten()
+                    .any(|words| is_within(words, &own))
         })
         .collect();
     held.iter().any(|one| {
-        held.iter().any(|other| {
-            !one.words
-                .iter()
-                .any(|word| word.is_telling() && other.words.iter().any(|w| w.same(word)))
-        })
+        let is_other = |other: &&Title| {
+            !is_within(&one.words, &other.words) && !is_within(&other.words, &one.words)
+        };
+        held.iter().any(is_other)
     })
+}
+
+/// Whether `other` has all the telling words of `some`.
+fn is_within(some: &[Word], other: &[Word]) -> bool {
+    some.iter()
+        .all(|word| !word.is_telling() || other.iter().any(|other| other.same(word)))
 }

@@ -6,8 +6,11 @@ use crate::text::{Word, is_all_latin, join_alike, joined, latin, words};
 
 /// A title of the entry that fits word for word.
 const TITLE: i32 = 60;
-/// The most that differences between two titles can cost; no evidence makes up for it but year and length together.
-const DIFFERENT: i32 = 50;
+/// What words cost that only one of the two titles holds, if nothing explains them: more than all other evidence together
+/// can make up for. One shared word, the year and the length happen to agree too often.
+const DIFFERENT: i32 = 110;
+/// A subtitle left out. Only the year and the length together make up for it.
+pub(crate) const SUBTITLE: i32 = 33;
 
 /// An entry's titles, ready to compare.
 pub(crate) struct Titles(pub Vec<Title>);
@@ -16,7 +19,7 @@ pub(crate) struct Title {
     text: String,
     pub words: Vec<Word>,
     /// In Latin letters, if they aren't.
-    latin: Option<Vec<Word>>,
+    pub latin: Option<Vec<Word>>,
     /// How many of the words come before a subtitle.
     main: usize,
     /// Whether it is the entry's own title, not one from another language or country.
@@ -36,11 +39,15 @@ impl Titles {
             if words.is_empty() || titles.iter().any(|title| title.words == words) {
                 continue;
             }
-            let main = text
-                .find([':', '(', '–'])
-                .or_else(|| text.find(" - "))
-                .or_else(|| text.find(" or "))
-                .map_or(0, |end| crate::text::words(&text[..end]).len());
+            let main = [
+                text.find([':', '(', '–']),
+                text.find(" - "),
+                text.find(" or "),
+            ]
+            .into_iter()
+            .flatten()
+            .min()
+            .map_or(0, |end| crate::text::words(&text[..end]).len());
             titles.push(Title {
                 latin: (!is_all_latin(text)).then(|| latin(text)),
                 text: text.clone(),
@@ -65,6 +72,8 @@ pub(crate) struct Fit {
     pub points: i32,
     /// How many telling words the name and the title share.
     pub telling: usize,
+    /// Whether they also share the number of a sequel.
+    pub is_numbered: bool,
     pub reason: String,
 }
 
@@ -97,6 +106,7 @@ pub(crate) fn compare(
     Some(Fit {
         points,
         telling: found.telling,
+        is_numbered: found.is_numbered,
         reason,
     })
 }
@@ -107,6 +117,7 @@ struct Difference {
     what: Vec<String>,
     /// How many telling words both share.
     telling: usize,
+    is_numbered: bool,
 }
 
 /// What a name and a title differ in. `None` if they share no telling word.
@@ -133,10 +144,14 @@ fn compare_words(
     let mut typos = 0;
     let mut cost = 0;
     let mut what = Vec::new();
-    // Initials stand for the words they begin: `LOTR`, `MI`.
-    for (word, stands_for) in name.iter().zip(&mut stands_for) {
-        if word.number.is_none()
+    // Initials stand for the words they begin: `LOTR`, `MI`. Two or three letters alone begin the words of many a title.
+    let may_be_initials = |word: &Word| {
+        word.number.is_none()
             && word.text.len() > 1
+            && (name.len() > 1 || word.text.chars().count() > 3)
+    };
+    for (word, stands_for) in name.iter().zip(&mut stands_for) {
+        if may_be_initials(word)
             && !title.iter().any(|other| other.same(word))
             && let Some(start) = initials(word, &title, &is_taken)
         {
@@ -192,24 +207,30 @@ fn compare_words(
 
     // Words only the title has.
     let missing: Vec<usize> = (0..title.len()).filter(|&at| !is_taken[at]).collect();
+    let is_numbered = is_numbered(&name, &stands_for);
     if missing.iter().any(|&at| title[at].is_telling()) {
         let list: Vec<&str> = missing.iter().map(|&at| title[at].text.as_str()).collect();
         what.push(format!("missing {:?}", list.join(" ")));
-        let is_subtitle = main > 0 && missing.iter().all(|&at| at >= main);
+        let is_subtitle = main > 0
+            && missing
+                .iter()
+                .all(|&at| at >= main || !title[at].is_telling());
         let numbers: Vec<u32> = missing.iter().filter_map(|&at| title[at].number).collect();
         cost += if numbers.iter().any(|number| *number != 1) {
             // Another part of a series of films.
             DIFFERENT
+        } else if is_subtitle && is_numbered {
+            // `Terminator 2` names the film as well as `Terminator 2: Judgment Day`.
+            8
         } else if is_subtitle {
-            27
+            SUBTITLE
         } else if missing
             .iter()
             .all(|&at| title[at].number == Some(1) || !title[at].is_telling())
         {
             8
         } else {
-            let share = share(&title, missing.iter().copied());
-            (12 + share).min(DIFFERENT)
+            DIFFERENT
         };
     } else {
         cost += missing
@@ -239,24 +260,20 @@ fn compare_words(
     if !telling.is_empty() {
         let list: Vec<&str> = telling.iter().map(|&at| name[at].text.as_str()).collect();
         what.push(format!("the additional {:?}", list.join(" ")));
-        let mut numbers = 0;
-        for &at in &telling {
+        let explained = |at: usize| {
             let is_followed =
                 (at + 1..name.len()).any(|at| stands_for[at].is_some() && name[at].is_telling());
-            match name[at].number {
-                None => {}
-                // The first film of several has no number of its own.
-                Some(1) => numbers += 5,
-                // `3 - The Return of the King`: a place in a collection.
-                Some(_) if is_followed => numbers += 5,
-                Some(_) => numbers += DIFFERENT,
-            }
-        }
-        let others = telling
-            .iter()
-            .copied()
-            .filter(|&at| name[at].number.is_none());
-        cost += (numbers + 14 * share(&name, others) / 10).min(DIFFERENT);
+            // The first film of several has no number of its own. `3 - The Return of the King` tells a place in a
+            // collection.
+            name[at]
+                .number
+                .is_some_and(|number| number == 1 || is_followed)
+        };
+        cost += if telling.iter().all(|&at| explained(at)) {
+            5 * telling.len() as i32
+        } else {
+            DIFFERENT
+        };
     } else {
         cost += extra
             .iter()
@@ -278,14 +295,25 @@ fn compare_words(
         cost,
         what,
         telling: shared,
+        is_numbered,
     })
 }
 
-/// How much of all words the chosen ones make up, in percent.
-fn share(words: &[Word], chosen: impl Iterator<Item = usize>) -> i32 {
-    let all: usize = words.iter().map(|word| word.weight).sum();
-    let chosen: usize = chosen.map(|at| words[at].weight).sum();
-    (100 * chosen / all.max(1)) as i32
+/// Whether both have the number of a sequel, `2` or `II`, and another telling word. A word such as `Seven` may be part of
+/// the title itself.
+fn is_numbered(name: &[Word], stands_for: &[Option<usize>]) -> bool {
+    let shared = || {
+        let words = name.iter().zip(stands_for);
+        words.filter(|(word, at)| at.is_some() && word.is_telling())
+    };
+    let is_figure = |word: &Word| {
+        word.text
+            .chars()
+            .all(|c| c.is_ascii_digit() || "ivx".contains(c))
+    };
+    shared().any(|(word, _)| {
+        is_figure(word) && word.number.is_some_and(|number| (2..=9).contains(&number))
+    }) && shared().any(|(word, _)| word.number.is_none())
 }
 
 /// Where in the title the words begin whose first letters make up `word`.

@@ -1,23 +1,21 @@
 //! Asks a provider until one entry convinces.
 
+use std::cmp::Reverse;
+
 use tracing::{debug, info};
 
 use crate::clean::Name;
-use crate::score::{ENOUGH, score_names};
+use crate::score::{ENOUGH, best_case, contradicts, score_names};
 use crate::searches::{names, searches};
-use crate::{
-    Candidate, Clues, Entry, EntryId, EntryKind, ExternalId, Kind, Provider, ProviderError, Score,
-};
+use crate::{Candidate, Clues, Entry, EntryId, ExternalId, Kind, Provider, ProviderError, Score};
 
 /// Two entries closer than this are nearly equal.
 const CLEARLY: i32 = 13;
 /// Of two nearly equal entries one wins if this many times more people know it, and at least [`KNOWN`].
-const FAR_BETTER_KNOWN: u32 = 20;
+const FAR_BETTER_KNOWN: u32 = 100;
 const KNOWN: u32 = 100;
-/// How many entries are looked at closely for one film or series.
-const MAX_PAGES: usize = 8;
-/// How many of them, after one search, whose known titles don't fit. The search may have found them by another title.
-const MAX_DOUBTFUL: usize = 3;
+/// How many entries are looked at closely for one video: about what two searches give.
+const MAX_PAGES: usize = 40;
 /// How many seasons are fetched at once.
 const SEASONS_AT_ONCE: usize = 10;
 
@@ -75,11 +73,15 @@ struct Seen {
     /// The entry's own page, once fetched.
     entry: Option<Entry>,
     is_gone: bool,
+    /// The most points it may have once its page is known.
+    promise: i32,
 }
 
 impl Seen {
-    fn is_doubtful(&self) -> bool {
-        self.score.evidence[0].points <= 0
+    /// Whether it is so much better known than `rival` that a name both share means this one.
+    fn outshines(&self, rival: &Self) -> bool {
+        let (votes, of_rival) = (self.candidate.votes, rival.candidate.votes);
+        votes >= KNOWN && of_rival.saturating_mul(FAR_BETTER_KNOWN) <= votes
     }
 }
 
@@ -99,10 +101,26 @@ impl<P: Provider> Hunt<'_, P> {
                     Kind::Unsure => vec![EntryId::Film(*id), EntryId::Series(*id)],
                 },
             };
+            // TMDB numbers films and series apart, so the number alone may mean either.
+            let is_vague = entries.len() > 1;
             let mut best: Option<(i32, Entry)> = None;
             for id in entries {
                 if let Some(entry) = self.page(id).await? {
-                    let points = self.score(&entry.candidate()).points();
+                    let candidate = entry.candidate();
+                    let score = self.score(&candidate);
+                    let is_wrong = if is_vague {
+                        !score.has_title()
+                    } else {
+                        contradicts(self.clues, &self.names, &candidate)
+                    };
+                    if is_wrong {
+                        info!(
+                            "the id {id:?} in a name is that of {:?}, passed over",
+                            candidate.title
+                        );
+                        continue;
+                    }
+                    let points = score.points();
                     if best.as_ref().is_none_or(|(most, _)| points > *most) {
                         best = Some((points, entry));
                     }
@@ -133,7 +151,9 @@ impl<P: Provider> Hunt<'_, P> {
             .all(|seen| seen.candidate.id != candidate.id)
         {
             let score = self.score(&candidate);
+            let promise = best_case(self.clues, &self.names, &candidate).points();
             self.seen.push(Seen {
+                promise,
                 candidate,
                 score,
                 entry: None,
@@ -145,27 +165,13 @@ impl<P: Provider> Hunt<'_, P> {
     /// Fetches the pages of those entries that may win or stand in the way of the best one. Only a page tells the other
     /// titles, the length and the episodes.
     async fn look_closer(&mut self) -> Result<(), ProviderError> {
-        let mut doubtful = 0;
         while self.pages < MAX_PAGES {
-            let best = self
-                .seen
-                .iter()
-                .filter(|seen| seen.entry.is_some())
-                .map(|seen| seen.score.points())
-                .max()
-                .unwrap_or(0);
-            let next = self
-                .seen
-                .iter()
-                .enumerate()
-                .filter(|(_, seen)| seen.entry.is_none() && !seen.is_gone)
-                .filter(|(_, seen)| doubtful < MAX_DOUBTFUL || !seen.is_doubtful())
-                .map(|(at, seen)| (self.promise(seen), at))
-                .filter(|(promise, _)| *promise > best.max(ENOUGH) - CLEARLY)
-                .max_by_key(|(promise, at)| (*promise, std::cmp::Reverse(*at)));
-            let Some((_, at)) = next else { break };
+            // First those whose known title fits; their pages may settle it.
+            let next = (0..self.seen.len())
+                .filter(|at| self.may_matter(&self.seen[*at]))
+                .max_by_key(|&at| (self.seen[at].score.points(), Reverse(at)));
+            let Some(at) = next else { break };
             self.pages += 1;
-            doubtful += usize::from(self.seen[at].is_doubtful());
             match self.page(self.seen[at].candidate.id).await? {
                 Some(entry) => {
                     self.seen[at].candidate = entry.candidate();
@@ -178,63 +184,54 @@ impl<P: Provider> Hunt<'_, P> {
         Ok(())
     }
 
-    /// The points an entry may reach once its page is known.
-    fn promise(&self, seen: &Seen) -> i32 {
-        let length = if self.clues.running_time.is_some() {
-            20
-        } else {
-            0
-        };
-        let episodes = match seen.candidate.id.kind() {
-            EntryKind::Series if !self.clues.episodes.is_empty() => 15,
-            _ => 0,
-        };
-        // The search found it by one of its titles, maybe by one it doesn't show.
-        let title = 40 - seen.score.evidence[0].points.min(40);
-        seen.score.points() + title + length + episodes
+    /// Whether an entry's page isn't known yet and could change which entry is taken.
+    fn may_matter(&self, seen: &Seen) -> bool {
+        if seen.entry.is_some() || seen.is_gone || seen.promise < ENOUGH {
+            return false;
+        }
+        let Some(best) = self.best() else { return true };
+        let lead = best.score.points() - seen.promise;
+        // With one name only, both would be called by the same.
+        let is_outshone = self.names.len() == 1 && best.outshines(seen) && lead > -CLEARLY;
+        lead < CLEARLY && !is_outshone
+    }
+
+    /// The entry with the most points of those that may be taken.
+    fn best(&self) -> Option<&Seen> {
+        self.seen
+            .iter()
+            .filter(|seen| seen.entry.is_some() && seen.score.is_enough())
+            .max_by_key(|seen| seen.score.points())
     }
 
     fn verdict(&self, is_last: bool) -> Verdict {
-        let mut ranked: Vec<(usize, &Seen)> = self
-            .seen
-            .iter()
-            .enumerate()
-            .filter(|(_, seen)| seen.entry.is_some())
-            .collect();
-        ranked.sort_by_key(|(_, seen)| std::cmp::Reverse(seen.score.points()));
-        let Some(&(first, best)) = ranked.first() else {
+        let Some(best) = self.best() else {
             return Verdict::Open;
         };
-        if best.score.points() < ENOUGH {
-            return Verdict::Open;
-        }
         // Another name that nothing explains yet may lead elsewhere.
         if !is_last && !best.score.is_backed && self.names.len() > 1 {
             return Verdict::Open;
         }
-        let near: Vec<(usize, &Seen)> = ranked
-            .iter()
-            .copied()
-            .filter(|(_, other)| best.score.points() - other.score.points() < CLEARLY)
-            .collect();
-        if near.len() == 1 {
-            return Verdict::Clear(first);
+        if self.seen.iter().any(|seen| self.may_matter(seen)) {
+            return Verdict::Open;
         }
-        let known = near
-            .iter()
-            .filter(|(_, seen)| seen.score.points() >= ENOUGH)
+        let points = best.score.points();
+        let near = || {
+            self.seen.iter().enumerate().filter(move |(_, seen)| {
+                seen.entry.is_some() && points - seen.score.points() < CLEARLY
+            })
+        };
+        let known = near()
+            .filter(|(_, seen)| seen.score.is_enough())
             .max_by_key(|(_, seen)| seen.candidate.votes);
         match known {
-            Some((at, seen))
-                if seen.candidate.votes >= KNOWN
-                    && near.iter().all(|(other, rival)| {
-                        other == at
-                            || rival.score.by_title == seen.score.by_title
-                                && rival.candidate.votes.saturating_mul(FAR_BETTER_KNOWN)
-                                    <= seen.candidate.votes
-                    }) =>
+            Some((at, known))
+                if near().all(|(other, rival)| {
+                    other == at
+                        || rival.score.by_title == known.score.by_title && known.outshines(rival)
+                }) =>
             {
-                Verdict::Clear(*at)
+                Verdict::Clear(at)
             }
             _ => Verdict::Open,
         }
@@ -261,7 +258,7 @@ impl<P: Provider> Hunt<'_, P> {
 
     fn explain_nothing(&self, what: &str) {
         let mut ranked: Vec<&Seen> = self.seen.iter().collect();
-        ranked.sort_by_key(|seen| std::cmp::Reverse(seen.score.points()));
+        ranked.sort_by_key(|seen| Reverse(seen.score.points()));
         info!(
             "nothing convincing for {what:?} among {} entries",
             ranked.len()
