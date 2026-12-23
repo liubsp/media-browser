@@ -9,6 +9,9 @@ import android.widget.Button
 import android.widget.EditText
 import android.widget.TextView
 
+/** Fits on one line of a phone. */
+private const val MAX_NAME = 32
+
 /** Asks where the library is: offers what the home network announces, and a field to type its address. */
 class SetupScreen(private val activity: Activity, private val chosen: (String) -> Unit) {
     private val view: View = activity.findViewById(R.id.setup)
@@ -66,6 +69,12 @@ class SetupScreen(private val activity: Activity, private val chosen: (String) -
         if (address != null) chosen(address)
     }
 
+    /** Keeps a name from the network short and on its line, so that it can't pass for the address below it. */
+    private fun oneLine(name: String): String {
+        val plain = name.replace(Regex("""[\p{C}\p{Z}]+"""), " ").trim()
+        return if (plain.length <= MAX_NAME) plain else plain.take(MAX_NAME - 1).trimEnd() + "…"
+    }
+
     private fun list(libraries: Map<String, String>) {
         val selected = foundList.focusedChild?.tag
         val hadNone = foundList.childCount == 0
@@ -73,7 +82,7 @@ class SetupScreen(private val activity: Activity, private val chosen: (String) -
         foundList.removeAllViews()
         for ((name, address) in libraries) {
             val button = LayoutInflater.from(activity).inflate(R.layout.found, foundList, false) as Button
-            button.text = activity.getString(R.string.setup_library, name, address)
+            button.text = activity.getString(R.string.setup_library, oneLine(name), address)
             button.tag = address
             button.setOnClickListener { chosen(address) }
             foundList.addView(button)

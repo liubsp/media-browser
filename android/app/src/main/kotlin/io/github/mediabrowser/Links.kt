@@ -66,14 +66,16 @@ fun homeAddress(input: String): String? {
     val match = ADDRESS.matchEntire(input.filterNot { it.isWhitespace() }) ?: return null
     val (scheme, host, port, path) = match.destructured
     if (port.isNotEmpty() && port.toInt() !in 1..65535) return null
-    // Browsers read an unfinished number address such as 192.168.1 as another, complete one.
-    if (host.all { it.isDigit() || it == '.' }) {
-        val parts = host.split('.')
-        if (parts.size != 4 || parts.any { it.length > 3 || it.toInt() > 255 }) return null
-    }
+    // Browsers read an unfinished number address such as 192.168.1, or one with leading zeros, as another one.
+    val parts = host.split('.')
+    val isNumeric = parts.last().run { all { it.isDigit() } || startsWith("0x", ignoreCase = true) }
+    if (isNumeric && (parts.size != 4 || parts.any { it.toUByteOrNull()?.toString() != it })) return null
     return buildString {
-        append(scheme.lowercase().ifEmpty { "http" }).append("://").append(host.lowercase())
-        if (port.isNotEmpty()) append(':').append(port)
+        val lowerScheme = scheme.lowercase().ifEmpty { "http" }
+        append(lowerScheme).append("://").append(host.lowercase())
+        // The usual port is left out, as browsers do, so that addresses can be compared.
+        val usual = if (lowerScheme == "http") 80 else 443
+        if (port.isNotEmpty() && port.toInt() != usual) append(':').append(port.toInt())
         append(path.ifEmpty { "/" })
     }
 }

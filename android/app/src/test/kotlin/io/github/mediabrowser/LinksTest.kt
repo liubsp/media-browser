@@ -32,6 +32,25 @@ class LinksTest {
         }
     }
 
+    /** As the web program writes a name into a link: everything but letters, digits and -._~ in percent form. */
+    private fun encoded(name: String) = Uri.encode(name).replace(Regex("[!'()*]")) { "%%%02X".format(it.value[0].code) }
+
+    @Test
+    fun `the player gets the address of any name byte for byte, and its title`() {
+        for (name in listOf(
+            "What #1?", "100% Wolf", "50%25 off", "Fast; Furious;end", "It's \"Quoted\" & <b>", "Party \uD83C\uDF89",
+            "Северный перрон", "雪の灯台", "a+b=c", "S.title=x;scheme=file", "intent#Intent;end",
+        )) {
+            for (text in listOf(encoded(name), Uri.encode(name))) {
+                val path = "media.example:8090/media/abc/$text.mkv"
+                val link = link(path).replace("S.title=Test%20Film", "S.title=$text")
+                val intent = playerRequest(link)!!.intent()
+                assertEquals(name, "https://$path", intent.dataString)
+                assertEquals(name, name, intent.getStringExtra("title"))
+            }
+        }
+    }
+
     @Test
     fun `a film on plain http opens too`() {
         assertEquals("http", playerRequest(link().replace("scheme=https;", "scheme=http;"))!!.film.scheme)
@@ -111,7 +130,8 @@ class LinksTest {
             assertTrue(page, belongsTo(home, Uri.parse(page)))
         }
         for (page in listOf(
-            "http://other.example:8080/", "https://other.example/", "http://media.example.evil.example/", "http://media.example@evil.example/",
+            "http://other.example:8080/", "https://other.example/",
+            "http://media.example.evil.example/", "http://media.example@evil.example/",
             "file:///sdcard/x.html", "javascript:alert(1)", "content://media.example/x", "about:blank",
         )) {
             assertFalse(page, belongsTo(home, Uri.parse(page)))
@@ -126,7 +146,9 @@ class LinksTest {
             " 192.168. 1.20:8080 " to "http://192.168.1.20:8080/",
             "Media-Box" to "http://media-box/",
             "HTTPS://Media.Example/Library" to "https://media.example/Library",
-            "http://media_box.lan:80/a?b=c" to "http://media_box.lan:80/a?b=c",
+            "http://media_box.lan:81/a?b=c" to "http://media_box.lan:81/a?b=c",
+            "http://media.example:80/a" to "http://media.example/a",
+            "https://media.example:443" to "https://media.example/",
             "[fd00::1]:8080" to "http://[fd00::1]:8080/",
         )
         for ((typed, address) in expected) assertEquals(typed, address, homeAddress(typed))
@@ -135,7 +157,8 @@ class LinksTest {
     @Test
     fun `unfinished or foreign addresses are refused`() {
         for (typed in listOf(
-            "", "http://", "192.168.1.", "192.168.1", "192.168.1.300", "1921681020", "media..example", ".example",
+            "", "http://", "192.168.1.", "192.168.1", "192.168.1.300", "192.168.1.020", "192.168.1.0x14", "1921681020",
+            "media..example", ".example",
             "media.example:", "media.example:0", "media.example:70000", "ftp://media.example", "file:///etc/hosts",
             "javascript:alert(1)", "user:secret@media.example", "?",
         )) {
