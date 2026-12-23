@@ -101,18 +101,8 @@ impl Tally {
     }
 }
 
-/// Every third row is held out: it was never looked at while the matching was tuned.
-fn rows(held_out: bool) -> Vec<Row> {
-    let rows: Vec<Row> = ron::from_str(include_str!("../names.ron")).expect("names.ron");
-    rows.into_iter()
-        .enumerate()
-        .filter(|(at, _)| (at % 3 == 2) == held_out)
-        .map(|(_, row)| row)
-        .collect()
-}
-
-async fn check(held_out: bool, at_least: usize) {
-    let rows = rows(held_out);
+async fn check(rows: &str, at_least: usize) {
+    let rows: Vec<Row> = ron::from_str(rows).expect("a table of names");
     let present = Tally::of(&rows, false).await;
     let missing = Tally::of(&rows, true).await;
     let share = present.report("the right entry is there");
@@ -127,11 +117,10 @@ async fn check(held_out: bool, at_least: usize) {
 
 #[tokio::test]
 async fn messy_names_lead_to_their_entries_and_never_to_wrong_ones() {
-    check(false, 90).await;
+    check(include_str!("../names.ron"), 95).await;
 }
 
 #[tokio::test]
-#[ignore = "held out until the matching is done"]
-async fn messy_names_not_used_for_tuning_do_as_well() {
-    check(true, 80).await;
+async fn names_not_used_for_tuning_do_nearly_as_well() {
+    check(include_str!("../names_unseen.ron"), 80).await;
 }

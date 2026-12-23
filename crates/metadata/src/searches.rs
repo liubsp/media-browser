@@ -90,23 +90,49 @@ fn shorter(text: &str) -> Vec<String> {
         .collect()
 }
 
-/// The title as it may be spelled at the provider: `ü` for `ue`, and Cyrillic for a transcribed Russian title.
+/// The title as it may be spelled at the provider: `IV` or `Four` for `4`, `ü` for `ue`, and Cyrillic for a transcribed Russian
+/// title.
 fn other_spellings(text: &str) -> Vec<String> {
-    if !text.is_ascii() {
-        return Vec::new();
-    }
-    let lower = text.to_lowercase();
-    let umlauts = lower
-        .replace("ae", "ä")
-        .replace("oe", "ö")
-        .replace("ue", "ü");
     let mut spellings = Vec::new();
-    if umlauts != lower {
-        spellings.push(umlauts);
+    for spelled in [ROMAN, ENGLISH] {
+        let spelled: Vec<&str> = text
+            .split_whitespace()
+            .enumerate()
+            .map(|(at, word)| {
+                let number: usize = word.trim_start_matches('0').parse().unwrap_or(0);
+                // The first number is 2: a first film has none.
+                let index = number.checked_sub(2).filter(|_| at > 0);
+                index
+                    .and_then(|at| spelled.get(at).copied())
+                    .unwrap_or(word)
+            })
+            .collect();
+        spellings.push(spelled.join(" "));
     }
-    spellings.push(cyrillic(&lower));
+    if text.is_ascii() {
+        let lower = text.to_lowercase();
+        spellings.push(
+            lower
+                .replace("ae", "ä")
+                .replace("oe", "ö")
+                .replace("ue", "ü"),
+        );
+        if !NOT_RUSSIAN.iter().any(|letters| lower.contains(letters)) {
+            spellings.push(cyrillic(&lower));
+        }
+    }
     spellings
 }
+
+const ROMAN: [&str; 11] = [
+    "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X", "XI", "XII",
+];
+const ENGLISH: [&str; 11] = [
+    "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten", "Eleven", "Twelve",
+];
+
+/// Letters that no transcription of Russian holds.
+const NOT_RUSSIAN: [&str; 8] = ["w", "q", "x", "th", "ck", "ee", "oo", "ph"];
 
 fn cyrillic(text: &str) -> String {
     const LETTERS: [(&str, &str); 43] = [

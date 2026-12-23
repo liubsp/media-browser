@@ -131,8 +131,25 @@ fn compare_words(
     let mut stands_for: Vec<Option<usize>> = vec![None; name.len()];
     let mut is_taken = vec![false; title.len()];
     let mut typos = 0;
+    let mut cost = 0;
+    let mut what = Vec::new();
+    // Initials stand for the words they begin: `LOTR`, `MI`.
     for (word, stands_for) in name.iter().zip(&mut stands_for) {
-        if let Some(at) = (0..title.len()).find(|&at| !is_taken[at] && title[at].same(word)) {
+        if word.number.is_none()
+            && word.text.len() > 1
+            && !title.iter().any(|other| other.same(word))
+            && let Some(start) = initials(word, &title, &is_taken)
+        {
+            is_taken[start..start + word.text.chars().count()].fill(true);
+            *stands_for = Some(start);
+            cost += 8;
+            what.push(format!("the initials {}", word.text));
+        }
+    }
+    for (word, stands_for) in name.iter().zip(&mut stands_for) {
+        if stands_for.is_none()
+            && let Some(at) = (0..title.len()).find(|&at| !is_taken[at] && title[at].same(word))
+        {
             *stands_for = Some(at);
             is_taken[at] = true;
         }
@@ -165,23 +182,6 @@ fn compare_words(
         .count();
     if shared == 0 {
         return None;
-    }
-
-    let mut cost = 0;
-    let mut what = Vec::new();
-
-    // Initials stand for the words they begin: `LOTR`, `MI`.
-    for (word, stands_for) in name.iter().zip(&mut stands_for) {
-        if stands_for.is_none()
-            && word.text.len() > 1
-            && let Some(start) = initials(word, &title, &is_taken)
-        {
-            let length = word.text.chars().count();
-            is_taken[start..start + length].fill(true);
-            *stands_for = Some(start);
-            cost += 8;
-            what.push(format!("the initials {}", word.text));
-        }
     }
 
     if typos > 0 {
@@ -265,7 +265,11 @@ fn compare_words(
             .min(3);
     }
 
-    let order: Vec<usize> = stands_for.into_iter().flatten().collect();
+    let order: Vec<usize> = stands_for
+        .into_iter()
+        .flatten()
+        .filter(|&at| title[at].is_telling())
+        .collect();
     if !order.is_sorted() {
         cost += 4;
         what.push("the order".to_owned());

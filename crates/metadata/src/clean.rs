@@ -4,7 +4,7 @@
 
 use std::sync::LazyLock;
 
-use regex::Regex;
+use regex::{Captures, Regex};
 
 use crate::Kind;
 use crate::text::{is_latin, words};
@@ -191,13 +191,18 @@ pub(crate) fn read(title: &str, kind: Kind) -> Option<Name> {
     let title = BRACKETED_YEAR.replace_all(&title, " $1 ");
 
     let mut parts = Vec::new();
-    let outside = BRACKETS.replace_all(&title, " ");
+    let year_in = |text: &str| by_year(text).first().and_then(|(_, year)| *year);
+    let outside = BRACKETS.replace_all(&title, |found: &Captures| match year_in(&found[1]) {
+        Some(year) => format!(" {year} "),
+        None => " ".to_owned(),
+    });
     let bare = if words(&outside).is_empty() {
         title.replace(['[', ']', '(', ')', '{', '}'], " ")
     } else {
         parts.extend(
             BRACKETS
                 .captures_iter(&title)
+                .filter(|found| year_in(&found[1]).is_none())
                 .map(|found| before_tags(&found[1])),
         );
         outside.into_owned()

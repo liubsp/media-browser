@@ -16,7 +16,17 @@ pub(crate) struct Word {
 const JOINING: [&str; 7] = ["and", "und", "et", "y", "e", "i", "и"];
 
 /// Words often left out of a file's name, and names of studios put before a title.
-const LIGHT: [&str; 50] = [
+const LIGHT: [&str; 60] = [
+    "with",
+    "from",
+    "for",
+    "by",
+    "at",
+    "mit",
+    "von",
+    "aus",
+    "avec",
+    "con",
     "the",
     "a",
     "an",
@@ -151,8 +161,8 @@ fn number(word: &str, after_part: bool) -> Option<u32> {
         "viii" | "eight" => 8,
         "ix" | "nine" => 9,
         "x" | "ten" => 10,
-        "xi" => 11,
-        "xii" => 12,
+        "xi" | "eleven" => 11,
+        "xii" | "twelve" => 12,
         "xiii" => 13,
         _ => return None,
     };

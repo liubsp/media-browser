@@ -139,16 +139,17 @@ fn running_time(score: &mut Score, clues: &Clues, named: Length, candidate: &Can
     if candidate.id.kind() == EntryKind::Series {
         match ratio {
             0.8..1.25 => score.add(10, format!("length {lengths}")),
-            0.4..2.6 => {}
+            0.4..0.7 => score.add(-6, format!("length {lengths}")),
+            0.7..2.6 => {}
             _ => score.add(-20, format!("length {lengths}")),
         }
         return;
     }
     let (points, what) = match ratio {
-        0.97..1.031 => (20, "length"),
-        0.945..0.97 | 1.031..1.046 => (14, "length at another speed"),
+        0.97..1.035 => (20, "length"),
+        0.945..0.97 => (14, "length at another speed"),
         0.86..0.945 => (0, "somewhat shorter"),
-        1.046..1.36 => (-6, "longer"),
+        1.035..1.36 => (-6, "longer"),
         0.75..0.86 => (-12, "shorter"),
         _ => (-25, "length far off"),
     };
@@ -157,7 +158,11 @@ fn running_time(score: &mut Score, clues: &Clues, named: Length, candidate: &Can
         Length::OtherCut => (0.75..1.6).contains(&ratio),
         Length::Piece => ratio < 1.0,
     };
-    let points = if is_explained { points.max(0) } else { points };
+    let points = match named {
+        Length::OtherCut if is_explained && ratio > 1.0 => points.max(3),
+        _ if is_explained => points.max(0),
+        _ => points,
+    };
     score.add(points, format!("{what}: {lengths}"));
 }
 
