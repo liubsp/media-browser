@@ -1,0 +1,95 @@
+//! The patterns that decide what hunch's reading leaves open. The `regex` crate matches in linear time.
+
+use std::sync::LazyLock;
+
+use regex::Regex;
+
+macro_rules! patterns {
+    ($($(#[$doc:meta])* $name:ident = $pattern:expr;)*) => {
+        $($(#[$doc])* pub static $name: LazyLock<Regex> =
+            LazyLock::new(|| Regex::new($pattern).expect("a valid pattern"));)*
+    };
+}
+
+patterns! {
+    EXTENSION = r"(?i)\.[a-z0-9]{0,4}[a-z][a-z0-9]{0,3}$";
+    YEAR = r"^(19|20)\d\d$";
+    BRACKETED_YEAR = r"[(\[](19|20)\d\d[)\]]";
+    /// A number that says it is an episode's: `S01E02`, `1x02`, `Episode 2`, `第02話`, `2 серия`.
+    NUMBERED = r"(?ix) (?:^|[^\pL\pN]) (?:
+        s\d{1,4} [\s._-]* ep? \d+ (?: [\s._-]* s?\d* e\d+ )*
+        | \d{1,2}x\d{2,3} (?: x\d{2,3} )* \b
+        | (?: e | ep | episode | episodio | épisode | folge | afsnit | avsnitt | aflevering | odcinek | серия | эпизод )
+          [\s._]* \d+ \b
+        | \d+ [\s._]* серия
+        | 第 \d+ [話话集回]
+        ) | 第 \d+ [話话集回]";
+    EPISODE_WORD = r"(?i)^[^\pL\pN]*e\pL*[\s._]*\d+$";
+    /// Seven and a half: a recap between two episodes.
+    HALF_NUMBER = r"\s-\s\d{1,4}\.\d\b";
+    /// `- 07`, as nobody writes a number inside a film's title.
+    DASH_COUNT = r"[\s_]-[\s_]0\d";
+    STARTS_WITH_COUNT = r"^(0\d|\d{2,3}\s-\s)";
+    /// `Lecture 01`: one of several files, not a film.
+    HOLDS_COUNT = r"\s0\d+\b";
+    ENDS_IN_NUMBER = r"^(.*\S)\s(\d{2,3})$";
+
+    SAMPLES_FOLDER = r"(?i)^(samples?|trailers?)$";
+    EXTRAS_FOLDER = r"(?ix)^( extras? | bonus ([\s._-](features?|material|disc))? | special[\s._-]features?
+        | featurettes? | behind[\s._-]?the[\s._-]?scenes | deleted[\s._-]?scenes? | making[\s._-]of | interviews
+        | backdrops )$";
+    SAMPLE_FILE = r"(?i)^(?:sample|sample-.*|(?P<before>.*)[\s._-]\(?sample\)?)$";
+    /// The end of a release name: a tag, a year, an episode's number, a closing bracket or a group.
+    RELEASE_END = r"(?ix)( \d{3,4}[pi] | [xh][.\s]?26[45] | hevc | bluray | web | web-?dl | webrip | hdtv | (19|20)\d\d
+        | e\d+ | [)\]] | -[a-z0-9]+ )$";
+    BONUS_END = r"(?ix)\b(?: official \s | teaser \s )?
+        ( trailer | teaser | featurette | interview | making\ of | behind\ the\ scenes | deleted\ scenes? )$";
+/// `Film-trailer2`; without a number hunch knows them.
+    BONUS_FILE = r"(?i)\S-(trailer|teaser|featurette|interview|scene|short|clip|deleted|behindthescenes)\d+$";
+    /// The group behind a release name: capitals, with at least one letter.
+    RELEASE_GROUP = r"-([A-Z0-9]*[A-Z][A-Z0-9]*)$";
+    /// An advert left in a download.
+    SITE = r"(?i)^(www\.)?[a-z0-9-]+\.(com|org|net|to|me)$";
+
+    DISC_STRUCTURE = r"(?i)^(VIDEO_TS|BDMV)$";
+    DISC_FOLDER = r"(?i)^(cd|dis[ck]|dvd|part)[\s._-]*\d{1,2}$";
+    COLLECTION = r"(?i)\b(collection|trilogy|quadrilogy|anthology|saga|box\s?set|filmography|films|movies)\b";
+    /// Folders that sort a library and name no series.
+    CATEGORY = r"(?ix)^( tv([\s._-]?(shows?|series))? | shows? | series | anime | films? | movies? | videos? | downloads?
+        | media | kids | documentar(y|ies) )$";
+
+    /// What cameras, phones and screen recorders call their files.
+    CAMERA = r"(?ix)^( (img|vid|mvi|mov|dsc[nf]?|pxl|dji|gopr|g[hxp]\d\d|p\d{3})[\s_-]?\d{3,}
+        | \d{8}[\s_-]\d{4,6} | \d{4}-\d\d-\d\d[\s_-]+\d\d[._-]\d\d
+        | (whatsapp\ video|screen[\s_-]?recording).*\d )";
+    /// Names a program or a hurried hand gives, which say nothing about the film.
+    GENERIC = r"(?i)^(video|movie|film|main|feature|untitled|clip|track|title|part|cd|dis[ck])([\s._-]*t?\d{1,3})?$";
+    NOTHING_SAID = r"(?i)^(video|movie|film|main|feature|untitled|clip|track|title)$";
+    TAG = r"(?i)[\s._(\[-]+(\d{3,4}[pi]|[48]k|uhd|blu-?ray|bd|bdrip|brrip|web|web-?dl|web-?rip|hdtv|dvd|dvdrip|remux|[xh]\.?26[45]|hevc)\b";
+    TAG_GROUP = r"\[[^\[\]]*\]|\{[^{}]*\}";
+
+    LONG_HASH = r"(?i)^([0-9a-f]{12,}|[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}|[a-z0-9]{20,})$";
+    COUNTRY = r"\b(US|UK|AU|NZ|CA)\b";
+    /// `[2x05]`: hunch takes a number in brackets for the end of the series' name.
+    BRACKETED_NUMBER = r"(?i)\[(\d{1,2}x\d{2,3}|s\d{1,2}e\d{1,3})\]";
+    JOINED_NUMBERS = r"(?i)(s\d{1,4}e\d+)\s*[&+-]\s*(e\d+)";
+    LEADING_YEAR = r"^(?:[(\[]((?:19|20)\d\d)[)\]])[\s._-]*(\S.*)$";
+    /// Season folders hunch doesn't know. "Series 2" is one only by itself.
+    SEASON_FOLDER = r"(?i)^(?:сезон\s*(?P<n>\d+)|series\s*(?P<m>\d{1,2})$)";
+    EAST_ASIAN_SEASON = r"第(\d+)[期季]";
+    COMPLETE_SERIES = r"(?i)[\s(-]+(the\s)?complete(\sseries)?\)?$";
+    /// The word hunch cuts out of titles; see `name::read`.
+    SAMPLE_WORD = r"(?i)\b(sam)p(le)\b";
+    MASKED_SAMPLE = r"(?i)\b(sam)q(le)\b";
+    /// `05 - 嵐`: hunch takes such a number for the episode's only before a Latin letter or a full stop.
+    COUNT_BEFORE_OTHER_SCRIPT = r"^(\d{1,3})\s-\s([^\x00-\x7f])";
+    BRACKET_EDGE = r"([^\s\[\]])\[";
+    BRACKET_END = r"\]([^\s\[\].-])";
+}
+
+/// A name made of a checksum or a random id.
+pub fn is_hash(stem: &str) -> bool {
+    LONG_HASH.is_match(stem)
+        && stem.contains(|c: char| c.is_ascii_digit())
+        && stem.contains(char::is_alphabetic)
+}
