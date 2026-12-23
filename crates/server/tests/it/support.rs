@@ -67,7 +67,7 @@ pub struct Server {
 pub fn link_path(inside: &str) -> String {
     let inside = Path::new(inside);
     let name = inside.file_name().unwrap().to_str().unwrap();
-    let public_url = Url::parse("http://media.example").unwrap();
+    let public_url = Url::parse("https://media.example").unwrap();
     let link = media_url(&public_url, &MediaId::new(ROOT, inside), name);
     Url::parse(&link).unwrap().path().to_owned()
 }

@@ -6,7 +6,10 @@ use std::path::Path;
 use std::process::{Child, ChildStderr, Command, Stdio};
 use std::time::{Duration, Instant};
 
-use crate::support::{Films, link_path, pattern};
+use axum::http::Method;
+
+use crate::support::{Films, Server, collect, handshake, link_path, pattern, send};
+use crate::tls::Certificate;
 
 const FILM: &str = "Alien (1979)/Alien (1979).mkv";
 
@@ -79,17 +82,18 @@ impl Drop for Program {
     }
 }
 
-fn settings(films: &Films, data_dir: &str) -> std::path::PathBuf {
+fn settings(films: &Films, data_dir: &str, tls: &str) -> std::path::PathBuf {
     let text = format!(
         r#"(
             listen: "127.0.0.1:0",
-            public_url: "http://media.example",
+            public_url: "https://media.example",
             data_dir: {:?},
             roots: [
                 (name: "Films", path: {:?}),
                 (name: "Unplugged", path: {:?}),
             ],
             scan_interval_minutes: 15,
+            tls: {tls},
         )"#,
         films.path(data_dir),
         films.path(""),
@@ -109,7 +113,7 @@ fn a_link_outlives_restarts_and_the_data_folder() {
         ("first", By::Flag, "-TERM"),
         ("second", By::Environment, "-INT"),
     ] {
-        let program = Program::start(&settings(&films, data_dir), &by);
+        let program = Program::start(&settings(&films, data_dir, "None"), &by);
         let mut answer = Vec::new();
         program.request(&link).read_to_end(&mut answer).unwrap();
         assert!(answer.starts_with(b"HTTP/1.1 200 OK\r\n"));
@@ -123,11 +127,40 @@ fn a_link_outlives_restarts_and_the_data_folder() {
 fn a_paused_player_does_not_hold_up_a_stop() {
     let films = Films::new();
     films.add(FILM, pattern(64 * 1024 * 1024));
-    let program = Program::start(&settings(&films, "data"), &By::Flag);
+    let program = Program::start(&settings(&films, "data", "None"), &By::Flag);
     let mut paused = program.request(&link_path(FILM));
     paused.read_exact(&mut [0; 1000]).unwrap();
     let took = program.stop("-TERM");
     assert!(took < Duration::from_secs(6), "stopping took {took:?}");
+}
+
+#[tokio::test]
+async fn a_plain_request_to_the_https_port_gets_no_film() {
+    let films = Films::new();
+    films.add(FILM, "the film");
+    let certificate = Certificate::new();
+    let tls = format!(
+        "Some((certificate: {:?}, key: {:?}))",
+        films.add("cert.pem", &certificate.pem),
+        films.add("key.pem", &certificate.key),
+    );
+    let program = Program::start(&settings(&films, "data", &tls), &By::Flag);
+
+    let mut answer = Vec::new();
+    // The server may also just cut the connection, which is an error here.
+    let _ = program.request(&link_path(FILM)).read_to_end(&mut answer);
+    let answer = String::from_utf8_lossy(&answer);
+    assert!(
+        !answer.contains("the film") && !answer.contains("HTTP/"),
+        "{answer}"
+    );
+
+    let server = Server {
+        address: program.address.parse().unwrap(),
+    };
+    let mut connection = handshake(certificate.connect(&server).await.unwrap()).await;
+    let response = send(&mut connection, Method::GET, &link_path(FILM), &[]).await;
+    assert_eq!(collect(response).await.body, b"the film");
 }
 
 #[test]

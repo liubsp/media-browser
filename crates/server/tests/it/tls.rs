@@ -18,14 +18,14 @@ use crate::support::{Films, Server, collect, handshake, link_path, send};
 
 const FILM: &str = "Alien.mkv";
 
-struct Certificate {
+pub struct Certificate {
     der: CertificateDer<'static>,
-    pem: String,
-    key: String,
+    pub pem: String,
+    pub key: String,
 }
 
 impl Certificate {
-    fn new() -> Self {
+    pub fn new() -> Self {
         let made = rcgen::generate_simple_self_signed(["media.example".to_owned()]).unwrap();
         Self {
             der: made.cert.der().clone(),
@@ -35,7 +35,7 @@ impl Certificate {
     }
 
     /// Connects as a client that trusts this certificate alone.
-    async fn connect(&self, server: &Server) -> io::Result<TlsStream<TcpStream>> {
+    pub async fn connect(&self, server: &Server) -> io::Result<TlsStream<TcpStream>> {
         let mut roots = RootCertStore::empty();
         roots.add(self.der.clone()).unwrap();
         let mut config =

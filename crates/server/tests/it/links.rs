@@ -27,11 +27,11 @@ fn links_are_permanent() {
     );
     assert_eq!(
         link(
-            "http://10.0.0.5:8090/films/",
+            "https://10.0.0.5:8090/films/",
             "Serien",
             "Größe 100%/S01E01 – «Начало»?.mkv"
         ),
-        "http://10.0.0.5:8090/films/media/7c12eafb91e89e09/\
+        "https://10.0.0.5:8090/films/media/7c12eafb91e89e09/\
          S01E01%20%E2%80%93%20%C2%AB%D0%9D%D0%B0%D1%87%D0%B0%D0%BB%D0%BE%C2%BB%3F.mkv"
     );
 }

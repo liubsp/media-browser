@@ -16,6 +16,7 @@ pub struct Settings {
     pub public_url: Url,
     pub data_dir: PathBuf,
     pub roots: Vec<Root>,
+    /// May be `None` only while `listen` is a loopback address.
     pub tls: Option<Tls>,
     pub scan_interval_minutes: u32,
     pub tmdb_key: Option<String>,
@@ -51,12 +52,20 @@ impl Settings {
     fn check(&self) -> anyhow::Result<()> {
         let url = &self.public_url;
         ensure!(
-            matches!(url.scheme(), "http" | "https"),
-            "public_url must start with http:// or https://, not {url}"
+            url.scheme() == "https",
+            "public_url must start with https://, since films never cross a network unencrypted: {url}"
         );
         ensure!(
             url.query().is_none() && url.fragment().is_none(),
             "public_url must not contain ? or #: {url}"
+        );
+
+        // An IPv4-mapped address such as ::ffff:127.0.0.1 doesn't count as loopback here.
+        ensure!(
+            self.tls.is_some() || self.listen.ip().is_loopback(),
+            "without a certificate, films would cross the network unencrypted from {}: set tls to a certificate and \
+             its key, or listen on 127.0.0.1 or [::1] behind a reverse proxy on this machine that adds HTTPS",
+            self.listen
         );
 
         let mut names = HashSet::new();
