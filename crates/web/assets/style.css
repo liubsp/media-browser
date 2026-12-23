@@ -1,0 +1,745 @@
+/* The look of media-browser on a TV, a phone, a tablet and a computer.
+ *
+ * A dark room in which one thing is lit: green, like the exit sign in a cinema, marks where you are and nothing
+ * else. Every length is in rem. On a TV the page is 60 rem wide whatever its resolution; elsewhere 1 rem is the
+ * browser's own text size. Tiles, rows and list entries have fixed heights, so that content off the screen is
+ * never laid out (content-visibility) and nothing moves when artwork arrives. Written for Chrome 91 and later.
+ *
+ * Markup, with the attributes focus.js reads. Titles carry dir="auto". Lines in [ ] may be left out.
+ *
+ * Page    <html lang="en" [data-screen="tv"]> <body> <header class="bar"> [.spot] <main> </main> </body>
+ *
+ * Menu    <header class="bar"><nav class="menu" data-row id="menu">
+ *           <a href="/" data-icon="home" aria-current="page">Home</a> …
+ *         and then the form of "Refresh library", see Refresh.
+ *         data-icon: home film video series folder search settings refresh play back delete offline later
+ *         Settings is there only on Android, where there is a player to choose: six or seven entries.
+ *         A page below the menu's pages has only the way back in its header:
+ *           <header class="bar" data-row id="bar"><a class="up" data-up data-icon="back" href="/films">Films</a>
+ *             [<a class="up" data-icon="delete" href="…">Delete</a>]</header>
+ *
+ * Header  <div class="spot" data-spot aria-hidden="true"><div class="spot-lines">
+ *           <p class="spot-over"></p> <p class="spot-title">…</p> <p class="spot-meta">…</p> <p class="spot-text">…</p>
+ *         Shows the focused tile on a TV or computer. The server fills it with the tile that has the focus first.
+ *         With .spot--page (no aria-hidden, h1 for the title) it is the page's own heading, on every screen, and
+ *         shows a tile only while one has the focus.
+ *
+ * Row     <section class="row tiles--wide" data-row id="added"><h2 class="row-title">Recently added</h2>
+ *           <div class="track" data-track> tiles </div></section>
+ * Grid    <div class="grid tiles--poster" data-grid id="films"><div class="part"> 120 tiles </div> … </div>
+ *         tiles--wide for 16:9 artwork, tiles--poster for 2:3. Every .part but the last holds exactly 120 tiles,
+ *         which fills whole lines at every number of columns; the browser skips the parts that are out of sight.
+ *         A row has no parts: keep it to some 40 tiles, with the page of all of them behind its last one.
+ *         Below the rows of Home: [<p class="source">whose texts and pictures these are</p>]
+ * Letters <main class="lettered">, a grid, and then <nav class="letters" data-grid id="letters" aria-label="…">
+ *           <a href="#at-61">A</a> … </nav>: at most 20 links to the ids of tiles, where the grid is long.
+ *
+ * Tile    <a class="tile" href="…" [data-text="description"]>
+ *           <span class="tile-art">
+ *             <span class="tile-name" dir="auto" aria-hidden="true">Title</span>
+ *             [<img src="…" alt="" loading="lazy" decoding="async">]
+ *             [<span class="tile-tags"><span class="badge">4K</span><span class="badge">HDR</span></span>]
+ *             [<span class="tile-time">2 h 46 min</span>] [<span class="tile-away">Disk offline</span>]
+ *           </span>
+ *           <span class="tile-title" dir="auto">Title</span> [<span class="tile-note">2024</span>]</a>
+ *         .tile-name lies under the picture: it is the artwork where there is none, or while it loads.
+ *         .tile-art--frame: a 16:9 picture on a poster tile; the name stands below it.
+ *         .is-away: the video's disk is offline; goes with .tile-away.
+ *
+ * Video   The page of a film or an episode.
+ *         <main class="video"><div class="video-art video-art--wide"> .tile-name and img as in a tile </div>
+ *           <div class="video-words"><h1 class="video-title [video-title--long]">…</h1> [<p class="video-original">]
+ *             <p class="video-meta">2024 <span>2 h 46 min</span> <span class="badge">4K</span></p>
+ *             <div class="actions" data-row id="actions">
+ *               <a class="button button--main" data-start data-play data-icon="play" href="…">Play</a>
+ *               [<a class="button button--quiet" data-icon="delete" href="…">Delete</a>]</div>
+ *             [<p class="video-player">how a computer plays it</p>]
+ *             <p class="notice" role="status" [data-no-player="…"] data-no-answer="…" hidden></p>, see open.js
+ *             [<p class="about" id="about" tabindex="0">the whole description</p>]</div>
+ *           <section class="facts" id="facts" tabindex="0"><h2>…</h2><dl><dt>Audio</dt><dd>…</dd> … </dl></section></main>
+ *         video-art--wide: a still or backdrop. video-art--poster: a poster, or no picture at all.
+ *         video-title--long: over 44 characters, those of Chinese, Japanese and Korean counted twice.
+ *         An episode has "Season 2" in place of the year, and leads up to its series. Texts say film or episode, never the
+ *         one for the other, and video for what can be either.
+ *         A video that can't be played has <p class="notice" data-icon="offline">why</p> in place of .actions.
+ *         One that can't be read yet is only in its folder. Its page has the file's name as title, a .notice with
+ *         data-icon="later", .actions with Delete alone, no .video-meta and no .facts; data-start is on the way back.
+ *
+ * Series  .bar with Delete, .spot--page with the series' name and meta, and data-over with its name; <main> holds the
+ *         description, an .about as on the page of a film, and a row of wide tiles per season, whose notes stay empty. The
+ *         last opened episode has data-start.
+ *
+ * Folders <main><h1 class="head">Extras <small>12 items</small></h1>
+ *         [<p class="path">films / Harbour Lights</p>] the way there from the root folder, where it is nested
+ *         <div class="list" data-grid id="entries"><div class="part"> (120, as in a grid) <a class="entry" data-icon="folder" href="…">
+ *           <span class="entry-name" dir="auto">…</span> <span class="entry-note">12 items</span></a>
+ *         data-icon="video" for a file; .is-away as on a tile, with "Disk offline" or "Can't be read yet" as its note.
+ *
+ * Search  <form class="search" data-row role="search"><input type="search" name="q" aria-label="Search">
+ *           <button class="button">Search</button></form>, then a grid.
+ *
+ * Settings <main class="settings"><h1 class="head">…</h1> <section class="setting"><h2>Player</h2> [<p>help</p>]
+ *           <div class="actions" data-row id="player"><button class="button" aria-pressed="true">VLC</button> …
+ *
+ * Refresh <form method="post" action="…" data-refresh="">
+ *           <input type="hidden" name="page" value="(this page's own path)">
+ *           <button id="refresh" data-icon="refresh"><span class="refresh-name">Refresh<span> library</span></span>
+ *             <span class="refresh-now" data-says></span></button>
+ *           <p class="refresh-said" role="status" data-says></p></form>
+ *         The last entry of the menu, on every page that has one. A TV and a computer show how it goes in the button, a
+ *         phone and a tablet in a line of its own; screen readers read that line on all of them.
+ *         The server looks at the disks when the form arrives; a form that comes meanwhile waits for the same look. While
+ *         there is no answer, focus.js sends the form again on a press, but at most every 5 seconds.
+ *         - Sent by focus.js, with "accept: application/json": once the look is done, however long it takes,
+ *           200 {"added": 2, "gone": 1, "silent": ["Attic"]}: how many videos came and went, and the names of the media
+ *           folders that didn't answer.
+ *         - Sent by the browser itself, without the script: 303 to `page` once the look is done, if that is a path of ours.
+ *         After it focus.js fetches this page again and takes over the tiles, rows, entries, .head and the heading that
+ *         changed; the others stay as they are. For that, links and `id`s must stay the same.
+ *
+ * Message <main class="message"><h1>…</h1><p>…</p> [<ul class="files" tabindex="0"><li>…</li></ul>]
+ *           [<div class="actions" data-row id="actions">…</div>]</main>
+ *         An empty library, a page that isn't there, a server that can't be reached (data-retry, see open.js), files that
+ *         couldn't be deleted (.files). A button only where it does something, such as trying again.
+ *
+ * Delete  From a series: .bar with the way back, h1.head and a .list as for folders: its seasons, and the whole series last.
+ *         Then, for every kind, the question:
+ *         <main class="message"><h1>Delete Season 2 of …?</h1><p class="amount">8 episodes, 11 files, 61.4 GiB</p>
+ *           <p>This deletes the files from the disk. It can't be undone.</p>
+ *           <form method="post" class="actions" data-row id="actions">
+ *             <input type="hidden" name="shown" value="…">
+ *             <a class="button button--main if-asked" data-start="always" data-up href="(the page before)">Keep</a>
+ *             <button type="button" aria-disabled="true" class="button button--danger" data-icon="delete" data-danger>
+ *               <span class="if-asked">Delete</span><span class="if-sent">Deleting…</span></button>
+ *             <a class="button if-sent" data-up href="(a page that stays)">Back to the series</a></form>
+ *         Where files stay behind, the sentence goes on: Some other files stay, so the folder stays too.
+ *         `shown` stands for exactly the files this page named, such as a checksum over the list of their paths, sizes and
+ *         times. The server deletes only when it still fits, and otherwise asks again, with a .notice before the form.
+ *         It refuses a form without it. .if-sent shows in place of .if-asked while the answer is awaited; the way out
+ *         then says where it leads, as it doesn't stop the deletion. The button is sent exactly like this, switched off;
+ *         focus.js switches it on after a second in which nothing on the page changed. So nothing here may change
+ *         repeatedly, such as a clock or a count of files: Delete would stay off for good.
+ *         There is no .bar, since Keep is the way back.
+ *         What can't be deleted has no Delete on its page.
+ */
+
+/* Sizes and colours */
+
+:root {
+  color-scheme: dark;
+  --night: #0b0f0e;
+  --night-0: rgba(11, 15, 14, 0);
+  --seat: #171e1c;
+  --seat-lit: #26302d;
+  --word: #edf2ec;
+  --word-dim: #a5b3ac;
+  --exit: #62e6a0;
+  --exit-ink: #04190e;
+  --danger: #ff9a8b;
+  --danger-ink: #2b0703;
+
+  --edge: 1rem;
+  --top: 1rem;
+  --pad: 0.4rem; /* around a tile's artwork: room to grow when focused */
+  --words: 3.9rem; /* below a tile's artwork */
+  --wide: 15rem;
+  --poster: 8.5rem;
+  --columns: 3;
+  --entry: 4.2rem;
+  --narrow: "Roboto Condensed", sans-serif-condensed, "Avenir Next Condensed", "Arial Narrow", sans-serif;
+}
+
+html {
+  background: var(--night);
+  color: var(--word);
+  font: 100%/1.4 Roboto, system-ui, -apple-system, "Segoe UI", "Noto Sans", sans-serif;
+  -webkit-text-size-adjust: 100%;
+  -webkit-tap-highlight-color: transparent;
+}
+
+*, ::before, ::after { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; padding-bottom: calc(4.5rem + env(safe-area-inset-bottom)); }
+h1, h2, p, dl, dd { margin: 0; }
+a { color: inherit; text-decoration: none; }
+img { border: 0; }
+button, input { font: inherit; color: inherit; }
+:focus { outline: none; }
+[dir=auto] { text-align: left; } /* a right-to-left title stays with its year and picture */
+
+[data-icon]::before {
+  content: "";
+  flex: none;
+  width: 1.25em;
+  height: 1.25em;
+  background: currentColor;
+  -webkit-mask: var(--icon) center / contain no-repeat;
+  mask: var(--icon) center / contain no-repeat;
+}
+[data-icon=home] { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 3 2.5 11h2.7v9.5h5V14h3.600v6.500h5V11h2.700z'/%3E%3C/svg%3E"); }
+[data-icon=film], [data-icon=video] { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill-rule='evenodd' d='M3 4h18v16H3zM5 6v2h2V6zm0 5v2h2v-2zm0 5v2h2v-2zM17 6v2h2V6zm0 5v2h2v-2zm0 5v2h2v-2zM9 6v12h6V6z'/%3E%3C/svg%3E"); }
+[data-icon=series] { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill-rule='evenodd' d='M5 3h14v2H5zM3.500 6.500h17v2h-17zM2 10h20v11H2zm8 2.500v6l5-3z'/%3E%3C/svg%3E"); }
+[data-icon=folder] { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M2 5h7.500l2 2.500H22V20H2z'/%3E%3C/svg%3E"); }
+[data-icon=search] { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill-rule='evenodd' d='M10 2.500a7.500 7.500 0 1 0 4.500 13.500l5.500 5.500 1.800-1.800-5.500-5.500A7.500 7.500 0 0 0 10 2.500zM10 5a5 5 0 1 1 0 10 5 5 0 0 1 0-10z'/%3E%3C/svg%3E"); }
+[data-icon=refresh] { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 4a8 8 0 1 0 7.700 10.200h-2.700A5.500 5.500 0 1 1 12 6.500c1.500 0 2.900.600 3.900 1.600L12.800 11.200H20.500V3.500L17.700 6.300A8 8 0 0 0 12 4z'/%3E%3C/svg%3E"); }
+[data-icon=settings] { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M3 6h9V4h4v2h5v2h-5v2h-4V8H3zm0 10h3v-2h4v2h11v2H10v2H6v-2H3z'/%3E%3C/svg%3E"); }
+[data-icon=play] { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M6 3.500v17L20.500 12z'/%3E%3C/svg%3E"); }
+[data-icon=back] { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M15.500 4 17.300 5.800 11 12l6.300 6.200-1.800 1.800-8-8z'/%3E%3C/svg%3E"); }
+[data-icon=delete] { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill-rule='evenodd' d='M9 2.500h6V4.500h5.500V7h-17V4.500H9zM5 8.500h14L18 21.500H6zM9 11v8h1.800v-8zm4.200 0v8H15v-8z'/%3E%3C/svg%3E"); }
+[data-icon=later] { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill-rule='evenodd' d='M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zm0 2.400a6.600 6.600 0 1 1 0 13.200 6.600 6.600 0 0 1 0-13.200zM10.900 7.500v5.200l3.900 2.700 1.200-1.700-2.900-2V7.500z'/%3E%3C/svg%3E"); }
+[data-icon=offline] { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill-rule='evenodd' d='M4.300 2.900 21.100 19.700l-1.400 1.400L17.600 19H3v-6h8.600l-2-2H3V5h.600L2.900 4.300zM10.200 5H21v6h-4.800zM18.200 13H21v2.800zM6 15v2h2v-2z'/%3E%3C/svg%3E"); }
+
+/* Menu: along the bottom on a phone, along the top elsewhere */
+
+.bar { display: flex; justify-content: space-between; padding: calc(var(--top) + env(safe-area-inset-top)) var(--edge) 0; }
+
+.menu {
+  position: fixed;
+  z-index: 3;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  display: flex;
+  padding: 0 0.25rem env(safe-area-inset-bottom);
+  background: var(--seat);
+}
+
+.menu form { flex: 1 1 0; display: flex; min-width: 0; }
+.menu button { border: 0; background: none; cursor: pointer; }
+.menu a, .menu button {
+  flex: 1 1 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.2rem;
+  min-width: 0;
+  padding: 0.6rem 0 0.55rem;
+  color: var(--word-dim);
+  font-size: 0.7rem;
+  line-height: 1.2;
+}
+.menu a::before, .menu button::before { width: 1.4rem; height: 1.4rem; }
+.menu [aria-current] { color: var(--exit); }
+
+/* How a refresh goes: in a line above a phone's menu, at the bottom of a tablet, in the button itself on large screens */
+.refresh-name span, .refresh-now { display: none; }
+.refresh-said {
+  position: absolute;
+  right: 0.75rem;
+  bottom: calc(100% + 0.75rem);
+  left: 0.75rem;
+  padding: 0.75rem 1rem;
+  border-radius: 0.5rem;
+  background: var(--seat-lit);
+  text-align: center;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+.refresh-said:empty { background: none; } /* stays, or screen readers miss the first words in it */
+[data-refresh=busy] button::before { animation: turn 1.2s linear infinite; }
+@keyframes turn { to { transform: rotate(360deg); } }
+
+.up {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-height: 2.75rem;
+  margin: 0 -0.6rem;
+  padding: 0.55rem 0.9rem 0.55rem 0.5rem;
+  border-radius: 0.5rem;
+  color: var(--word-dim);
+}
+
+/* Header with the details of the focused tile */
+
+.spot { padding: 0.25rem var(--edge) 1rem; }
+.spot:not(.spot--page) { display: none; }
+.spot-over { display: none; }
+.spot-title { font: 700 2rem/1.1 var(--narrow); overflow-wrap: break-word; }
+.spot-meta { margin-top: 0.35rem; color: var(--word-dim); }
+.spot-text { margin-top: 0.6rem; }
+
+/* Rows, grids and tiles */
+
+.row, .grid {
+  --art: calc((var(--tile) - 2 * var(--pad)) * var(--shape));
+  --tall: calc(var(--art) + 2 * var(--pad) + var(--words));
+}
+.tiles--wide { --tile: var(--wide); --shape: 0.5625; }
+.tiles--poster { --tile: var(--poster); --shape: 1.5; }
+
+.row {
+  height: calc(var(--tall) + 2.6rem);
+  content-visibility: auto;
+}
+.row-title {
+  height: 2rem;
+  padding: 0.3rem var(--edge) 0;
+  overflow: hidden;
+  font: 600 1.15rem/1.5 var(--narrow);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.track {
+  display: flex;
+  height: calc(var(--tall) + 0.5rem);
+  padding: 0 calc(var(--edge) - var(--pad));
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+}
+.track::-webkit-scrollbar { display: none; }
+.track::after { content: ""; flex: 0 0 calc(var(--edge) - var(--pad)); } /* the end's margin, which flex drops */
+
+.grid {
+  --room: calc(100vw - 2 * var(--edge) + 2 * var(--pad) - var(--aside, 0rem));
+  --tile: calc(var(--room) / var(--columns));
+  margin-right: var(--aside, 0rem);
+  padding: 0 calc(var(--edge) - var(--pad));
+}
+.lettered { --aside: calc(1.3rem + var(--pad)); } /* the letters end 0.6rem further out than the tiles */
+.letters {
+  position: fixed;
+  z-index: 1;
+  top: 7rem;
+  right: calc(var(--edge) - 0.6rem);
+  bottom: calc(5rem + env(safe-area-inset-bottom));
+  display: flex;
+  flex-direction: column;
+  width: 1.9rem;
+}
+.letters a {
+  display: flex;
+  flex: 1 1 0;
+  align-items: center;
+  justify-content: center;
+  max-height: 2.4rem;
+  border-radius: 0.3rem;
+  color: var(--word-dim);
+  font: 600 0.8rem/1 var(--narrow);
+}
+/* On a phone on its side every second one, so that a finger can tell them apart. */
+@media (pointer: coarse) and (max-height: 30rem) { .letters a:nth-child(even) { display: none; } }
+.source { padding: 1.5rem var(--edge) 0; color: var(--word-dim); font-size: 0.75rem; }
+.part {
+  display: grid;
+  grid-template-columns: repeat(var(--columns), minmax(0, 1fr));
+}
+.part:not(:last-child) {
+  height: calc(120 / var(--columns) * var(--tall));
+  contain: strict;
+  content-visibility: auto;
+}
+
+.tile {
+  flex: none;
+  width: var(--tile);
+  height: var(--tall);
+  padding: var(--pad);
+  contain: strict; /* its size is known, so a change inside never lays out the others again */
+}
+.grid .tile { width: auto; }
+
+.tile-art {
+  position: relative;
+  display: block;
+  height: var(--art);
+  overflow: hidden;
+  border-radius: 0.4rem;
+  background: var(--card, #17302a);
+  transition: transform 140ms ease-out;
+}
+.tile:nth-child(5n + 2) { --card: #2b2440; }
+.tile:nth-child(5n + 3) { --card: #40221f; }
+.tile:nth-child(5n + 4) { --card: #1b2f45; }
+.tile:nth-child(5n) { --card: #3a3118; }
+
+.tile-art img, .video-art img {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.tile-name {
+  position: absolute;
+  top: 0.5rem;
+  right: 0.7rem;
+  left: 0.7rem;
+  display: -webkit-box;
+  padding-top: 0.2rem;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  color: var(--word);
+  font: 700 1.35rem/1.12 var(--narrow);
+  overflow-wrap: break-word;
+  -webkit-hyphens: auto;
+  hyphens: auto;
+}
+.tiles--poster .tile-name { -webkit-line-clamp: 5; font-size: 1.2rem; }
+.tile-art--frame img { height: 37.5%; }
+.tiles--poster .tile-art--frame .tile-name { top: calc(37.5% + 0.4rem); -webkit-line-clamp: 3; font-size: 1.1rem; }
+
+.tile-tags, .tile-time, .tile-away {
+  position: absolute;
+  bottom: 0.4rem;
+  height: 1.3rem;
+  border-radius: 0.25rem;
+  background: rgba(7, 10, 9, 0.86);
+  color: var(--word);
+  font-size: 0.75rem;
+  line-height: 1.3rem;
+  white-space: nowrap;
+}
+.tile-tags { left: 0.4rem; display: flex; }
+.tile-tags .badge { border: 0; }
+.tile-time { right: 0.4rem; padding: 0 0.4rem; }
+.tiles--poster .tile-tags { right: 0.4rem; bottom: 1.95rem; left: auto; } /* too narrow for one line */
+
+.badge {
+  padding: 0 0.35rem;
+  border: 1px solid var(--word-dim);
+  border-radius: 0.25rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+}
+
+.tile-title {
+  display: -webkit-box;
+  margin-top: 0.4rem;
+  padding-top: 0.15rem; /* signs above the letters, as in Hindi, are cut off without it */
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  font-size: 0.9rem;
+  font-weight: 500;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+.tile-note {
+  display: block;
+  overflow: hidden;
+  color: var(--word-dim);
+  font-size: 0.8rem;
+  line-height: 1.4;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* A video whose disk is offline: in the dark, with the reason in place of the duration. */
+.is-away .tile-art::after { content: ""; position: absolute; top: 0; right: 0; bottom: 0; left: 0; background: rgba(11, 15, 14, 0.35); }
+.is-away .tile-tags, .is-away .tile-time { display: none; }
+.is-away .tile-title, .is-away .entry-name { color: var(--word-dim); }
+.tile-away { z-index: 1; left: 0.4rem; padding: 0 0.45rem; }
+
+/* Where you are: the only green things on a page */
+
+.tile:active .tile-art { transform: scale(0.98); }
+
+[data-input=keys] .tile:focus .tile-art {
+  box-shadow: 0 0 0 0.13rem var(--night), 0 0 0 0.33rem var(--exit);
+  transform: scale(1.035);
+}
+[data-input=keys] :focus:not(.tile) { box-shadow: 0 0 0 0.2rem var(--exit); }
+[data-input=keys] .row .track { transition: opacity 160ms linear; }
+[data-input=keys] .row:not(:focus-within) .track { opacity: 0.72; }
+
+html:not([data-input]) .tile:focus-visible .tile-art,
+html:not([data-input]) :focus-visible:not(.tile) { box-shadow: 0 0 0 0.2rem var(--exit); }
+
+/* Forced colours remove shadows; an outline then takes over. */
+.tile:focus .tile-art, :focus:not(.tile) { outline: 2px solid transparent; }
+
+@media (hover: hover) {
+  [data-input=mouse] .tile:hover .tile-art { transform: scale(1.035); }
+  [data-input=mouse] .entry:hover, [data-input=mouse] .up:hover { background: var(--seat-lit); color: var(--word); }
+  [data-input=mouse] .menu a:hover, [data-input=mouse] .menu button:hover { color: var(--word); }
+  [data-input=mouse] .letters a:hover { background: var(--seat-lit); color: var(--word); }
+  [data-input=mouse] .button:hover { background: var(--seat-lit); }
+  [data-input=mouse] .button--main:hover { background: #fff; }
+}
+
+/* A mouse without a sideways wheel needs something to drag. */
+@media (hover: hover) and (pointer: fine) {
+  [data-input=mouse] .track { scrollbar-width: thin; }
+  [data-input=mouse] .track::-webkit-scrollbar { display: block; height: 0.5rem; }
+  [data-input=mouse] .track::-webkit-scrollbar-thumb { border-radius: 0.25rem; background: transparent; }
+  [data-input=mouse] .track:hover::-webkit-scrollbar-thumb { background: var(--seat-lit); }
+}
+
+/* Buttons */
+
+.actions { display: flex; flex-wrap: wrap; gap: 0.75rem; }
+
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  min-height: 3rem;
+  padding: 0.5rem 1.25rem;
+  border: 0;
+  border-radius: 0.5rem;
+  background: var(--seat);
+  color: var(--word);
+  font-weight: 500;
+  cursor: pointer;
+}
+.button:active { transform: scale(0.98); }
+.button--main { background: var(--word); color: var(--night); font-weight: 700; }
+.button--quiet { background: none; color: var(--word-dim); }
+.button--danger { background: none; box-shadow: inset 0 0 0 0.13rem var(--danger); color: var(--danger); font-weight: 700; }
+.button--danger[aria-disabled=true] { box-shadow: inset 0 0 0 0.13rem rgba(165, 179, 172, 0.4); color: var(--word-dim); cursor: default; }
+.button[aria-pressed=true]::after { content: "\2713"; color: var(--exit); font-weight: 700; }
+[data-input=keys] .button:focus, [data-input=keys] .menu a:focus, [data-input=keys] .menu button:focus, [data-input=keys] .up:focus {
+  background: var(--exit);
+  box-shadow: none;
+  color: var(--exit-ink);
+}
+[data-input=keys] .button[aria-pressed=true]:focus::after { color: inherit; }
+[data-input=keys] .button--danger:focus {
+  background: var(--danger);
+  box-shadow: 0 0 0 0.13rem var(--night), 0 0 0 0.33rem var(--exit);
+  color: var(--danger-ink);
+}
+[data-input=keys] .button--danger[aria-disabled=true]:focus { background: var(--seat-lit); color: var(--word-dim); }
+[data-sending] .if-asked, form:not([data-sending]) .if-sent { display: none; }
+
+/* The page of a film or an episode */
+
+.video { position: relative; display: flex; flex-direction: column; }
+.video-art { position: relative; overflow: hidden; background: #17302a; }
+.video-art--wide { height: 56.25vw; margin-top: 0.75rem; }
+.video-art--poster { width: 10rem; height: 15rem; margin: 0.75rem var(--edge) 0; border-radius: 0.4rem; }
+.video-art--poster .tile-name { -webkit-line-clamp: 7; }
+.video-words { padding: 1.25rem var(--edge) 0; }
+.video-title { font: 700 2.1rem/1.08 var(--narrow); overflow-wrap: break-word; }
+.video-title--long { font-size: 1.6rem; line-height: 1.15; }
+.video-original { margin-top: 0.3rem; color: var(--word-dim); }
+.video-player { max-width: 40rem; margin-top: 0.75rem; color: var(--word-dim); font-size: 0.85rem; }
+.video-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.9rem; margin-top: 0.7rem; color: var(--word-dim); }
+.about { max-width: 41.5rem; margin: 0.75rem -0.75rem 0; padding: 0.5rem 0.75rem; border-radius: 0.5rem; }
+main > .about { margin: 0 calc(var(--edge) - 0.75rem) 0.75rem; }
+.video .actions { margin-top: 1.25rem; }
+.notice {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  margin-top: 1rem;
+  max-width: 40rem;
+  padding: 0.75rem 1rem;
+  border-radius: 0.5rem;
+  background: var(--seat);
+}
+
+.facts { position: relative; margin: 1.75rem var(--edge) 0; padding: 1rem 1.25rem 1.25rem; border-radius: 0.5rem; background: var(--seat); }
+.facts h2 { margin-bottom: 0.6rem; font: 600 1.15rem/1.4 var(--narrow); }
+.facts dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0.35rem 1.5rem; }
+.facts dt { color: var(--word-dim); }
+.facts dd { overflow-wrap: anywhere; }
+
+/* Folders, search, settings and messages */
+
+.head { padding: 0.75rem var(--edge) 0.75rem; font: 700 2rem/1.1 var(--narrow); overflow-wrap: anywhere; }
+.head small { margin-left: 0.5rem; color: var(--word-dim); font: 400 1rem/1 Roboto, system-ui, sans-serif; white-space: nowrap; }
+.nothing { padding: 0.75rem var(--edge); color: var(--word-dim); }
+.path { margin-top: -0.4rem; padding: 0 var(--edge) 0.75rem; color: var(--word-dim); overflow-wrap: anywhere; }
+
+.list {
+  --columns: 1;
+  --tall: calc(var(--entry) + 0.3rem);
+  padding: 0 calc(var(--edge) - 1rem);
+}
+.entry {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  height: var(--entry);
+  margin: 0.15rem 0.25rem;
+  padding: 0 0.75rem;
+  border-radius: 0.5rem;
+}
+.entry::before { width: 1.5rem; height: 1.5rem; color: var(--word-dim); }
+.entry-name {
+  display: -webkit-box;
+  flex: 1 1 0;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+.entry-note { flex: none; color: var(--word-dim); font-size: 0.875rem; }
+[data-input=keys] .entry:focus { background: var(--seat-lit); }
+[data-input=keys] .letters a:focus { background: var(--exit); box-shadow: none; color: var(--exit-ink); }
+
+.search { display: flex; gap: 0.75rem; padding: 0.75rem var(--edge) 1.25rem; }
+.search input {
+  flex: 1 1 0;
+  max-width: 36rem;
+  min-width: 0;
+  height: 3rem;
+  padding: 0 1rem;
+  border: 1px solid var(--word-dim);
+  border-radius: 0.5rem;
+  background: var(--seat);
+  font-size: 1.1rem;
+  -webkit-appearance: none;
+  appearance: none;
+}
+.search input:focus { border-color: var(--exit); }
+
+.setting { max-width: 48rem; padding: 0.75rem var(--edge) 1.25rem; }
+.setting h2 { font: 600 1.25rem/1.4 var(--narrow); }
+.setting p { margin-bottom: 0.75rem; color: var(--word-dim); }
+
+.message { max-width: 44rem; padding: 14vh var(--edge) 2rem; }
+.message h1 { font: 700 2.2rem/1.12 var(--narrow); }
+.message p { margin-top: 0.8rem; color: var(--word-dim); font-size: 1.1rem; }
+.message .amount { color: var(--word); }
+.message .actions { margin-top: 1.75rem; }
+.files { margin: 1rem -0.75rem 0; padding: 0.5rem 0.75rem 0.5rem 2rem; border-radius: 0.5rem; overflow-wrap: anywhere; }
+
+/* Tablets, and phones on their side */
+
+@media (min-width: 600px) {
+  :root {
+    --edge: calc(1.75rem + env(safe-area-inset-left));
+    --pad: 0.5rem;
+    --wide: 18rem;
+    --poster: 11rem;
+    --columns: 5;
+    --entry: 3.75rem;
+  }
+  body { padding-bottom: 2rem; }
+  .bar { padding-bottom: 0.6rem; }
+  .menu { position: static; margin-left: -0.75rem; padding: 0; background: none; overflow-x: auto; scrollbar-width: none; }
+  .menu::-webkit-scrollbar { display: none; }
+  .menu form { flex: none; }
+  .menu a, .menu button { flex: none; flex-direction: row; gap: 0.5rem; padding: 0.5rem 0.75rem; border-radius: 0.5rem; font-size: 1rem; }
+  .menu a::before, .menu button::before { width: 1.2rem; height: 1.2rem; }
+  .refresh-name span { display: inline; }
+  .refresh-said { position: fixed; bottom: 1.5rem; left: auto; right: var(--edge); }
+  .video-art--wide { height: 46vw; }
+  .lettered { --aside: calc(1.9rem + var(--pad)); }
+  .letters { right: var(--edge); bottom: 1.5rem; }
+}
+
+/* Too narrow for the whole menu in a line */
+@media (min-width: 600px) and (max-width: 819px) {
+  .menu a, .menu button { gap: 0.3rem; padding: 0.5rem 0.4rem; font-size: 0.85rem; }
+  .refresh-name span { display: none; }
+}
+
+/* A phone on its side: the picture beside the words, so that Play is on the first screen */
+@media (min-width: 600px) and (max-width: 959px) and (max-height: 499px) and (orientation: landscape) {
+  .video { display: block; }
+  .video-art { float: right; margin: 0.25rem var(--edge) 0 0; border-radius: 0.4rem; }
+  .video-art--wide { width: 40vw; height: 22.5vw; }
+  .video-words { padding-top: 0; }
+  .facts { clear: both; }
+}
+
+/* A TV, a computer, a tablet on its side: 60 rem wide, details of the focused tile on top. From a TV's 960 pixels on
+ * whatever the height, which the TV's own keyboard may shrink; phones on their side are narrower. */
+
+@media (min-width: 900px) and (min-height: 500px) and (orientation: landscape), (min-width: 960px) and (orientation: landscape) {
+  :root {
+    --edge: 3rem; /* 5 % on each side, which some TVs cut off */
+    --top: 1.6rem;
+    --pad: 0.6rem;
+    --words: 3.7rem;
+    --wide: 14.5rem;
+    --poster: 9.5rem;
+    --columns: 6;
+    --entry: 3.1rem;
+    --spot: 7.6rem;
+  }
+  html { font-size: 1.66667vw; scroll-padding: var(--spot) 0 2rem; }
+  .refresh-said { right: auto; bottom: auto; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); }
+  [data-refresh]:not([data-refresh=""]) .refresh-name { display: none; }
+  [data-refresh]:not([data-refresh=""]) .refresh-now {
+    display: -webkit-box;
+    max-width: 14.5rem; /* what the other entries leave */
+    margin: -0.6rem 0; /* two lines leave the menu as high as it is */
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    font-size: 0.85rem;
+    line-height: 1.1;
+    text-align: left;
+  }
+  .menu a, .menu button, .up { font-size: 0.95rem; padding-top: 0.35rem; padding-bottom: 0.35rem; }
+  .up { min-height: 2.2rem; }
+
+  .spot, .spot:not(.spot--page) {
+    position: sticky;
+    z-index: 2;
+    top: 0;
+    display: block;
+    height: var(--spot);
+    padding: 1.2rem var(--edge) 0;
+    background: linear-gradient(0deg, var(--night-0), var(--night) 0.7rem); /* tiles fade out below it */
+    contain: size layout style;
+  }
+  .spot-over { display: block; color: var(--word-dim); font-size: 0.85rem; line-height: 1.2; }
+  .spot-over:empty { display: none; }
+  .spot-title { margin-top: -0.25rem; padding-top: 0.25rem; overflow: hidden; font-size: 2.1rem; line-height: 1.18; white-space: nowrap; text-overflow: ellipsis; }
+  .spot-meta { margin-top: 0; }
+  .head { padding-top: 1.2rem; }
+  .letters { top: 12rem; }
+  .letters a { max-height: 1.8rem; }
+  .search { padding-top: 1rem; }
+  .spot-text { margin-top: 0.15rem; max-width: 46rem; overflow: hidden; font-size: 0.9rem; white-space: nowrap; text-overflow: ellipsis; }
+  .spot.is-long .spot-title {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    font-size: 1.45rem;
+    white-space: normal;
+  }
+  .spot.is-long .spot-text { display: none; }
+
+  html:not([data-input]) .spot:not(.spot--page), [data-input=touch] .spot:not(.spot--page) { display: none; }
+
+  .video { display: block; min-height: 27rem; }
+  .video-art--wide { position: absolute; top: -4rem; right: 0; width: 42rem; height: 23.625rem; margin: 0; }
+  .video-art--wide::after {
+    content: "";
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    background: linear-gradient(90deg, var(--night) 8%, var(--night-0) 62%), linear-gradient(0deg, var(--night), var(--night-0) 45%);
+  }
+  .video-art--wide .tile-name { display: none; }
+  .video-art--poster { position: absolute; top: 0; right: var(--edge); width: 14rem; height: 21rem; margin: 0; }
+  .video-art--poster .tile-name { font-size: 1.9rem; }
+  .bar { position: relative; z-index: 1; padding-bottom: 0; }
+  .video-words { position: relative; width: 38rem; padding-top: 1.5rem; padding-right: 0; }
+  .video-title { font-size: 2.9rem; }
+  .video-title--long { font-size: 2rem; }
+  .video-art--poster + .video-words { min-height: 21.5rem; }
+}
+
+/* A computer is watched from nearby: smaller, and more on the page */
+
+@media (min-width: 1200px) and (orientation: landscape) and (hover: hover) and (pointer: fine) {
+  html:not([data-screen=tv]) { font-size: clamp(100%, 1.25vw, 125%); }
+  html:not([data-screen=tv]) { --columns: 8; } /* always a divisor of 120, see .part */
+}
+@media (min-width: 1800px) and (orientation: landscape) and (hover: hover) and (pointer: fine) { html:not([data-screen=tv]) { --columns: 10; } }
+@media (min-width: 2300px) and (orientation: landscape) and (hover: hover) and (pointer: fine) { html:not([data-screen=tv]) { --columns: 12; } }
+@media (min-width: 2800px) and (orientation: landscape) and (hover: hover) and (pointer: fine) { html:not([data-screen=tv]) { --columns: 15; } }
+@media (min-width: 3500px) and (orientation: landscape) and (hover: hover) and (pointer: fine) { html:not([data-screen=tv]) { --columns: 20; } }
+
+@media (prefers-reduced-motion: reduce) {
+  *, ::before, ::after { transition: none !important; animation: none !important; }
+}
