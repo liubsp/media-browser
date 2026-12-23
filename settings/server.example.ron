@@ -4,9 +4,11 @@
     // Address and port to listen on. 0.0.0.0 accepts connections from every network the machine is on.
     listen: "0.0.0.0:8090",
 
-    // The https:// address the players reach this server by: the reverse proxy's, where one is used. Every film's
-    // link starts with it, and players remember where a film stopped by its link: changing it loses those places.
-    public_url: "https://media.example:8090",
+    // The address the players reach this server by, here that of a reverse proxy which adds HTTPS. Every film's link
+    // starts with it, and players remember where a film stopped by its link: changing it loses those places.
+    // It may hold a path (https://media.example/films) only where the proxy takes that path off before it passes a
+    // request on. With http:// films cross the network unencrypted; the server then logs a warning.
+    public_url: "https://media.example",
 
     // Where the server keeps its own data. Links don't depend on it.
     data_dir: "/var/lib/media-browser",
@@ -18,16 +20,14 @@
         (name: "Series", path: "/srv/media/series"),
     ],
 
-    // The certificate for HTTPS, with its whole chain, and its key; renewed files are used at once. It must be one the
-    // players trust, for the name in public_url: they refuse self-signed ones.
-    tls: Some((
-        certificate: "/etc/letsencrypt/live/media.example/fullchain.pem",
-        key: "/etc/letsencrypt/live/media.example/privkey.pem",
-    )),
-    // Films never cross a network unencrypted, so the server starts without a certificate only where nothing but this
-    // machine reaches it. To leave HTTPS to a reverse proxy on this machine, use these two lines instead:
-    // listen: "127.0.0.1:8090",
-    // tls: None,
+    // `None` serves plain HTTP, for the proxy. Without one, the server can do HTTPS itself: give it a certificate with
+    // its whole chain, and its key. The players must trust it for the name in public_url, so not a self-signed one.
+    // Renewed files are used within seconds. public_url then holds no path, and the port if it isn't 443.
+    tls: None,
+    // tls: Some((
+    //     certificate: "/etc/letsencrypt/live/media.example/fullchain.pem",
+    //     key: "/etc/letsencrypt/live/media.example/privkey.pem",
+    // )),
 
     // How often the folders are scanned for changes.
     scan_interval_minutes: 15,

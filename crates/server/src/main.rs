@@ -41,6 +41,9 @@ fn settings_file() -> anyhow::Result<PathBuf> {
 }
 
 async fn run(settings: Settings) -> anyhow::Result<()> {
+    if settings.public_url.scheme() == "http" {
+        tracing::warn!("films stream unencrypted, since public_url starts with http://");
+    }
     let tls = settings.tls.map(Certificates::load).transpose()?;
     let listener = TcpListener::bind(settings.listen)
         .await

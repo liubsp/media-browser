@@ -16,6 +16,8 @@ const FILM: &str = "Alien (1979)/Alien (1979).mkv";
 struct Program {
     process: Child,
     address: String,
+    /// What it logged before it listened.
+    start_log: String,
     log: BufReader<ChildStderr>,
 }
 
@@ -46,6 +48,7 @@ impl Program {
         Self {
             process,
             address,
+            start_log: seen,
             log,
         }
     }
@@ -132,6 +135,20 @@ fn a_paused_player_does_not_hold_up_a_stop() {
     paused.read_exact(&mut [0; 1000]).unwrap();
     let took = program.stop("-TERM");
     assert!(took < Duration::from_secs(6), "stopping took {took:?}");
+}
+
+#[test]
+fn a_public_address_without_https_is_warned_about_once() {
+    let films = Films::new();
+    let file = settings(&films, "data", "None");
+    let warnings = || {
+        let program = Program::start(&file, &By::Flag);
+        program.start_log.matches("unencrypted").count()
+    };
+    assert_eq!(warnings(), 0);
+    let text = std::fs::read_to_string(&file).unwrap();
+    std::fs::write(&file, text.replace("https://", "http://")).unwrap();
+    assert_eq!(warnings(), 1);
 }
 
 #[tokio::test]

@@ -9,5 +9,6 @@ Status: early. The server streams files by their permanent links; there is no in
 
     cargo run --release -p media-browser-server -- --settings <file>
 
+The server speaks plain HTTP, for a reverse proxy that adds HTTPS, or HTTPS itself with a certificate the players trust.
 `settings/server.example.ron` explains every setting. `cargo bench -p media-browser-server` measures how fast one
 stream is on your machine.
