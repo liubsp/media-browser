@@ -1,6 +1,6 @@
 //! Serves the files of a media library to external players, each under a permanent link.
 
-pub mod library_index;
+pub mod library;
 pub mod link;
 pub mod serve;
 pub mod settings;

@@ -53,6 +53,16 @@ impl Program {
         }
     }
 
+    /// Waits until the films are found.
+    fn scanned(mut self) -> Self {
+        let mut line = std::mem::take(&mut self.start_log);
+        while !line.contains("was scanned") {
+            line.clear();
+            assert_ne!(self.log.read_line(&mut line).unwrap(), 0, "it ended");
+        }
+        self
+    }
+
     /// Asks for a film and returns the connection, with nothing of the answer read.
     fn request(&self, path: &str) -> TcpStream {
         let mut stream = TcpStream::connect(&self.address).unwrap();
@@ -116,7 +126,7 @@ fn a_link_outlives_restarts_and_the_data_folder() {
         ("first", By::Flag, "-TERM"),
         ("second", By::Environment, "-INT"),
     ] {
-        let program = Program::start(&settings(&films, data_dir, "None"), &by);
+        let program = Program::start(&settings(&films, data_dir, "None"), &by).scanned();
         let mut answer = Vec::new();
         program.request(&link).read_to_end(&mut answer).unwrap();
         assert!(answer.starts_with(b"HTTP/1.1 200 OK\r\n"));
@@ -130,7 +140,7 @@ fn a_link_outlives_restarts_and_the_data_folder() {
 fn a_paused_player_does_not_hold_up_a_stop() {
     let films = Films::new();
     films.add(FILM, pattern(64 * 1024 * 1024));
-    let program = Program::start(&settings(&films, "data", "None"), &By::Flag);
+    let program = Program::start(&settings(&films, "data", "None"), &By::Flag).scanned();
     let mut paused = program.request(&link_path(FILM));
     paused.read_exact(&mut [0; 1000]).unwrap();
     let took = program.stop("-TERM");
@@ -151,6 +161,23 @@ fn a_public_address_without_https_is_warned_about_once() {
     assert_eq!(warnings(), 1);
 }
 
+/// Every link begins with it, so players lose the places where films stopped.
+#[test]
+fn another_public_address_is_warned_about_once() {
+    let films = Films::new();
+    let file = settings(&films, "data", "None");
+    let warnings = || {
+        let program = Program::start(&file, &By::Flag);
+        let count = program.start_log.matches("lose the places").count();
+        program.stop("-TERM");
+        count
+    };
+    assert_eq!((warnings(), warnings()), (0, 0));
+    let text = std::fs::read_to_string(&file).unwrap();
+    std::fs::write(&file, text.replace("media.example", "films.example")).unwrap();
+    assert_eq!((warnings(), warnings()), (1, 0));
+}
+
 #[tokio::test]
 async fn a_plain_request_to_the_https_port_gets_no_film() {
     let films = Films::new();
@@ -161,7 +188,7 @@ async fn a_plain_request_to_the_https_port_gets_no_film() {
         films.add("cert.pem", &certificate.pem),
         films.add("key.pem", &certificate.key),
     );
-    let program = Program::start(&settings(&films, "data", &tls), &By::Flag);
+    let program = Program::start(&settings(&films, "data", &tls), &By::Flag).scanned();
 
     let mut answer = Vec::new();
     // The server may also just cut the connection, which is an error here.

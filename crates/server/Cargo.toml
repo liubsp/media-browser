@@ -14,14 +14,21 @@ bytes = "1.12"
 http-body = "1.1"
 hyper = { version = "1.13", features = ["http1", "server"] }
 hyper-util = { version = "0.1", features = ["service", "tokio"] }
+media-browser-names = { path = "../names" }
+natord = "1.0"
+notify = "9.0"
 percent-encoding = "2.3"
 ron = "0.12"
 serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
 socket2 = { version = "0.6", features = ["all"] }
-tokio = { version = "1.55", features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+toasty = { version = "0.12", default-features = false, features = ["sqlite"] }
+toasty-driver-sqlite = "0.12"
+tokio = { version = "1.55", features = ["io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs", "tls12"] }
 tracing = "0.1"
 tracing-subscriber = "0.3"
+unicode-normalization = "0.1"
 url = { version = "2.5", features = ["serde"] }
 walkdir = "3.1"
 

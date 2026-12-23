@@ -25,7 +25,13 @@ use crate::link::MediaId;
 /// The files that have a link. Only a file it knows, or a subtitle file beside one, can be opened: no path from a
 /// request reaches the disk.
 pub trait MediaFiles: Send + Sync {
-    fn path(&self, id: &MediaId) -> Option<PathBuf>;
+    fn file(&self, id: &MediaId) -> Option<MediaFile>;
+}
+
+pub struct MediaFile {
+    pub path: PathBuf,
+    /// The name in its link, which it keeps when the file is renamed.
+    pub link_name: String,
 }
 
 /// The content type of a film's file, or `None` where the name isn't a film's.
@@ -72,7 +78,7 @@ async fn answer(state: &AppState, method: &Method, uri: &Uri, headers: &HeaderMa
     let name = segments.next().unwrap_or_default();
     let name = percent_decode_str(name).decode_utf8_lossy().into_owned();
     let id = segments.next().and_then(|id| id.parse().ok());
-    let Some(film) = id.and_then(|id| state.files.path(&id)) else {
+    let Some(film) = id.and_then(|id| state.files.file(&id)) else {
         return StatusCode::NOT_FOUND.into_response();
     };
 
@@ -103,15 +109,18 @@ struct Opened {
 }
 
 impl Opened {
-    fn new(film: PathBuf, requested: &str) -> io::Result<Self> {
+    fn new(film: MediaFile, requested: &str) -> io::Result<Self> {
         if requested.contains('/') || matches!(requested, "." | "..") {
             return Err(ErrorKind::NotFound.into());
         }
         let (path, content_type) = match subtitle_type(requested) {
             Some(content_type) => (subtitles_beside(&film, requested)?, content_type),
             None => {
-                let content_type = film_type(&film.to_string_lossy());
-                (film, content_type.unwrap_or("application/octet-stream"))
+                let content_type = film_type(&film.path.to_string_lossy());
+                (
+                    film.path,
+                    content_type.unwrap_or("application/octet-stream"),
+                )
             }
         };
         // Before opening, since opening a pipe waits for its other end; after, since it may be another file by then.
@@ -169,25 +178,37 @@ impl Opened {
     }
 }
 
-/// Whether a file beside the film holds subtitles for it: its name is the film's without the extension, then something
-/// that starts with neither a letter nor a digit, as in `Alien.en.srt`. `Aliens.srt` belongs to another film.
-pub fn is_subtitle_of(film: &Path, file_name: &str) -> bool {
-    let stem = film.file_stem().unwrap_or_default().to_string_lossy();
-    subtitle_type(file_name).is_some()
-        && file_name
-            .strip_prefix(&*stem)
-            .is_some_and(|suffix| !suffix.starts_with(char::is_alphanumeric))
+/// What follows a film's name in the name of a file with subtitles for it, such as `.en.srt` in `Alien.en.srt`. It starts
+/// with neither a letter nor a digit: `Aliens.srt` belongs to another film.
+fn subtitle_suffix<'a>(film_name: &str, file_name: &'a str) -> Option<&'a str> {
+    subtitle_type(file_name)?;
+    let suffix = file_name.strip_prefix(stem(film_name))?;
+    (!suffix.starts_with(char::is_alphanumeric)).then_some(suffix)
 }
 
-/// The film's subtitle file named `requested`. It is found by listing the folder, so the requested name is only ever
-/// compared.
-fn subtitles_beside(film: &Path, requested: &str) -> io::Result<PathBuf> {
-    if let Some(folder) = film.parent()
-        && is_subtitle_of(film, requested)
-    {
+fn stem(name: &str) -> &str {
+    name.rsplit_once('.').map_or(name, |(stem, _)| stem)
+}
+
+/// Whether a file beside the film holds subtitles for it.
+pub fn is_subtitle_of(film: &Path, file_name: &str) -> bool {
+    let film = film.file_name().unwrap_or_default().to_string_lossy();
+    subtitle_suffix(&film, file_name).is_some()
+}
+
+/// The film's subtitle file named `requested`. Players derive that name from the link, whose name the film may no longer
+/// have: `Old.en.srt` then means `New.en.srt`. The file is found by listing the folder, so the requested name is only
+/// ever compared.
+fn subtitles_beside(film: &MediaFile, requested: &str) -> io::Result<PathBuf> {
+    let present = film.path.file_name().unwrap_or_default().to_string_lossy();
+    let by_link = subtitle_suffix(&film.link_name, requested);
+    let by_link = by_link.map(|suffix| format!("{}{suffix}", stem(&present)));
+    let by_name = is_subtitle_of(&film.path, requested).then(|| requested.to_owned());
+    let folder = film.path.parent().ok_or(ErrorKind::NotFound)?;
+    for wanted in [by_link, by_name].into_iter().flatten() {
         for entry in folder.read_dir()? {
             let entry = entry?;
-            if entry.file_name().to_string_lossy() == requested {
+            if entry.file_name().to_string_lossy() == wanted {
                 return Ok(entry.path());
             }
         }

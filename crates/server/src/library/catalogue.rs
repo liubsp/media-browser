@@ -1,0 +1,485 @@
+//! What the library holds, in memory: every video with its technical data, and the films, series, folders and search
+//! hits made of them.
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::fmt;
+use std::panic::catch_unwind;
+use std::path::{Path, PathBuf};
+use std::str::FromStr;
+use std::sync::Arc;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use media_browser_names::{Recognised, recognise};
+use unicode_normalization::UnicodeNormalization;
+use unicode_normalization::char::is_combining_mark;
+use url::Url;
+
+use super::identity::{Arrival, Gone, Record};
+use super::probe::Technical;
+use super::scan::FolderId;
+use crate::link::{InvalidMediaId, MediaId, media_url};
+use crate::settings::Root;
+
+/// Tells whether a file changed. The time is in nanoseconds since 1970.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Version {
+    pub size: u64,
+    pub modified: i64,
+}
+
+/// One video file.
+#[derive(Clone, Debug)]
+pub struct Item {
+    /// For good, wherever the file is moved.
+    pub id: MediaId,
+    /// The name of its root.
+    pub root: Arc<str>,
+    /// Its path inside the root.
+    pub inside: PathBuf,
+    /// Its path on the disk.
+    pub path: PathBuf,
+    /// Its present name, for everything that is shown.
+    pub file_name: String,
+    /// The name it was first listed under, which its link keeps.
+    pub link_name: String,
+    /// The film, or the episode with its series' name, season and numbers.
+    pub recognised: Recognised,
+    /// The series an episode belongs to.
+    pub series: Option<SeriesId>,
+    pub version: Version,
+    /// When it was first seen.
+    pub added: SystemTime,
+    /// `None` until it is read, and for a file ffprobe can't read.
+    pub technical: Option<Arc<Technical>>,
+    /// `false` while its disk is gone.
+    pub available: bool,
+    /// Whether ffprobe has seen this version of it.
+    pub(super) probed: bool,
+    pub(super) root_index: usize,
+    /// The words it is found by.
+    search: String,
+}
+
+impl Item {
+    pub(super) fn new((root_index, root): (usize, &Root), record: Record) -> Self {
+        let Record {
+            id,
+            root: root_name,
+            inside,
+            link_name,
+            version,
+            added,
+            technical,
+            probed,
+        } = record;
+        let file_name = file_name(&inside);
+        // One name the recogniser stumbles over must not take the whole root out of the library.
+        let recognised = catch_unwind(|| recognise(&inside)).unwrap_or_else(|_| {
+            let title = stem(&file_name).to_owned();
+            Recognised::Unknown { title }
+        });
+        let series = match &recognised {
+            Recognised::Episode { series, year, .. } => Some(SeriesId::new(series, *year)),
+            _ => None,
+        };
+        let mut item = Self {
+            id,
+            root: root_name,
+            path: root.path.join(&inside),
+            inside,
+            file_name,
+            link_name,
+            recognised,
+            series,
+            version,
+            added,
+            technical,
+            available: true,
+            probed,
+            root_index,
+            search: String::new(),
+        };
+        item.search = match &item.recognised {
+            Recognised::Episode { series, .. } => fold(&format!("{series} {}", item.title())),
+            _ => fold(&format!("{} {}", item.title(), item.file_name)),
+        };
+        item
+    }
+
+    pub(super) fn record(&self) -> Record {
+        Record {
+            id: self.id,
+            root: Arc::clone(&self.root),
+            inside: self.inside.clone(),
+            link_name: self.link_name.clone(),
+            version: self.version,
+            added: self.added,
+            technical: self.technical.clone(),
+            probed: self.probed,
+        }
+    }
+
+    /// Its permanent link. Every link anyone is given comes from here.
+    pub fn url(&self, public_url: &Url) -> String {
+        media_url(public_url, &self.id, &self.link_name)
+    }
+
+    /// The film's or the episode's own title, else the file's name without its extension.
+    pub fn title(&self) -> &str {
+        match &self.recognised {
+            Recognised::Film { title, .. }
+            | Recognised::Unknown { title }
+            | Recognised::Episode {
+                title: Some(title), ..
+            } => title,
+            Recognised::Episode { title: None, .. } | Recognised::Extra => stem(&self.file_name),
+        }
+    }
+
+    pub fn year(&self) -> Option<u16> {
+        match self.recognised {
+            Recognised::Film { year, .. } | Recognised::Episode { year, .. } => year,
+            Recognised::Extra | Recognised::Unknown { .. } => None,
+        }
+    }
+
+    fn is_film(&self) -> bool {
+        matches!(
+            self.recognised,
+            Recognised::Film { .. } | Recognised::Unknown { .. }
+        )
+    }
+
+    /// The season and the first episode, zero for anything else.
+    fn number(&self) -> (u16, u16) {
+        match &self.recognised {
+            Recognised::Episode {
+                season, episodes, ..
+            } => (*season, episodes.first().copied().unwrap_or_default()),
+            _ => (0, 0),
+        }
+    }
+}
+
+/// Names a series by its name and year alone, so its id outlives a lost database.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct SeriesId(MediaId);
+
+impl SeriesId {
+    /// Spellings that differ only in case, spaces or punctuation are one series. The country is part of the name.
+    fn new(name: &str, year: Option<u16>) -> Self {
+        let lower = name.nfc().collect::<String>().to_lowercase();
+        let mut key: String = lower.chars().filter(|c| c.is_alphanumeric()).collect();
+        if key.is_empty() {
+            key = lower.replace('/', " ");
+        }
+        if let Some(year) = year {
+            key.push_str(&format!("/{year}"));
+        }
+        // No root has an empty name, so no film has a series' id.
+        Self(MediaId::new("", Path::new(&key)))
+    }
+}
+
+impl fmt::Display for SeriesId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+impl FromStr for SeriesId {
+    type Err = InvalidMediaId;
+
+    fn from_str(text: &str) -> Result<Self, InvalidMediaId> {
+        text.parse().map(Self)
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Series {
+    pub id: SeriesId,
+    pub name: String,
+    pub year: Option<u16>,
+    /// In the order of their numbers; season 0 holds the specials.
+    pub seasons: Vec<Season>,
+    /// When its newest episode was first seen.
+    pub added: SystemTime,
+    /// Whether any of its episodes is.
+    pub available: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct Season {
+    pub number: u16,
+    /// In order. A file with several episodes is one entry; several files of one episode are several.
+    pub episodes: Vec<Arc<Item>>,
+}
+
+/// A folder as it lies on the disk, with every video in it.
+#[derive(Clone, Debug)]
+pub struct Folder {
+    /// Begins with the root's name; empty for the list of roots.
+    pub path: String,
+    pub name: String,
+    pub available: bool,
+    pub folders: Vec<Subfolder>,
+    pub files: Vec<Arc<Item>>,
+}
+
+/// A folder that holds videos, itself or further down, or a root.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Subfolder {
+    pub path: String,
+    pub name: String,
+    pub available: bool,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Found {
+    pub films: Vec<Arc<Item>>,
+    pub series: Vec<Series>,
+    /// Episodes found by their own titles.
+    pub episodes: Vec<Arc<Item>>,
+}
+
+pub(super) struct Catalogue {
+    pub roots: Vec<RootState>,
+    pub items: HashMap<MediaId, Arc<Item>>,
+    /// Films that vanished and may turn up again, elsewhere or under another name.
+    pub gone: HashMap<MediaId, Gone>,
+    /// Not listed yet, since they may be films we know.
+    pub arrivals: Vec<Arrival>,
+}
+
+pub(super) struct RootState {
+    pub name: String,
+    pub available: bool,
+    /// The folder it was at the last scan that found something, if there ever was one.
+    pub folder: Option<FolderId>,
+    /// The items in it, by their paths inside.
+    pub paths: HashMap<PathBuf, MediaId>,
+}
+
+impl Catalogue {
+    pub fn in_root(&self, root: usize) -> impl Iterator<Item = &Arc<Item>> {
+        self.items
+            .values()
+            .filter(move |item| item.root_index == root)
+    }
+
+    pub fn folder(&self, path: &str) -> Option<Folder> {
+        let (root_name, inside) = path.split_once('/').unwrap_or((path, ""));
+        if root_name.is_empty() {
+            let folders = self.roots.iter().map(|root| Subfolder {
+                path: root.name.clone(),
+                name: root.name.clone(),
+                available: root.available,
+            });
+            return Some(Folder {
+                path: String::new(),
+                name: String::new(),
+                available: true,
+                folders: folders.collect(),
+                files: Vec::new(),
+            });
+        }
+        let root = self.roots.iter().position(|root| root.name == root_name)?;
+        let wanted: Vec<&str> = inside.split('/').filter(|name| !name.is_empty()).collect();
+
+        let mut folders = BTreeMap::new();
+        let mut files = Vec::new();
+        for item in self.in_root(root) {
+            let mut names = item.inside.iter().map(|name| name.to_string_lossy());
+            if !wanted.iter().all(|w| names.next().is_some_and(|n| n == *w)) {
+                continue;
+            }
+            match (names.next(), names.next()) {
+                (Some(folder), Some(_)) => {
+                    *folders.entry(folder.into_owned()).or_insert(false) |= item.available;
+                }
+                (Some(_), None) => files.push(Arc::clone(item)),
+                (None, _) => {}
+            }
+        }
+        if !wanted.is_empty() && folders.is_empty() && files.is_empty() {
+            return None;
+        }
+
+        let path = [&[root_name], &wanted[..]].concat().join("/");
+        let mut folders: Vec<_> = folders
+            .into_iter()
+            .map(|(name, available)| Subfolder {
+                path: format!("{path}/{name}"),
+                name,
+                available,
+            })
+            .collect();
+        folders.sort_by(|a, b| natord::compare_ignore_case(&a.name, &b.name));
+        files.sort_by(|a, b| natord::compare_ignore_case(&a.file_name, &b.file_name));
+        Some(Folder {
+            name: wanted.last().unwrap_or(&root_name).to_string(),
+            available: if wanted.is_empty() {
+                self.roots[root].available
+            } else {
+                folders.iter().any(|folder| folder.available)
+                    || files.iter().any(|file| file.available)
+            },
+            path,
+            folders,
+            files,
+        })
+    }
+}
+
+pub(super) fn set_available(item: &mut Arc<Item>, available: bool) -> bool {
+    let changes = item.available != available;
+    if changes {
+        Arc::make_mut(item).available = available;
+    }
+    changes
+}
+
+/// Films and videos of unknown kind, by title.
+pub(super) fn films(items: &[Arc<Item>]) -> Vec<Arc<Item>> {
+    let mut films: Vec<_> = items.iter().filter(|i| i.is_film()).cloned().collect();
+    films.sort_by(|a, b| {
+        natord::compare_ignore_case(a.title(), b.title())
+            .then_with(|| a.year().cmp(&b.year()))
+            .then_with(|| a.inside.cmp(&b.inside))
+            .then_with(|| a.root_index.cmp(&b.root_index))
+    });
+    films
+}
+
+/// The series by name, or just one of them.
+pub(super) fn series(items: &[Arc<Item>], only: Option<SeriesId>) -> Vec<Series> {
+    let mut groups: HashMap<SeriesId, Vec<Arc<Item>>> = HashMap::new();
+    for item in items {
+        if let Some(id) = item.series
+            && only.is_none_or(|only| only == id)
+        {
+            groups.entry(id).or_default().push(Arc::clone(item));
+        }
+    }
+    let mut series: Vec<_> = groups
+        .into_iter()
+        .filter_map(|(id, episodes)| one_series(id, episodes))
+        .collect();
+    series.sort_by(|a, b| {
+        natord::compare_ignore_case(&a.name, &b.name).then_with(|| a.year.cmp(&b.year))
+    });
+    series
+}
+
+fn one_series(id: SeriesId, mut episodes: Vec<Arc<Item>>) -> Option<Series> {
+    episodes.sort_by(|a, b| {
+        let order = |i: &Item| (i.number(), i.root_index);
+        order(a)
+            .cmp(&order(b))
+            .then_with(|| natord::compare_ignore_case(&a.file_name, &b.file_name))
+            .then_with(|| a.inside.cmp(&b.inside))
+    });
+    // The first episode decides between several spellings of the name.
+    let Recognised::Episode { series, year, .. } = &episodes.first()?.recognised else {
+        return None;
+    };
+    let (name, year) = (series.clone(), *year);
+    let added = episodes.iter().map(|episode| episode.added).max()?;
+    let available = episodes.iter().any(|episode| episode.available);
+    let mut seasons: Vec<Season> = Vec::new();
+    for episode in episodes {
+        let number = episode.number().0;
+        match seasons.last_mut() {
+            Some(season) if season.number == number => season.episodes.push(episode),
+            _ => seasons.push(Season {
+                number,
+                episodes: vec![episode],
+            }),
+        }
+    }
+    Some(Series {
+        id,
+        name,
+        year,
+        seasons,
+        added,
+        available,
+    })
+}
+
+/// The films and episodes seen last, the newest first; of each series only its newest episode.
+pub(super) fn recently_added(items: &[Arc<Item>], limit: usize) -> Vec<Arc<Item>> {
+    let mut items: Vec<_> = items
+        .iter()
+        .filter(|item| item.recognised != Recognised::Extra)
+        .collect();
+    items.sort_by(|a, b| {
+        b.added
+            .cmp(&a.added)
+            .then_with(|| b.number().cmp(&a.number()))
+            .then_with(|| a.inside.cmp(&b.inside))
+    });
+    let mut series = HashSet::new();
+    items
+        .into_iter()
+        .filter(|item| item.series.is_none_or(|id| series.insert(id)))
+        .take(limit)
+        .cloned()
+        .collect()
+}
+
+/// Finds what holds every word of `text`, ignoring case and accents.
+pub(super) fn search(items: &[Arc<Item>], text: &str) -> Found {
+    let text = fold(text);
+    let words: Vec<&str> = text.split_whitespace().collect();
+    if words.is_empty() {
+        return Found::default();
+    }
+    let holds = |text: &str| words.iter().all(|word| text.contains(word));
+
+    let mut films = films(items);
+    films.retain(|film| holds(&film.search));
+    let mut found = Found {
+        films,
+        ..Found::default()
+    };
+    for series in series(items, None) {
+        let year = series.year.map(|y| y.to_string()).unwrap_or_default();
+        if holds(&fold(&format!("{} {year}", series.name))) {
+            found.series.push(series);
+        } else {
+            let episodes = series.seasons.into_iter().flat_map(|s| s.episodes);
+            found.episodes.extend(episodes.filter(|e| holds(&e.search)));
+        }
+    }
+    found
+}
+
+/// Without case and accents, so that `pokemon` finds `Pokémon`.
+fn fold(text: &str) -> String {
+    text.nfkd()
+        .filter(|c| !is_combining_mark(*c))
+        .collect::<String>()
+        .to_lowercase()
+}
+
+pub(super) fn file_name(path: &Path) -> String {
+    let name = path.file_name().unwrap_or_default();
+    name.to_string_lossy().into_owned()
+}
+
+fn stem(file_name: &str) -> &str {
+    file_name
+        .rsplit_once('.')
+        .map_or(file_name, |(stem, _)| stem)
+}
+
+/// Nanoseconds since 1970; a time before that counts as 1970.
+pub(super) fn to_nanos(time: SystemTime) -> i64 {
+    let since = time.duration_since(UNIX_EPOCH).unwrap_or_default();
+    i64::try_from(since.as_nanos()).unwrap_or(i64::MAX)
+}
+
+pub(super) fn from_nanos(nanos: i64) -> SystemTime {
+    UNIX_EPOCH + Duration::from_nanos(nanos.max(0) as u64)
+}

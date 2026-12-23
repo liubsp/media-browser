@@ -8,8 +8,8 @@ use std::str::FromStr;
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use url::Url;
 
-/// Names a file by its root's name and its path inside that root, and nothing else: the same file has the same id
-/// after a restart, a lost database or a move of the whole root.
+/// Names a film for good. A new film gets the id of its root's name and its path inside that root, so that the same files
+/// have the same ids after a lost database or a move of the whole root. It keeps this id when it is moved or renamed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct MediaId(u64);
 
@@ -19,12 +19,21 @@ pub struct InvalidMediaId;
 impl MediaId {
     /// `inside` is the file's path relative to its root.
     pub fn new(root: &str, inside: &Path) -> Self {
+        Self::nth(root, inside, 0)
+    }
+
+    /// Another id of the same path for every `n`, for when a film that moved away still has the first.
+    pub fn nth(root: &str, inside: &Path, n: u32) -> Self {
         let mut hasher = blake3::Hasher::new();
         hasher.update(root.as_bytes());
         for component in inside.components() {
             if let Component::Normal(name) = component {
                 hasher.update(b"/").update(name.as_encoded_bytes());
             }
+        }
+        if n > 0 {
+            // No path holds a zero byte.
+            hasher.update(b"\0").update(&n.to_be_bytes());
         }
         let mut first = [0; 8];
         hasher.finalize_xof().fill(&mut first);

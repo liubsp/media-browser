@@ -1,8 +1,11 @@
 //! The server's tests, as its users meet it: over HTTP, through links and settings files.
 
+mod library;
 mod links;
+mod moves;
 mod program;
 mod settings;
+mod shelf;
 mod streaming;
 mod support;
 mod tls;

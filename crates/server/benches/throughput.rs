@@ -9,11 +9,11 @@ use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::Path;
 use std::process::ExitCode;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
-use media_browser_server::library_index::LibraryIndex;
+use media_browser_server::library::{Library, Options};
 use media_browser_server::link::MediaId;
-use media_browser_server::settings::{Root, Tls};
+use media_browser_server::settings::{Root, Settings, Tls};
 use media_browser_server::tls::Certificates;
 use media_browser_server::{AppState, router, serve};
 use tokio_rustls::rustls::crypto::aws_lc_rs;
@@ -89,7 +89,22 @@ async fn start_server(folder: &Path, tls: Option<Certificates>) -> SocketAddr {
         name: "Films".to_owned(),
         path: folder.to_owned(),
     };
-    let files = Arc::new(LibraryIndex::walk(&[root]));
+    let settings = Settings {
+        listen: address,
+        public_url: "https://media.example".parse().unwrap(),
+        data_dir: folder.join(format!("data-{}", address.port())),
+        roots: vec![root],
+        tls: None,
+        scan_interval_minutes: 60,
+        tmdb_key: None,
+    };
+    let options = Options {
+        settle: Duration::ZERO,
+        ..Options::default()
+    };
+    let library = Library::open(&settings, options).await.unwrap();
+    library.rescan().await;
+    let files = Arc::new(library);
     let router = router(AppState { files });
     tokio::spawn(serve::serve(listener, tls, router, std::future::pending()));
     address

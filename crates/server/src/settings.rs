@@ -65,6 +65,11 @@ impl Settings {
             "public_url must have no path while tls is set: {url} works only behind a proxy that takes the path off"
         );
 
+        ensure!(
+            self.scan_interval_minutes > 0,
+            "scan_interval_minutes must be at least 1"
+        );
+
         let mut names = HashSet::new();
         for Root { name, path } in &self.roots {
             ensure!(!name.is_empty(), "the root {} has no name", path.display());

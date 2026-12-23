@@ -3,7 +3,7 @@ use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use axum::http::{HeaderMap, Method, Request, StatusCode};
 use bytes::Bytes;
@@ -12,9 +12,9 @@ use hyper::Response;
 use hyper::body::Incoming;
 use hyper::client::conn::http1::{self, SendRequest};
 use hyper_util::rt::TokioIo;
-use media_browser_server::library_index::LibraryIndex;
+use media_browser_server::library::{Library, Options};
 use media_browser_server::link::{MediaId, media_url};
-use media_browser_server::settings::Root;
+use media_browser_server::settings::{Root, Settings};
 use media_browser_server::tls::Certificates;
 use media_browser_server::{AppState, router, serve};
 use tempfile::TempDir;
@@ -40,6 +40,10 @@ impl Films {
         let path = self.path(inside);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(&path, content).unwrap();
+        // Written long ago, so that nobody waits for it to settle.
+        let written = SystemTime::now() - Duration::from_secs(3600);
+        let file = File::options().write(true).open(&path).unwrap();
+        file.set_modified(written).unwrap();
         path
     }
 
@@ -49,16 +53,39 @@ impl Films {
     }
 
     pub async fn serve_with(&self, tls: Option<Certificates>) -> Server {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let address = listener.local_addr().unwrap();
         let root = Root {
             name: ROOT.to_owned(),
             path: self.0.path().to_owned(),
         };
-        let files = Arc::new(LibraryIndex::walk(&[root]));
-        let router = router(AppState { files });
-        tokio::spawn(serve::serve(listener, tls, router, std::future::pending()));
-        Server { address }
+        let options = Options {
+            settle: Duration::ZERO,
+            ..Options::default()
+        };
+        let settings = settings(self.path(".data"), vec![root]);
+        let library = Library::open(&settings, options).await.unwrap();
+        library.rescan().await;
+        serve_library(library, tls).await
+    }
+}
+
+pub async fn serve_library(library: Library, tls: Option<Certificates>) -> Server {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let files = Arc::new(library);
+    let router = router(AppState { files });
+    tokio::spawn(serve::serve(listener, tls, router, std::future::pending()));
+    Server { address }
+}
+
+pub fn settings(data_dir: PathBuf, roots: Vec<Root>) -> Settings {
+    Settings {
+        listen: "127.0.0.1:0".parse().unwrap(),
+        public_url: "https://media.example".parse().unwrap(),
+        data_dir,
+        roots,
+        tls: None,
+        scan_interval_minutes: 60,
+        tmdb_key: None,
     }
 }
 
