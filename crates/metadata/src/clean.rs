@@ -21,8 +21,19 @@ pub(crate) struct Reading {
     pub country: Option<String>,
     /// A number that followed the title, if it is taken for that of an episode. Such a reading fits only series.
     pub episode: Option<u32>,
+    /// What the name says about the file's length.
+    pub length: Length,
     /// What this reading takes for granted, in points.
     pub cost: i32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Length {
+    Usual,
+    /// The name tells of another cut of the film.
+    OtherCut,
+    /// The file is only a piece of the film.
+    Piece,
 }
 
 /// All readings of one title.
@@ -79,12 +90,18 @@ pattern!(
 
 // Words about the version of a film. A title may hold them as well, so without them it is only another reading.
 pattern!(
-    EDITION,
+    CUT,
     r"(?ix)(?:^|\s+)(?:
         (?:the\s+)?(?:final|director'?s?|extended|theatrical|special|ultimate|unrated|international|assembly|collector'?s|limited|anniversary|remastered|restored)
             (?:\s+\w+)?\s+(?:cut|edition|version)
-        | dc | extended | uncut | unrated | remastered | restored | proper | repack | internal | imax | redux | criterion | open\s+matte
-        | complete | multi | dual | dubbed | subbed | subs | audio | dub | dl | hd | sd | web | dvd | 3d | h?-?sbs | theatrical | remake
+        | dc | extended | uncut | unrated | redux
+    )\s*$"
+);
+pattern!(
+    EDITION,
+    r"(?ix)(?:^|\s+)(?:
+        remastered | restored | proper | repack | internal | imax | criterion | open\s+matte | theatrical | remake
+        | complete | multi | dual | dubbed | subbed | subs | audio | dub | dl | hd | sd | web | dvd | 3d | h?-?sbs
         | german | deutsch | french | english | italian | spanish | russian | hindi | japanese | korean | polish | turkish
         | ger | eng | rus | ita | esp | дубляж | лицензия
     )\s*$"
@@ -155,6 +172,7 @@ impl Reading {
             year: None,
             country: None,
             episode: None,
+            length: Length::Usual,
             cost,
         }
     }
@@ -291,7 +309,13 @@ fn by_year(text: &str) -> Vec<(String, Option<u16>)> {
 
 /// The title without what a release or a numbered file adds to it, best first.
 fn without_leftovers(text: &str, kind: Kind) -> Vec<Reading> {
-    let text = cut(&PIECE, text).unwrap_or_else(|| text.to_owned());
+    let piece = cut(&PIECE, text);
+    let length = if piece.is_some() {
+        Length::Piece
+    } else {
+        Length::Usual
+    };
+    let text = piece.unwrap_or_else(|| text.to_owned());
     let mut readings = Vec::new();
     match (cut(&SEASON, &text), kind) {
         (Some(before), Kind::Series) => readings.push(Reading::new(&before, 0)),
@@ -299,15 +323,31 @@ fn without_leftovers(text: &str, kind: Kind) -> Vec<Reading> {
             readings.push(Reading::new(&before, 6));
             readings.push(Reading::new(&text, 0));
         }
-        _ => readings.push(Reading::new(&text, 0)),
+        _ => readings.push(Reading {
+            length,
+            ..Reading::new(&text, 0)
+        }),
     }
 
-    let mut without_edition = text.clone();
-    while let Some(before) = cut(&EDITION, &without_edition) {
-        without_edition = before;
+    let mut without_edition = Reading {
+        length,
+        ..Reading::new(&text, 0)
+    };
+    loop {
+        let (before, length, cost) = if let Some(before) = cut(&CUT, &without_edition.text) {
+            (before, Length::OtherCut, 5)
+        } else if let Some(before) = cut(&EDITION, &without_edition.text) {
+            (before, without_edition.length, 10)
+        } else {
+            break;
+        };
+        without_edition = Reading {
+            length,
+            ..Reading::new(&before, without_edition.cost.max(cost))
+        };
     }
-    if without_edition != text {
-        readings.insert(0, Reading::new(&without_edition, 10));
+    if without_edition.cost > 0 {
+        readings.insert(0, without_edition);
     }
     if let Some(found) = INDEX.captures(&text) {
         readings.push(Reading::new(&found[1], 4));

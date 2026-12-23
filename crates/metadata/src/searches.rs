@@ -47,6 +47,11 @@ pub fn searches(clues: &Clues) -> impl Iterator<Item = Query> + use<> {
             whole.add(&reading.text, clues.year.or(reading.year));
         }
     }
+    for (_, name) in &names {
+        for text in other_spellings(&name.readings[0].text) {
+            whole.add(&text, None);
+        }
+    }
 
     let mut shortened = List::new(clues.kind);
     for (_, name) in &names {
@@ -70,7 +75,10 @@ pub fn searches(clues: &Clues) -> impl Iterator<Item = Query> + use<> {
 
 /// The title without its last word, its last two and so on, in turn with the same from the start.
 fn shorter(text: &str) -> Vec<String> {
-    let all: Vec<&str> = text.split_whitespace().collect();
+    let all: Vec<&str> = text
+        .split_whitespace()
+        .filter(|word| word.contains(char::is_alphanumeric))
+        .collect();
     (1..all.len())
         .flat_map(|less| [&all[..all.len() - less], &all[less..]])
         .map(|rest| rest.join(" "))
@@ -80,6 +88,86 @@ fn shorter(text: &str) -> Vec<String> {
                 .any(|word| word.is_telling() && word.number.is_none())
         })
         .collect()
+}
+
+/// The title as it may be spelled at the provider: `ü` for `ue`, and Cyrillic for a transcribed Russian title.
+fn other_spellings(text: &str) -> Vec<String> {
+    if !text.is_ascii() {
+        return Vec::new();
+    }
+    let lower = text.to_lowercase();
+    let umlauts = lower
+        .replace("ae", "ä")
+        .replace("oe", "ö")
+        .replace("ue", "ü");
+    let mut spellings = Vec::new();
+    if umlauts != lower {
+        spellings.push(umlauts);
+    }
+    spellings.push(cyrillic(&lower));
+    spellings
+}
+
+fn cyrillic(text: &str) -> String {
+    const LETTERS: [(&str, &str); 43] = [
+        ("shch", "щ"),
+        ("sch", "щ"),
+        ("yo", "ё"),
+        ("jo", "ё"),
+        ("zh", "ж"),
+        ("kh", "х"),
+        ("ts", "ц"),
+        ("ch", "ч"),
+        ("sh", "ш"),
+        ("yu", "ю"),
+        ("ju", "ю"),
+        ("ya", "я"),
+        ("ja", "я"),
+        ("ye", "е"),
+        ("iy", "ий"),
+        ("yy", "ый"),
+        ("ay", "ай"),
+        ("oy", "ой"),
+        ("ey", "ей"),
+        ("a", "а"),
+        ("b", "б"),
+        ("v", "в"),
+        ("w", "в"),
+        ("g", "г"),
+        ("d", "д"),
+        ("e", "е"),
+        ("z", "з"),
+        ("i", "и"),
+        ("j", "й"),
+        ("k", "к"),
+        ("l", "л"),
+        ("m", "м"),
+        ("n", "н"),
+        ("o", "о"),
+        ("p", "п"),
+        ("r", "р"),
+        ("s", "с"),
+        ("t", "т"),
+        ("u", "у"),
+        ("f", "ф"),
+        ("h", "х"),
+        ("c", "ц"),
+        ("y", "ы"),
+    ];
+    let mut result = String::with_capacity(2 * text.len());
+    let mut rest = text;
+    while let Some(first) = rest.chars().next() {
+        let (from, to) = LETTERS
+            .into_iter()
+            .find(|(from, _)| rest.starts_with(from))
+            .unwrap_or((&rest[..first.len_utf8()], &rest[..first.len_utf8()]));
+        result.push_str(match from {
+            "'" => "ь",
+            _ => to,
+        });
+        rest = &rest[from.len()..];
+    }
+    result
 }
 
 /// Queries without repetition.
@@ -112,7 +200,11 @@ impl List {
     fn finish(self) -> Vec<Query> {
         let mut distinct: Vec<Query> = Vec::new();
         for query in self.queries {
-            if !words(&query.title).is_empty() && !distinct.contains(&query) {
+            let title = words(&query.title);
+            let is_new = distinct.iter().all(|other| {
+                (other.year, other.kind) != (query.year, query.kind) || words(&other.title) != title
+            });
+            if !title.is_empty() && is_new {
                 distinct.push(query);
             }
         }

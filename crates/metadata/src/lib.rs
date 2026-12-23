@@ -7,6 +7,7 @@
 mod clean;
 mod clues;
 mod find;
+mod fit;
 mod provider;
 mod score;
 mod searches;
