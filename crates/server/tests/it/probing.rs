@@ -308,12 +308,18 @@ async fn a_missing_ffprobe_or_permission_is_made_up_for() {
     shelf.write(FILM, &samples().full);
     shelf.write("Media/Closed.mkv", &samples().full);
     let options = Options {
-        ffprobe: "no-such-program".into(),
+        ffprobe: shelf.path("ffprobe.sh"),
         ..quick()
     };
     let library = shelf.open_with(options).await;
     assert_eq!(library.films().len(), 2);
+    assert!(library.films().iter().all(|film| !film.probed));
+    // Installed while the server runs.
+    counted(&shelf);
+    library.rescan().await;
+    read(&library, FILM).await;
     library.close().await;
+    shelf.forget_database();
 
     let allow = |mode| {
         let path = shelf.path("Media/Closed.mkv");
