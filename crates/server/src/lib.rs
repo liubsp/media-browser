@@ -1,4 +1,27 @@
 //! Serves the files of a media library to external players, each under a permanent link.
 
+pub mod library_index;
 pub mod link;
+pub mod serve;
 pub mod settings;
+pub mod stream;
+
+use std::sync::Arc;
+
+use axum::Router;
+use axum::http::StatusCode;
+use axum::routing::get;
+
+use crate::stream::MediaFiles;
+
+#[derive(Clone)]
+pub struct AppState {
+    pub files: Arc<dyn MediaFiles>,
+}
+
+pub fn router(state: AppState) -> Router {
+    Router::new()
+        .route("/health", get(StatusCode::OK))
+        .route("/media/{id}/{file_name}", get(stream::media))
+        .with_state(state)
+}

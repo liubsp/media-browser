@@ -8,11 +8,22 @@ publish.workspace = true
 
 [dependencies]
 anyhow = "1.0"
+axum = { version = "0.8", default-features = false }
 blake3 = "1.8"
+bytes = "1.12"
+http-body = "1.1"
+hyper = { version = "1.13", features = ["http1", "server"] }
+hyper-util = { version = "0.1", features = ["service", "tokio"] }
 percent-encoding = "2.3"
 ron = "0.12"
 serde = { version = "1.0", features = ["derive"] }
+socket2 = { version = "0.6", features = ["all"] }
+tokio = { version = "1.55", features = ["macros", "net", "rt-multi-thread", "sync", "time"] }
+tracing = "0.1"
 url = { version = "2.5", features = ["serde"] }
+walkdir = "3.1"
 
 [dev-dependencies]
+http-body-util = "0.1"
+hyper = { version = "1.13", features = ["client"] }
 tempfile = "3.27"

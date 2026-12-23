@@ -1,0 +1,177 @@
+//! Hands a file's original bytes to a player, whole or in part.
+
+mod body;
+mod range;
+
+use std::fs::{File, Metadata};
+use std::io::{self, ErrorKind};
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
+
+use axum::body::Body;
+use axum::extract::State;
+use axum::http::header::{
+    ACCEPT_RANGES, CONTENT_LENGTH, CONTENT_RANGE, CONTENT_TYPE, ETAG, IF_RANGE, RANGE,
+};
+use axum::http::{HeaderMap, Method, StatusCode, Uri};
+use axum::response::{IntoResponse, Response};
+use percent_encoding::percent_decode_str;
+use tokio::task::spawn_blocking;
+
+use self::body::{FileBody, Source};
+use self::range::Selected;
+use crate::AppState;
+use crate::link::MediaId;
+
+/// The files that have a link. Only a file it knows, or a subtitle file beside one, can be opened: no path from a
+/// request reaches the disk.
+pub trait MediaFiles: Send + Sync {
+    fn path(&self, id: &MediaId) -> Option<PathBuf>;
+}
+
+/// The content type of a film's file, or `None` where the name isn't a film's.
+pub fn film_type(name: &str) -> Option<&'static str> {
+    Some(match extension(name)?.as_str() {
+        "mkv" => "video/x-matroska",
+        "mp4" | "m4v" => "video/mp4",
+        "webm" => "video/webm",
+        "avi" => "video/x-msvideo",
+        "mov" => "video/quicktime",
+        "ts" | "m2ts" => "video/mp2t",
+        _ => return None,
+    })
+}
+
+fn subtitle_type(name: &str) -> Option<&'static str> {
+    Some(match extension(name)?.as_str() {
+        "srt" => "application/x-subrip",
+        "ass" | "ssa" => "text/x-ssa",
+        "vtt" => "text/vtt",
+        _ => return None,
+    })
+}
+
+fn extension(name: &str) -> Option<String> {
+    Some(name.rsplit_once('.')?.1.to_ascii_lowercase())
+}
+
+/// `/media/{id}/{file name}`: the film with that id, or the subtitle file of that name beside it. The path is taken
+/// apart here because a name that isn't UTF-8 is no reason to refuse a film.
+pub async fn media(
+    State(state): State<AppState>,
+    method: Method,
+    uri: Uri,
+    headers: HeaderMap,
+) -> Response {
+    let mut segments = uri.path().rsplit('/');
+    let name = segments.next().unwrap_or_default();
+    let name = percent_decode_str(name).decode_utf8_lossy().into_owned();
+    let id = segments.next().and_then(|id| id.parse().ok());
+    let Some(film) = id.and_then(|id| state.files.path(&id)) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+
+    match spawn_blocking(move || Opened::new(film, &name)).await {
+        Ok(Ok(opened)) => opened.respond(&method, &headers),
+        Ok(Err(error)) if error.kind() == ErrorKind::NotFound => {
+            StatusCode::NOT_FOUND.into_response()
+        }
+        Ok(Err(error)) => {
+            tracing::warn!("cannot open {uri}: {error}");
+            StatusCode::SERVICE_UNAVAILABLE.into_response()
+        }
+        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
+}
+
+struct Opened {
+    source: Source,
+    metadata: Metadata,
+    content_type: &'static str,
+}
+
+impl Opened {
+    fn new(film: PathBuf, requested: &str) -> io::Result<Self> {
+        if requested.contains('/') || matches!(requested, "." | "..") {
+            return Err(ErrorKind::NotFound.into());
+        }
+        let (path, content_type) = match subtitle_type(requested) {
+            Some(content_type) => (subtitles_beside(&film, requested)?, content_type),
+            None => {
+                let content_type = film_type(&film.to_string_lossy());
+                (film, content_type.unwrap_or("application/octet-stream"))
+            }
+        };
+        let file = File::open(&path)?;
+        let metadata = file.metadata()?;
+        if !metadata.is_file() {
+            return Err(ErrorKind::NotFound.into());
+        }
+        Ok(Self {
+            source: Source { file, path },
+            metadata,
+            content_type,
+        })
+    }
+
+    fn respond(self, method: &Method, request: &HeaderMap) -> Response {
+        let len = self.metadata.len();
+        let etag = etag(&self.metadata);
+        // Ranges are defined for GET alone.
+        let range = request
+            .get(RANGE)
+            .filter(|_| method == Method::GET)
+            .filter(|_| request.get(IF_RANGE).is_none_or(|known| *known == etag));
+        let selected = range.map_or(Selected::Whole, |range| {
+            range::select(range.as_bytes(), len)
+        });
+
+        let (status, part) = match selected {
+            Selected::Whole => (StatusCode::OK, 0..len),
+            Selected::Part(part) => (StatusCode::PARTIAL_CONTENT, part),
+            Selected::Nothing => {
+                let headers = [(CONTENT_RANGE, format!("bytes */{len}"))];
+                return (StatusCode::RANGE_NOT_SATISFIABLE, headers).into_response();
+            }
+        };
+        let headers = [
+            (CONTENT_TYPE, self.content_type.to_owned()),
+            (CONTENT_LENGTH, (part.end - part.start).to_string()),
+            (ACCEPT_RANGES, "bytes".to_owned()),
+            (ETAG, etag),
+        ];
+        let content_range = (status == StatusCode::PARTIAL_CONTENT).then(|| {
+            let last = part.end - 1;
+            [(CONTENT_RANGE, format!("bytes {}-{last}/{len}", part.start))]
+        });
+        let body = if method == Method::HEAD {
+            Body::empty()
+        } else {
+            Body::new(FileBody::new(self.source, part))
+        };
+        (status, headers, content_range, body).into_response()
+    }
+}
+
+/// The subtitle file named `requested` beside the film, if its name is the film's stem and a suffix. It is found by
+/// listing the folder, so the requested name is only ever compared.
+fn subtitles_beside(film: &Path, requested: &str) -> io::Result<PathBuf> {
+    let stem = film.file_stem().unwrap_or_default().to_string_lossy();
+    if let Some(folder) = film.parent()
+        && requested.starts_with(&*stem)
+    {
+        for entry in folder.read_dir()? {
+            let entry = entry?;
+            if entry.file_name().to_string_lossy() == requested {
+                return Ok(entry.path());
+            }
+        }
+    }
+    Err(ErrorKind::NotFound.into())
+}
+
+/// Changes whenever the file's bytes do, as far as its size and time of change tell.
+fn etag(metadata: &Metadata) -> String {
+    let (len, seconds) = (metadata.len(), metadata.mtime());
+    format!("\"{len:x}-{seconds:x}-{:x}\"", metadata.mtime_nsec())
+}
