@@ -3,6 +3,7 @@
 mod library;
 mod links;
 mod moves;
+mod probing;
 mod program;
 mod settings;
 mod shelf;
