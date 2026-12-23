@@ -8,6 +8,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.Parcel
 import android.view.ViewGroup
+import android.webkit.CookieManager
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.SslErrorHandler
 import android.webkit.WebResourceError
@@ -51,6 +52,9 @@ class Pages(private val activity: Activity, private val frame: ViewGroup, privat
     /** The page on screen or on its way. */
     private var page = ""
     private var loading = false
+
+    /** Whether the page on its way has replaced the one before it. */
+    private var replaced = false
     private var failed = false
     private var visible = false
 
@@ -99,11 +103,18 @@ class Pages(private val activity: Activity, private val frame: ViewGroup, privat
         return true
     }
 
+    /**
+     * Writes the pages' cookies to disk. They hold what was played on this device, and a TV may end the app while
+     * a player is in front, before Android would write them on its own.
+     */
+    fun keepCookies() = CookieManager.getInstance().flush()
+
     /** Call when the app leaves the front. */
     fun stop() {
         visible = false
         timer.removeCallbacksAndMessages(null)
         web?.onPause()
+        keepCookies()
         kept = state()
     }
 
@@ -151,6 +162,7 @@ class Pages(private val activity: Activity, private val frame: ViewGroup, privat
     private fun expect(address: String) {
         page = address
         loading = true
+        replaced = false
         failed = false
         openingHome = false
         startTimer()
@@ -245,18 +257,19 @@ class Pages(private val activity: Activity, private val frame: ViewGroup, privat
 
         override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
             if (failed) return
+            replaced = true
             page = url
             if (openingHome) landing = url.substringBefore('#')
             openingHome = false
         }
 
-        override fun onPageCommitVisible(view: WebView, url: String) = arrived(url)
+        override fun onPageCommitVisible(view: WebView, url: String) = arrived()
 
-        override fun onPageFinished(view: WebView, url: String) = arrived(url)
+        override fun onPageFinished(view: WebView, url: String) = arrived()
 
         /** Also called for a page the user has already left, and for Android's own page about an error. */
-        private fun arrived(url: String) {
-            if (failed || url != page) return
+        private fun arrived() {
+            if (failed || !replaced) return
             loading = false
             timer.removeCallbacksAndMessages(null)
             events.pageShown()

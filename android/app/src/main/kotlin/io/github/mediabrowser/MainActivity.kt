@@ -32,6 +32,7 @@ class MainActivity : Activity(), Pages.Events {
     private lateinit var statusTitle: TextView
     private lateinit var statusText: TextView
     private var unreachable = false
+    private var inFront = false
 
     private var address: String?
         get() = settings.getString(ADDRESS, null)
@@ -67,12 +68,19 @@ class MainActivity : Activity(), Pages.Events {
 
     override fun onStart() {
         super.onStart()
+        inFront = true
         if (pages.start()) showConnecting()
         if (unreachable) pages.reload()
         setup.search()
     }
 
+    override fun onPause() {
+        pages.keepCookies()
+        super.onPause()
+    }
+
     override fun onStop() {
+        inFront = false
         retries.removeCallbacksAndMessages(null)
         setup.pause()
         pages.stop()
@@ -120,10 +128,11 @@ class MainActivity : Activity(), Pages.Events {
         unreachable = true
         showStatus(getString(R.string.unreachable), reason + "\n" + getString(R.string.retrying), delay = 0)
         retries.removeCallbacksAndMessages(null)
-        retries.postDelayed(pages::reload, RETRY_MS)
+        if (inFront) retries.postDelayed(pages::reload, RETRY_MS)
     }
 
     override fun openPlayer(request: PlayerRequest) {
+        pages.keepCookies()
         try {
             startActivity(request.intent())
         } catch (_: ActivityNotFoundException) {
