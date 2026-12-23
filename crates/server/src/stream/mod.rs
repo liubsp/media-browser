@@ -61,7 +61,13 @@ pub async fn media(
     method: Method,
     uri: Uri,
     headers: HeaderMap,
-) -> Response {
+) -> impl IntoResponse {
+    // nginx would otherwise read ahead of a player into its own memory and disk.
+    let unbuffered = [("x-accel-buffering", "no")];
+    (unbuffered, answer(&state, &method, &uri, &headers).await)
+}
+
+async fn answer(state: &AppState, method: &Method, uri: &Uri, headers: &HeaderMap) -> Response {
     let mut segments = uri.path().rsplit('/');
     let name = segments.next().unwrap_or_default();
     let name = percent_decode_str(name).decode_utf8_lossy().into_owned();
@@ -71,7 +77,7 @@ pub async fn media(
     };
 
     match spawn_blocking(move || Opened::new(film, &name)).await {
-        Ok(Ok(opened)) => opened.respond(&method, &headers),
+        Ok(Ok(opened)) => opened.respond(method, headers),
         Ok(Err(error)) if error.kind() == ErrorKind::NotFound => {
             StatusCode::NOT_FOUND.into_response()
         }

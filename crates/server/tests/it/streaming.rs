@@ -110,6 +110,25 @@ async fn an_empty_film_has_no_range() {
     }
 }
 
+/// Else nginx would write a film to its own disk first.
+#[tokio::test]
+async fn every_answer_asks_a_proxy_not_to_buffer_it() {
+    let films = Films::new();
+    films.add(FILM, "the film");
+    let server = films.serve().await;
+    let film = link_path(FILM);
+    for (path, range, status) in [
+        (film.as_str(), "", StatusCode::OK),
+        (&film, "bytes=0-3", StatusCode::PARTIAL_CONTENT),
+        (&film, "bytes=99-", StatusCode::RANGE_NOT_SATISFIABLE),
+        ("/media/0000000000000000/x.mkv", "", StatusCode::NOT_FOUND),
+    ] {
+        let reply = server.get(path, &[("range", range)]).await;
+        assert_eq!(reply.status, status);
+        assert_eq!(reply.header("x-accel-buffering"), "no", "{status}");
+    }
+}
+
 #[tokio::test]
 async fn several_or_senseless_ranges_bring_the_whole_film() {
     let films = Films::new();
