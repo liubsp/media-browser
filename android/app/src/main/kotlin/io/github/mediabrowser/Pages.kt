@@ -21,7 +21,7 @@ import android.webkit.WebViewClient
 /** How long a page may take to arrive before it counts as unreachable; Android itself waits minutes. */
 private const val LOAD_LIMIT_MS = 15_000L
 
-/** The same once the library has answered: it is there, but films may be filling the line. */
+/** The same once the library has answered: it is there, but videos may be filling the line. */
 private const val ANSWERED_LIMIT_MS = 60_000L
 
 private const val RETRY_MS = 5_000L
@@ -77,7 +77,7 @@ class Pages(private val activity: Activity, private val frame: ViewGroup, privat
     private val timer = Handler(Looper.getMainLooper())
     private var inFront = false
 
-    /** The last state of the pages, for when Android takes away their process while a film plays. */
+    /** The last state of the pages, for when Android takes away their process while a video plays. */
     private var kept: Bundle? = null
 
     val isOpen get() = page.isNotEmpty()
@@ -273,9 +273,9 @@ class Pages(private val activity: Activity, private val frame: ViewGroup, privat
                 return false
             }
             val link = request.url.toString()
-            val film = playerRequest(link)
-            if (film != null) {
-                events.openPlayer(film)
+            val video = playerRequest(link)
+            if (video != null) {
+                events.openPlayer(video)
             } else if (link == CHANGE_ADDRESS_LINK) {
                 events.changeAddress()
             } else if (request.isRedirect && request.isForMainFrame && !stay()) {

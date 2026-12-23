@@ -10,16 +10,16 @@ enum class Player(val packageName: String, val label: String) {
     VLC("org.videolan.vlc", "VLC"),
 }
 
-/** A film a page asks to open in a player. */
-data class PlayerRequest(val player: Player, val film: Uri, val type: String?, val title: String?) {
+/** A video a page asks to open in a player. */
+data class PlayerRequest(val player: Player, val video: Uri, val type: String?, val title: String?) {
     /**
      * Carries the address, type and title, and nothing else: given a position, subtitles or a request for a
-     * result, Just Player no longer remembers where the film stopped.
+     * result, Just Player no longer remembers where the video stopped.
      *
      * The player gets a task of its own, as from a browser: inside another app's task, VLC closes again at once.
      */
     fun intent(): Intent = Intent(Intent.ACTION_VIEW)
-        .setDataAndType(film, type)
+        .setDataAndType(video, type)
         .setPackage(player.packageName)
         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         .apply { if (title != null) putExtra("title", title) }
@@ -28,7 +28,7 @@ data class PlayerRequest(val player: Player, val film: Uri, val type: String?, v
 private fun Uri.isWeb() = (scheme == "http" || scheme == "https") && !host.isNullOrEmpty()
 
 /**
- * Reads an `intent:` link, or gives null when it is anything but a film for one of the players. Only the known
+ * Reads an `intent:` link, or gives null when it is anything but a video for one of the players. Only the known
  * parts are taken over, so a link can't name a component, set flags or slip in further extras.
  */
 fun playerRequest(link: String): PlayerRequest? {
@@ -41,9 +41,9 @@ fun playerRequest(link: String): PlayerRequest? {
         return null
     }
     val player = Player.entries.find { it.packageName == asked.`package` } ?: return null
-    val film = asked.data?.takeIf { it.isWeb() } ?: return null
+    val video = asked.data?.takeIf { it.isWeb() } ?: return null
     if (asked.action != Intent.ACTION_VIEW) return null
-    return PlayerRequest(player, film, asked.type, asked.getStringExtra("title"))
+    return PlayerRequest(player, video, asked.type, asked.getStringExtra("title"))
 }
 
 /** The link a page may offer, to be asked for another address of the library. */

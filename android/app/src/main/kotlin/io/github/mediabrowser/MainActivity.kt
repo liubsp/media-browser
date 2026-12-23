@@ -23,7 +23,7 @@ private const val CONNECTING_DELAY_MS = 700L
 /** How long a player may take to come to the front; until then the app still gets the keys. */
 private const val PLAYER_START_MS = 3_000L
 
-/** Shows the library's pages full screen and hands films to the player installed on the device. */
+/** Shows the library's pages full screen and hands videos to the player installed on the device. */
 class MainActivity : Activity(), Pages.Events {
     private val settings by lazy { getSharedPreferences("settings", MODE_PRIVATE) }
     private lateinit var pages: Pages
@@ -135,7 +135,7 @@ class MainActivity : Activity(), Pages.Events {
         showStatus(getString(R.string.unreachable), reason + "\n" + getString(R.string.retrying), delay = 0)
     }
 
-    /** Opens one player per press: a second start would load the film again. */
+    /** Opens one player per press: a second start would load the video again. */
     override fun openPlayer(request: PlayerRequest) {
         val isStarting = SystemClock.uptimeMillis() - playerStart < PLAYER_START_MS
         if (!isStarting && missing?.isShowing != true) start(request)

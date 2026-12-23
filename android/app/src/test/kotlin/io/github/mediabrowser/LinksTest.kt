@@ -21,7 +21,7 @@ class LinksTest {
     ) = "intent://$address#Intent;$parts;end"
 
     @Test
-    fun `a film link opens its player with the exact address, type and title`() {
+    fun `a video link opens its player with the exact address, type and title`() {
         for (name in listOf("com.brouken.player", "org.videolan.vlc")) {
             val intent = playerRequest(link().replace("com.brouken.player", name))!!.intent()
             assertEquals(name, intent.`package`)
@@ -52,8 +52,8 @@ class LinksTest {
     }
 
     @Test
-    fun `a film on plain http opens too`() {
-        assertEquals("http", playerRequest(link().replace("scheme=https;", "scheme=http;"))!!.film.scheme)
+    fun `a video on plain http opens too`() {
+        assertEquals("http", playerRequest(link().replace("scheme=https;", "scheme=http;"))!!.video.scheme)
     }
 
     @Test
@@ -107,7 +107,7 @@ class LinksTest {
     }
 
     @Test
-    fun `links that aren't a film for a known player are refused`() {
+    fun `links that aren't a video for a known player are refused`() {
         val refused = listOf(
             link().replace("com.brouken.player", "com.android.settings"),
             link().replace("package=com.brouken.player;", ""),

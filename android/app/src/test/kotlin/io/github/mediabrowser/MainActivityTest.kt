@@ -410,7 +410,7 @@ class MainActivityTest {
     }
 
     @Test
-    fun `after closing the question a film can be opened at once`() {
+    fun `after closing the question a video can be opened at once`() {
         startAtFilm()
         press(PLAY)
         ShadowAlertDialog.getLatestDialog().dismiss()
@@ -420,7 +420,7 @@ class MainActivityTest {
     }
 
     @Test
-    fun `a missing player's film opens in the one that is there`() {
+    fun `a missing player's video opens in the one that is there`() {
         install(Player.VLC)
         startAtFilm()
         press(PLAY)
