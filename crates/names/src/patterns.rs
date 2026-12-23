@@ -124,6 +124,8 @@ patterns! {
     /// The word hunch cuts out of titles; see `name::read`.
     SAMPLE_WORD = r"(?i)\b(sam)p(le)\b";
     MASKED_SAMPLE = r"(?i)\b(sam)q(le)\b";
+    ALSO_KNOWN_AS = r"(?i)\s(?:aka|a\.\s?k\.\s?a\.?)\s";
+    BETWEEN_NAMES = r"\s+[-–—|]+\s+|\s*/\s*";
     BRACKET_EDGE = r"([^\s\[\]])\[";
     BRACKET_END = r"\]([^\s\[\].-])";
 }

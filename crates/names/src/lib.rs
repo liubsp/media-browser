@@ -10,6 +10,9 @@ mod extras;
 mod folders;
 mod name;
 mod patterns;
+mod variants;
+
+pub use variants::title_variants;
 
 use std::path::{Component, Path};
 

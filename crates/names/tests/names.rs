@@ -3,7 +3,7 @@
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use media_browser_names::{Recognised, recognise};
+use media_browser_names::{Recognised, recognise, title_variants};
 use proptest::prelude::*;
 use serde::Deserialize;
 
@@ -173,6 +173,21 @@ proptest! {
     }
 
     #[test]
+    fn variants_start_with_the_title(pieces in prop::collection::vec(prop_oneof![
+        prop::sample::select(vec![" ", " aka ", " - ", "/", "(", ")", "[", "Harbour", "Гавань", "港", "항구", "2", "2001"])
+            .prop_map(String::from),
+        any::<String>(),
+    ], 0..12)) {
+        let title = pieces.concat();
+        let variants = title_variants(&title);
+        prop_assert_eq!(variants.first().map_or("", String::as_str), title.trim());
+        for (at, name) in variants.iter().enumerate() {
+            prop_assert!(!name.trim().is_empty() && title.contains(name), "{name:?}");
+            prop_assert!(!variants[..at].contains(name), "{name:?} twice");
+        }
+    }
+
+    #[test]
     fn a_file_named_like_its_folders_film_is_that_film(title in title(), tags in prop::bool::ANY) {
         let file = if tags {
             format!("{}.2001.1080p.BluRay.x264-GRP", title.replace(' ', "."))
@@ -194,6 +209,44 @@ proptest! {
         let read = recognise(Path::new(&path));
         prop_assert!(matches!(read, Recognised::Extra | Recognised::Unknown { .. }), "{path} is read as {read:?}");
     }
+}
+
+#[test]
+fn both_names_of_a_title_are_suggested() {
+    for (title, names) in [
+        ("The Quiet Harbour", &[][..]),
+        ("El puerto Quiet Harbour", &[]),
+        ("Hafen AKA Harbour", &["Hafen", "Harbour"]),
+        ("Hafen a.k.a. Harbour", &["Hafen", "Harbour"]),
+        ("Гавань (The Harbour)", &["Гавань", "The Harbour"]),
+        ("Гавань / Harbour", &["Гавань", "Harbour"]),
+        ("Der Hafen - The Harbour", &["Der Hafen", "The Harbour"]),
+        ("Гавань 2 Harbour 2", &["Гавань 2", "Harbour 2"]),
+        ("静かな港Quiet Harbour", &["静かな港", "Quiet Harbour"]),
+        (
+            "고요한 항구 Quiet Harbour",
+            &["고요한 항구", "Quiet Harbour"],
+        ),
+        ("Λιμάνι Harbour", &["Λιμάνι", "Harbour"]),
+        (
+            "Гавань - The Quiet Harbour (Der Hafen)",
+            &["Гавань", "The Quiet Harbour", "Der Hafen"],
+        ),
+        ("Harbour (2001)", &["Harbour"]),
+        ("Spider-Tide", &[]),
+        ("1917", &[]),
+    ] {
+        let variants = title_variants(title);
+        assert_eq!(variants[0], title);
+        for name in names {
+            assert!(
+                variants.iter().any(|known| known == name),
+                "{name} isn't in {variants:?}"
+            );
+        }
+        assert_eq!(names.is_empty(), variants.len() == 1, "{variants:?}");
+    }
+    assert!(title_variants("  ").is_empty());
 }
 
 #[test]
