@@ -114,13 +114,39 @@ fn piece() -> impl Strategy<Value = String> {
     ]
 }
 
-/// The title the reading would show, if it shows one.
-fn shown(read: &Recognised) -> Option<&str> {
-    match read {
-        Recognised::Film { title, .. } | Recognised::Unknown { title } => Some(title),
-        Recognised::Episode { series, .. } => Some(series),
-        Recognised::Extra => None,
-    }
+/// Titles made of ordinary words and of words that also mark bonus material and releases.
+fn title() -> impl Strategy<Value = String> {
+    let words = vec![
+        "Amber",
+        "Harbour",
+        "The",
+        "and",
+        "Me",
+        "Net",
+        "Interview",
+        "Trailer",
+        "Sample",
+        "Extras",
+        "Bonus",
+        "Making",
+        "Part",
+        "Scenes",
+        "Final",
+        "Special",
+        "Web",
+        "Us",
+        "2",
+        "300",
+        "1917",
+    ];
+    prop::collection::vec(prop::sample::select(words), 1..5).prop_map(|words| words.join(" "))
+}
+
+fn words(text: &str) -> Vec<String> {
+    text.split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .map(str::to_lowercase)
+        .collect()
 }
 
 proptest! {
@@ -129,13 +155,44 @@ proptest! {
     #[test]
     fn any_path_is_read(pieces in prop::collection::vec(piece(), 1..12)) {
         let path = pieces.concat() + ".mkv";
+        let title = match recognise(Path::new(&path)) {
+            Recognised::Film { title, .. } | Recognised::Unknown { title } => {
+                let known = path.to_lowercase();
+                for word in words(&title) {
+                    prop_assert!(known.contains(&*word), "{word:?} of {title:?} isn't in {path:?}");
+                }
+                title
+            }
+            Recognised::Episode { series, episodes, .. } => {
+                prop_assert!(!episodes.is_empty(), "an episode without a number for {path:?}");
+                series
+            }
+            Recognised::Extra => return Ok(()),
+        };
+        prop_assert!(!title.trim().is_empty(), "nothing to show for {path:?}");
+    }
+
+    #[test]
+    fn a_file_named_like_its_folders_film_is_that_film(title in title(), tags in prop::bool::ANY) {
+        let file = if tags {
+            format!("{}.2001.1080p.BluRay.x264-GRP", title.replace(' ', "."))
+        } else {
+            title.clone()
+        };
+        let read = recognise(Path::new(&format!("{title} (2001)/{file}.mkv")));
+        prop_assert_eq!(read, Recognised::Film { title, year: Some(2001) });
+    }
+
+    #[test]
+    fn a_sample_or_trailer_beside_a_film_is_never_the_film(
+        title in title(),
+        mark in prop::sample::select(vec!["-sample", ".sample", "_sample", " Sample", "-trailer", " Trailer 2"]),
+        tags in prop::bool::ANY,
+    ) {
+        let tags = if tags { ".2001.1080p.x264-GRP" } else { "" };
+        let path = format!("{title} (2001)/{title}{tags}{mark}.mkv");
         let read = recognise(Path::new(&path));
-        if let Some(title) = shown(&read) {
-            prop_assert!(!title.trim().is_empty(), "nothing to show for {path:?}");
-        }
-        if let Recognised::Episode { episodes, .. } = &read {
-            prop_assert!(!episodes.is_empty(), "an episode without a number for {path:?}");
-        }
+        prop_assert!(matches!(read, Recognised::Extra | Recognised::Unknown { .. }), "{path} is read as {read:?}");
     }
 }
 
