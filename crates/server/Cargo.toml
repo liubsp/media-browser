@@ -28,5 +28,9 @@ walkdir = "3.1"
 [dev-dependencies]
 http-body-util = "0.1"
 hyper = { version = "1.13", features = ["client"] }
-rcgen = "0.14"
+rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "pem"] }
 tempfile = "3.27"
+
+[[bench]]
+name = "throughput"
+harness = false

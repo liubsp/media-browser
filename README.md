@@ -5,4 +5,9 @@ computer or a TV with its remote, and stream them to VLC or Just Player on that 
 
 Meant for a private network only: there are no logins, and anyone who can reach the server can play its files.
 
-Status: in design, nothing to run yet.
+Status: early. The server streams files by their permanent links; there is no interface to find those links yet.
+
+    cargo run --release -p media-browser-server -- --settings <file>
+
+`settings/server.example.ron` explains every setting. `cargo bench -p media-browser-server` measures how fast one
+stream is on your machine.
