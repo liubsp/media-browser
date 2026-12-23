@@ -5,9 +5,12 @@ use std::time::{Duration, SystemTime};
 
 use axum::http::{Method, StatusCode};
 use http_body_util::BodyExt;
+use hyper::body::Incoming;
 use tokio::time::{sleep, timeout};
 
-use crate::support::{Films, collect, link_path, path_named, pattern, send};
+use crate::support::{
+    Films, Server, collect, link_path, make_pipe, path_named, pattern, release_pipe, send,
+};
 
 const FILM: &str = "Alien (1979)/Alien (1979).mkv";
 const MIB: usize = 1024 * 1024;
@@ -92,6 +95,18 @@ async fn a_range_past_the_end_is_refused_with_the_length() {
         let reply = server.get(&link_path(FILM), &[("range", range)]).await;
         assert_eq!(reply.status, StatusCode::RANGE_NOT_SATISFIABLE, "{range}");
         assert_eq!(reply.header("content-range"), "bytes */1000", "{range}");
+    }
+}
+
+#[tokio::test]
+async fn an_empty_film_has_no_range() {
+    let films = Films::new();
+    films.add(FILM, "");
+    let server = films.serve().await;
+    for range in ["bytes=0-", "bytes=0-0", "bytes=-100"] {
+        let reply = server.get(&link_path(FILM), &[("range", range)]).await;
+        assert_eq!(reply.status, StatusCode::RANGE_NOT_SATISFIABLE, "{range}");
+        assert_eq!(reply.header("content-range"), "bytes */0", "{range}");
     }
 }
 
@@ -314,12 +329,18 @@ async fn nothing_else_is_reached_through_a_film() {
     let films = Films::new();
     films.add(FILM, "the film");
     films.add("Alien (1979)/Other.srt", "another film's");
+    films.add("Alien (1979)/Alien (1979)s.srt", "another film's");
+    films.add("Alien (1979)/Alien (1979)2.en.srt", "another film's");
+    films.add("Alien (1979)/Alien (1979)я.srt", "another film's");
     films.add("Alien (1979)/Alien (1979)/deep.srt", "in a folder");
     films.add("Alien (1979)/Alien (1979).dir.srt/file", "in a folder");
     films.add("secret.srt", "outside the folder");
     let server = films.serve().await;
     for name in [
         "Other.srt",
+        "Alien%20(1979)s.srt",
+        "Alien%20(1979)2.en.srt",
+        "Alien%20(1979)%D1%8F.srt",
         "Alien%20(1979).fr.srt",
         "Alien%20(1979).dir.srt",
         "Alien%20(1979)%2Fdeep.srt",
@@ -338,6 +359,19 @@ async fn nothing_else_is_reached_through_a_film() {
         let reply = server.get(&path_named(FILM, name), &[]).await;
         assert_eq!(reply.status, StatusCode::NOT_FOUND, "{name}");
     }
+}
+
+/// Opening a pipe waits for its other end, which never comes.
+#[tokio::test]
+async fn a_pipe_named_like_subtitles_is_not_opened() {
+    let films = Films::new();
+    films.add(FILM, "the film");
+    let pipe = make_pipe(&films, "Alien (1979)/Alien (1979).srt");
+    let server = films.serve().await;
+    let name = path_named(FILM, "Alien%20(1979).srt");
+    let reply = timeout(Duration::from_secs(3), server.get(&name, &[])).await;
+    release_pipe(&pipe);
+    assert!(reply.is_ok_and(|reply| reply.status == StatusCode::NOT_FOUND));
 }
 
 #[tokio::test]
@@ -369,15 +403,8 @@ async fn a_film_of_101_gib_plays_near_its_end() {
     assert!(reply.body.len() == 10_000 && reply.body.starts_with(&marker));
 }
 
-/// The film changes behind the paused player's back; what the player gets afterwards shows how far ahead the
-/// server had read, which bounds the memory a paused stream holds.
-#[tokio::test]
-async fn a_paused_player_gets_the_rest_and_little_was_read_ahead() {
-    let films = Films::new();
-    let mut content = pattern(64 * MIB);
-    let path = films.add(FILM, &content);
-    let server = films.serve().await;
-
+/// Asks for the film and pauses after its first MiB, long enough for the server to read as far ahead as it will.
+async fn pause(server: &Server) -> (Vec<u8>, Incoming) {
     let mut connection = server.connect().await;
     let response = send(&mut connection, Method::GET, &link_path(FILM), &[]).await;
     let mut body = response.into_body();
@@ -386,17 +413,58 @@ async fn a_paused_player_gets_the_rest_and_little_was_read_ahead() {
         let frame = body.frame().await.unwrap().unwrap();
         received.extend_from_slice(&frame.into_data().unwrap());
     }
-
     sleep(Duration::from_secs(1)).await;
+    (received, body)
+}
+
+/// Receives the rest, and tells whether the stream came to its proper end.
+async fn go_on((mut received, mut body): (Vec<u8>, Incoming)) -> (Vec<u8>, bool) {
+    while let Some(frame) = body.frame().await {
+        match frame {
+            Ok(frame) => received.extend_from_slice(&frame.into_data().unwrap()),
+            Err(_) => return (received, false),
+        }
+    }
+    (received, true)
+}
+
+/// The film changes behind the paused player's back, with its time put back so that the server can't tell; what the
+/// player gets afterwards shows how far ahead the server had read, which bounds the memory a paused stream holds.
+#[tokio::test]
+async fn a_paused_player_gets_the_rest_and_little_was_read_ahead() {
+    let films = Films::new();
+    let mut content = pattern(64 * MIB);
+    let path = films.add(FILM, &content);
+    let paused = pause(&films.serve().await).await;
+
     // Beyond what the server may hold (4 MiB) and what the sockets hold (a few MiB more).
     let changed_from = 24 * MIB;
     content[changed_from..].fill(7);
     let file = File::options().write(true).open(path).unwrap();
+    let modified = file.metadata().unwrap().modified().unwrap();
     file.write_all_at(&content[changed_from..], changed_from as u64)
         .unwrap();
+    file.set_modified(modified).unwrap();
 
-    received.extend_from_slice(&body.collect().await.unwrap().to_bytes());
-    assert!(received == content);
+    let (received, complete) = go_on(paused).await;
+    assert!(complete && received == content);
+}
+
+#[tokio::test]
+async fn a_film_that_changes_ends_its_streams_and_mixes_no_bytes() {
+    let old = pattern(64 * MIB);
+    let overwrite = |file: &File| file.write_all_at(&vec![7; old.len()], 0).unwrap();
+    let cut_short = |file: &File| file.set_len(32 * MIB as u64).unwrap();
+    for change in [&overwrite as &dyn Fn(&File), &cut_short] {
+        let films = Films::new();
+        let path = films.add(FILM, &old);
+        let paused = pause(&films.serve().await).await;
+        change(&File::options().write(true).open(path).unwrap());
+
+        let (received, complete) = go_on(paused).await;
+        assert!(!complete, "the stream ended as if nothing had happened");
+        assert!(old.starts_with(&received), "bytes of two films");
+    }
 }
 
 #[tokio::test]

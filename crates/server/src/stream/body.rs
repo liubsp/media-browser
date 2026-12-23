@@ -1,9 +1,9 @@
 //! A part of a file as a response body.
 
-use std::fs::File;
+use std::fs::{File, Metadata};
 use std::io;
 use std::ops::Range;
-use std::os::unix::fs::FileExt;
+use std::os::unix::fs::{FileExt, MetadataExt};
 use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -17,8 +17,44 @@ const CHUNK: u64 = 1024 * 1024;
 
 pub struct Source {
     pub file: File,
+    /// What the client was told it gets.
+    pub version: Version,
     /// For the log only.
     pub path: PathBuf,
+}
+
+/// Changes whenever the file's bytes do, as far as its size and time of change tell.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Version {
+    pub len: u64,
+    modified: (i64, i64),
+}
+
+impl Version {
+    pub fn of(metadata: &Metadata) -> Self {
+        Self {
+            len: metadata.len(),
+            modified: (metadata.mtime(), metadata.mtime_nsec()),
+        }
+    }
+
+    pub fn etag(&self) -> String {
+        let (seconds, nanoseconds) = self.modified;
+        format!("\"{:x}-{seconds:x}-{nanoseconds:x}\"", self.len)
+    }
+}
+
+impl Source {
+    /// Fails if the file is no longer the one the client was promised, so that no stream mixes the bytes of two.
+    fn read(&self, start: u64, end: u64) -> io::Result<Bytes> {
+        let mut chunk = vec![0; (end - start) as usize];
+        let read = self.file.read_exact_at(&mut chunk, start);
+        // After the read, so that a change during it counts too.
+        if Version::of(&self.file.metadata()?) != self.version {
+            return Err(io::Error::other("the file changed while it was streamed"));
+        }
+        read.map(|()| chunk.into())
+    }
 }
 
 /// Reads one chunk ahead of the connection, each on a blocking thread. A paused player therefore holds one chunk
@@ -49,11 +85,7 @@ impl FileBody {
         self.unread.start = end;
         self.reading = (start < end).then(|| {
             let source = Arc::clone(&self.source);
-            spawn_blocking(move || {
-                let mut chunk = vec![0; (end - start) as usize];
-                source.file.read_exact_at(&mut chunk, start)?;
-                Ok(chunk.into())
-            })
+            spawn_blocking(move || source.read(start, end))
         });
     }
 }

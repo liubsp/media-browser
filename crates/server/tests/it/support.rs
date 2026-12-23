@@ -1,6 +1,9 @@
+use std::fs::File;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::http::{HeaderMap, Method, Request, StatusCode};
 use bytes::Bytes;
@@ -138,6 +141,23 @@ pub async fn collect(response: Response<Incoming>) -> Reply {
         headers: head.headers,
         body: body.collect().await.unwrap().to_bytes().to_vec(),
     }
+}
+
+/// A named pipe: whoever opens it to read waits until someone opens it to write.
+pub fn make_pipe(films: &Films, inside: &str) -> PathBuf {
+    let path = films.path(inside);
+    let made = Command::new("mkfifo").arg(&path).status().unwrap();
+    assert!(made.success());
+    path
+}
+
+/// Removes the pipe and lets go whoever waits for its other end, so that a test can end.
+pub fn release_pipe(path: &Path) {
+    let end = File::options().read(true).write(true).open(path).unwrap();
+    std::fs::remove_file(path).unwrap();
+    // A reader that wakes to find this end closed again would go on waiting.
+    std::thread::sleep(Duration::from_millis(500));
+    drop(end);
 }
 
 /// Bytes in which every 8-byte word is different, so that a misplaced part shows.

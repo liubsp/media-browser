@@ -5,7 +5,6 @@ mod range;
 
 use std::fs::{File, Metadata};
 use std::io::{self, ErrorKind};
-use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 use axum::body::Body;
@@ -18,7 +17,7 @@ use axum::response::{IntoResponse, Response};
 use percent_encoding::percent_decode_str;
 use tokio::task::spawn_blocking;
 
-use self::body::{FileBody, Source};
+use self::body::{FileBody, Source, Version};
 use self::range::Selected;
 use crate::AppState;
 use crate::link::MediaId;
@@ -84,9 +83,16 @@ pub async fn media(
     }
 }
 
+fn regular(metadata: &Metadata) -> io::Result<()> {
+    if metadata.is_file() {
+        Ok(())
+    } else {
+        Err(ErrorKind::NotFound.into())
+    }
+}
+
 struct Opened {
     source: Source,
-    metadata: Metadata,
     content_type: &'static str,
 }
 
@@ -102,21 +108,25 @@ impl Opened {
                 (film, content_type.unwrap_or("application/octet-stream"))
             }
         };
+        // Before opening, since opening a pipe waits for its other end; after, since it may be another file by then.
+        regular(&std::fs::metadata(&path)?)?;
         let file = File::open(&path)?;
         let metadata = file.metadata()?;
-        if !metadata.is_file() {
-            return Err(ErrorKind::NotFound.into());
-        }
+        regular(&metadata)?;
+        let version = Version::of(&metadata);
         Ok(Self {
-            source: Source { file, path },
-            metadata,
+            source: Source {
+                file,
+                version,
+                path,
+            },
             content_type,
         })
     }
 
     fn respond(self, method: &Method, request: &HeaderMap) -> Response {
-        let len = self.metadata.len();
-        let etag = etag(&self.metadata);
+        let len = self.source.version.len;
+        let etag = self.source.version.etag();
         // Ranges are defined for GET alone.
         let range = request
             .get(RANGE)
@@ -153,12 +163,21 @@ impl Opened {
     }
 }
 
-/// The subtitle file named `requested` beside the film, if its name is the film's stem and a suffix. It is found by
-/// listing the folder, so the requested name is only ever compared.
-fn subtitles_beside(film: &Path, requested: &str) -> io::Result<PathBuf> {
+/// Whether a file beside the film holds subtitles for it: its name is the film's without the extension, then something
+/// that starts with neither a letter nor a digit, as in `Alien.en.srt`. `Aliens.srt` belongs to another film.
+pub fn is_subtitle_of(film: &Path, file_name: &str) -> bool {
     let stem = film.file_stem().unwrap_or_default().to_string_lossy();
+    subtitle_type(file_name).is_some()
+        && file_name
+            .strip_prefix(&*stem)
+            .is_some_and(|suffix| !suffix.starts_with(char::is_alphanumeric))
+}
+
+/// The film's subtitle file named `requested`. It is found by listing the folder, so the requested name is only ever
+/// compared.
+fn subtitles_beside(film: &Path, requested: &str) -> io::Result<PathBuf> {
     if let Some(folder) = film.parent()
-        && requested.starts_with(&*stem)
+        && is_subtitle_of(film, requested)
     {
         for entry in folder.read_dir()? {
             let entry = entry?;
@@ -168,10 +187,4 @@ fn subtitles_beside(film: &Path, requested: &str) -> io::Result<PathBuf> {
         }
     }
     Err(ErrorKind::NotFound.into())
-}
-
-/// Changes whenever the file's bytes do, as far as its size and time of change tell.
-fn etag(metadata: &Metadata) -> String {
-    let (len, seconds) = (metadata.len(), metadata.mtime());
-    format!("\"{len:x}-{seconds:x}-{:x}\"", metadata.mtime_nsec())
 }
