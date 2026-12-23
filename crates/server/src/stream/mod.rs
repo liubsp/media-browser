@@ -6,6 +6,7 @@ mod range;
 use std::fs::{File, Metadata};
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
 
 use axum::body::Body;
 use axum::extract::State;
@@ -19,19 +20,26 @@ use tokio::task::spawn_blocking;
 
 use self::body::{FileBody, Source, Version};
 use self::range::Selected;
-use crate::AppState;
 use crate::link::MediaId;
+use crate::{AppState, library};
 
 /// The files that have a link. Only a file it knows, or a subtitle file beside one, can be opened: no path from a
 /// request reaches the disk.
 pub trait MediaFiles: Send + Sync {
     fn file(&self, id: &MediaId) -> Option<MediaFile>;
+
+    /// Looks where a film went that isn't what `file` said, for a few seconds at most.
+    fn look_for<'a>(&'a self, id: &'a MediaId) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>>;
 }
 
 pub struct MediaFile {
     pub path: PathBuf,
-    /// The name in its link, which it keeps when the file is renamed.
+    /// The name in the link, which it keeps when the file is renamed.
     pub link_name: String,
+    /// A file at its path with another size or time may be another film.
+    pub version: library::Version,
+    /// `false` while its disk is gone.
+    pub is_available: bool,
 }
 
 /// The content type of a film's file, or `None` where the name isn't a film's.
@@ -77,22 +85,54 @@ async fn answer(state: &AppState, method: &Method, uri: &Uri, headers: &HeaderMa
     let mut segments = uri.path().rsplit('/');
     let name = segments.next().unwrap_or_default();
     let name = percent_decode_str(name).decode_utf8_lossy().into_owned();
-    let id = segments.next().and_then(|id| id.parse().ok());
-    let Some(film) = id.and_then(|id| state.files.file(&id)) else {
+    let Some(id) = segments.next().and_then(|id| id.parse().ok()) else {
         return StatusCode::NOT_FOUND.into_response();
     };
-
-    match spawn_blocking(move || Opened::new(film, &name)).await {
-        Ok(Ok(opened)) => opened.respond(method, headers),
-        Ok(Err(error)) if error.kind() == ErrorKind::NotFound => {
-            StatusCode::NOT_FOUND.into_response()
-        }
-        Ok(Err(error)) => {
+    let mut opened = open(state, &id, &name).await;
+    if let Err(Failure::Moved) = opened {
+        state.files.look_for(&id).await;
+        opened = open(state, &id, &name).await;
+    }
+    match opened {
+        Ok(opened) => opened.respond(method, headers),
+        Err(Failure::Moved | Failure::Missing) => StatusCode::NOT_FOUND.into_response(),
+        // It will be back.
+        Err(Failure::Unavailable) => StatusCode::SERVICE_UNAVAILABLE.into_response(),
+        Err(Failure::Error(error)) => {
             tracing::warn!("cannot open {uri}: {error}");
             StatusCode::SERVICE_UNAVAILABLE.into_response()
         }
-        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     }
+}
+
+enum Failure {
+    /// The film isn't where it was, or something else is.
+    Moved,
+    /// There is no such file, and no film is missing.
+    Missing,
+    /// The film's disk is gone.
+    Unavailable,
+    Error(io::Error),
+}
+
+impl From<io::Error> for Failure {
+    fn from(error: io::Error) -> Self {
+        match error.kind() {
+            ErrorKind::NotFound => Self::Missing,
+            _ => Self::Error(error),
+        }
+    }
+}
+
+async fn open(state: &AppState, id: &MediaId, name: &str) -> Result<Opened, Failure> {
+    // One that went lately may turn up elsewhere.
+    let film = state.files.file(id).ok_or(Failure::Moved)?;
+    if !film.is_available {
+        return Err(Failure::Unavailable);
+    }
+    let name = name.to_owned();
+    let opened = spawn_blocking(move || Opened::new(film, &name)).await;
+    opened.unwrap_or_else(|died| Err(Failure::Error(io::Error::other(died))))
 }
 
 fn regular(metadata: &Metadata) -> io::Result<()> {
@@ -109,20 +149,36 @@ struct Opened {
 }
 
 impl Opened {
-    fn new(film: MediaFile, requested: &str) -> io::Result<Self> {
+    fn new(film: MediaFile, requested: &str) -> Result<Self, Failure> {
         if requested.contains('/') || matches!(requested, "." | "..") {
-            return Err(ErrorKind::NotFound.into());
+            return Err(Failure::Missing);
         }
-        let (path, content_type) = match subtitle_type(requested) {
-            Some(content_type) => (subtitles_beside(&film, requested)?, content_type),
-            None => {
-                let content_type = film_type(&film.path.to_string_lossy());
-                (
-                    film.path,
-                    content_type.unwrap_or("application/octet-stream"),
-                )
+        let is_film = |metadata: &Metadata| {
+            if library::version(metadata) == film.version {
+                Ok(())
+            } else {
+                Err(Failure::Moved)
             }
         };
+        let there = std::fs::metadata(&film.path);
+        is_film(&there.map_err(|error| match Failure::from(error) {
+            Failure::Missing => Failure::Moved,
+            failure => failure,
+        })?)?;
+        let Some(content_type) = subtitle_type(requested) else {
+            let content_type = film_type(&film.path.to_string_lossy());
+            let opened = Self::open(
+                film.path.clone(),
+                content_type.unwrap_or("application/octet-stream"),
+            )?;
+            // It may be another file by now.
+            is_film(&opened.source.file.metadata()?)?;
+            return Ok(opened);
+        };
+        Self::open(subtitles_beside(&film, requested)?, content_type)
+    }
+
+    fn open(path: PathBuf, content_type: &'static str) -> Result<Self, Failure> {
         // Before opening, since opening a pipe waits for its other end; after, since it may be another file by then.
         regular(&std::fs::metadata(&path)?)?;
         let file = File::open(&path)?;

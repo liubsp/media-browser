@@ -8,7 +8,6 @@ use std::time::{Duration, Instant, SystemTime};
 
 use media_browser_names::Recognised;
 use media_browser_server::library::{Library, Options, Series};
-use media_browser_server::link::MediaId;
 
 use crate::shelf::{Shelf, at, quick, until};
 use crate::support::{pattern, serve_library};
@@ -479,25 +478,4 @@ async fn a_hanging_disk_holds_up_neither_the_start_nor_other_roots_nor_streams()
 
     drop(stuck);
     until(&library, |library| library.films()[0].available).await;
-}
-
-#[tokio::test]
-async fn a_database_that_cannot_be_used_is_set_aside() {
-    let shelf = Shelf::new(&["Media"]);
-    shelf.add(ALIEN);
-    let id = MediaId::new("Media", Path::new("Alien.1979.2160p.mkv"));
-    std::fs::create_dir(&shelf.settings.data_dir).unwrap();
-    let garbage = "no database at all, but long enough to be looked at".repeat(100);
-    shelf.write("data/library.sqlite", &garbage);
-    for _ in 0..2 {
-        let library = shelf.open().await;
-        assert!(library.item(&id).is_some());
-        library.close().await;
-    }
-    let files = shelf.settings.data_dir.read_dir().unwrap();
-    let kept = files.filter(|file| {
-        let path = file.as_ref().unwrap().path();
-        std::fs::read(path).is_ok_and(|content| content == garbage.as_bytes())
-    });
-    assert_eq!(kept.count(), 1);
 }

@@ -7,16 +7,15 @@ use std::panic::catch_unwind;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use media_browser_names::{Recognised, recognise};
 use unicode_normalization::UnicodeNormalization;
 use unicode_normalization::char::is_combining_mark;
 use url::Url;
 
-use super::identity::{Arrival, Gone, Record};
+use super::identity::{Gone, Record};
 use super::probe::Technical;
-use super::scan::FolderId;
 use crate::link::{InvalidMediaId, MediaId, media_url};
 use crate::settings::Root;
 
@@ -27,10 +26,34 @@ pub struct Version {
     pub modified: i64,
 }
 
+/// How far apart the times of two copies of a file may be: some disks keep only every other second.
+const COARSEST: u64 = 2_000_000_000;
+
+/// Disks and programs that cut off more than the last three digits of a time leave whole milliseconds.
+const MILLISECOND: i64 = 1_000_000;
+
+impl Version {
+    /// Whether they may be of one file, on disks that keep times differently.
+    pub(super) fn is_like(&self, other: &Self) -> bool {
+        let apart = self.modified.abs_diff(other.modified);
+        let is_cut = |time: i64| time % MILLISECOND == 0;
+        let may_be_cut =
+            apart < 1000 || apart <= COARSEST && (is_cut(self.modified) || is_cut(other.modified));
+        self.size == other.size && may_be_cut
+    }
+}
+
+/// The device and inode of a file, which it keeps under every name on its disk. Not every kind of disk has them for good,
+/// so by themselves they show nothing.
+pub(super) type Node = (u64, u64);
+
+/// The same of a folder. A mount point has others with its disk than without.
+pub(super) type FolderId = Node;
+
 /// One video file.
 #[derive(Clone, Debug)]
 pub struct Item {
-    /// For good, wherever the file is moved.
+    /// The id in the link it is shown with. It keeps that wherever the file is moved.
     pub id: MediaId,
     /// The name of its root.
     pub root: Arc<str>,
@@ -42,6 +65,8 @@ pub struct Item {
     pub file_name: String,
     /// The name it was first listed under, which its link keeps.
     pub link_name: String,
+    /// Other links that lead to it, by id and name.
+    pub(super) other_links: Vec<(MediaId, String)>,
     /// The film, or the episode with its series' name, season and numbers.
     pub recognised: Recognised,
     /// The series an episode belongs to.
@@ -55,6 +80,9 @@ pub struct Item {
     pub probed: bool,
     /// `false` while its disk is gone.
     pub available: bool,
+    pub(super) node: Option<Node>,
+    pub(super) appeared: SystemTime,
+    pub(super) stray: bool,
     pub(super) root_index: usize,
     /// The words it is found by.
     search: String,
@@ -67,8 +95,12 @@ impl Item {
             root: root_name,
             inside,
             link_name,
+            other_links,
             version,
+            node,
             added,
+            appeared,
+            stray,
             technical,
             probed,
         } = record;
@@ -89,10 +121,14 @@ impl Item {
             inside,
             file_name,
             link_name,
+            other_links,
             recognised,
             series,
             version,
+            node,
             added,
+            appeared,
+            stray,
             technical,
             available: true,
             probed,
@@ -112,11 +148,25 @@ impl Item {
             root: Arc::clone(&self.root),
             inside: self.inside.clone(),
             link_name: self.link_name.clone(),
+            other_links: self.other_links.clone(),
             version: self.version,
+            node: self.node,
             added: self.added,
+            appeared: self.appeared,
+            stray: self.stray,
             technical: self.technical.clone(),
             probed: self.probed,
         }
+    }
+
+    /// Takes over what a film keeps wherever it lies. What was read of another version is shown until this one is read.
+    pub(super) fn become_film(&mut self, film: Record) {
+        self.probed = film.probed && film.version == self.version;
+        self.id = film.id;
+        self.link_name = film.link_name;
+        self.other_links = film.other_links;
+        self.added = film.added;
+        self.technical = film.technical;
     }
 
     /// Its permanent link. Every link anyone is given comes from here.
@@ -247,8 +297,10 @@ pub(super) struct Catalogue {
     pub items: HashMap<MediaId, Arc<Item>>,
     /// Films that vanished and may turn up again, elsewhere or under another name.
     pub gone: HashMap<MediaId, Gone>,
-    /// Not listed yet, since they may be films we know.
-    pub arrivals: Vec<Arrival>,
+    /// The films, there or gone, that other links lead to.
+    pub others: HashMap<MediaId, MediaId>,
+    /// The films, there or gone, by their size.
+    pub by_size: HashMap<u64, HashSet<MediaId>>,
 }
 
 pub(super) struct RootState {
@@ -258,10 +310,22 @@ pub(super) struct RootState {
     pub folder: Option<FolderId>,
     /// The items in it, by their paths inside.
     pub paths: HashMap<PathBuf, MediaId>,
+    /// When the last whole scan began that found it available.
+    pub looked: Option<Instant>,
+    /// Since when it isn't available.
+    pub off_since: Option<Instant>,
+    /// Whether a file in it can't be judged before other roots are looked at.
+    pub waits: bool,
 }
 
 impl Catalogue {
-    pub fn in_root(&self, root: usize) -> impl Iterator<Item = &Arc<Item>> {
+    /// The film a link leads to, if it is there or was until lately.
+    pub fn film(&self, id: &MediaId) -> Option<MediaId> {
+        let id = *self.others.get(id).unwrap_or(id);
+        (self.items.contains_key(&id) || self.gone.contains_key(&id)).then_some(id)
+    }
+
+    fn in_root(&self, root: usize) -> impl Iterator<Item = &Arc<Item>> {
         self.items
             .values()
             .filter(move |item| item.root_index == root)

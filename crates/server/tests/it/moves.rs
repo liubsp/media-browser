@@ -184,8 +184,11 @@ async fn a_film_moved_during_a_scan_keeps_its_link() {
         };
         let library = shelf.open_with(options).await;
         let now = if shelf.path(&new).exists() { new } else { old };
-        until(&library, |library| at(library, &now).is_some()).await;
-        assert_eq!(shelf.link(&library, &now), link, "{now}");
+        // A scan that met it twice takes one of the two for a copy, until the next scan.
+        until(&library, |library| {
+            library.films().len() == 5 && shelf.link(library, &now) == link
+        })
+        .await;
     }
 }
 
@@ -244,6 +247,7 @@ async fn films_that_move_up_in_a_row_keep_their_links() {
     assert_eq!(shelf.link(&library, OLD), second);
 }
 
+/// Where nothing but size and time tells files apart.
 #[tokio::test]
 async fn films_that_cannot_be_told_apart_get_new_links() {
     let shelf = shelf();
@@ -253,7 +257,12 @@ async fn films_that_cannot_be_told_apart_get_new_links() {
         shelf.write(path, "alike");
         shelf.set_modified(path, time);
     }
-    let library = shelf.open().await;
+    let library = shelf
+        .open_with(Options {
+            inodes: false,
+            ..quick()
+        })
+        .await;
     let links = |paths: [&str; 2]| paths.map(|path| shelf.link(&library, path));
     let before = links(twins);
     let moved = ["Media/three.mkv", "Media/four.mkv"];

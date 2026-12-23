@@ -5,36 +5,41 @@ mod catalogue;
 mod identity;
 mod probe;
 mod scan;
+mod scans;
 mod store;
 mod watch;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::Ordering;
+use std::pin::Pin;
 use std::sync::{Arc, Mutex, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::thread::available_parallelism;
 use std::time::{Duration, Instant, SystemTime};
 
-use tokio::sync::{broadcast, mpsc, oneshot, watch as latest};
+use tokio::sync::{broadcast, watch as latest};
 use tokio::task::{JoinSet, spawn_blocking};
-use tokio::time::{sleep_until, timeout};
+use tokio::time::timeout;
 
 pub use self::catalogue::{Folder, Found, Item, Season, Series, SeriesId, Subfolder, Version};
 pub use self::probe::{Hdr, Technical, Track};
 
 use self::catalogue::{Catalogue, RootState, from_nanos};
 use self::identity::{Finished, Gone, Record, Sight};
-use self::scan::{FolderId, Scanner};
-use self::store::{FileRow, RootRow, Stored, Write};
+use self::scan::Scanner;
+pub(crate) use self::scan::version;
+use self::scans::Scans;
+use self::store::Writer;
+use self::store::links::{self, FilmRow, RootRow};
+use self::store::readings::{self, Reading, Readings};
 use crate::link::MediaId;
 use crate::settings::{Root, Settings};
 use crate::stream::{MediaFile, MediaFiles};
 
-/// A root that is gone is looked for this often, if the regular scans are rarer.
-const LOOK_FOR_GONE: Duration = Duration::from_secs(60);
-
 /// How long the store may take to write what is left when the server stops.
 const CLOSE_LIMIT: Duration = Duration::from_secs(2);
+
+/// How long a request for a film that isn't where it was waits for a look at the disks.
+const LOOK_LIMIT: Duration = Duration::from_secs(5);
 
 /// Something in the library changed: ask it again. A receiver that fell behind missed nothing else.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -54,6 +59,8 @@ pub struct Options {
     pub stall: Duration,
     /// How long a film that is gone keeps its link, in case it turns up again.
     pub remember: Duration,
+    /// Whether to go by inodes. A test pretends a disk without lasting ones.
+    pub inodes: bool,
     /// Called for every folder a scan meets, on the scan's thread: a test can hold up a disk here.
     pub on_folder: Box<dyn Fn(&Path) + Send + Sync>,
 }
@@ -67,6 +74,7 @@ impl Default for Options {
             probe_limit: Duration::from_secs(60),
             stall: Duration::from_secs(60),
             remember: Duration::from_secs(30 * 24 * 60 * 60),
+            inodes: true,
             on_folder: Box::new(|_| {}),
         }
     }
@@ -78,13 +86,14 @@ pub struct Library(Arc<Inner>);
 
 struct Inner {
     catalogue: RwLock<Catalogue>,
-    writes: mpsc::UnboundedSender<Write>,
+    links: Writer<links::Change>,
+    readings: Writer<readings::Change>,
     events: broadcast::Sender<LibraryChanged>,
     probes: probe::Queue,
     /// Tells the probing that there may be work.
     work: latest::Sender<()>,
-    /// Asks each root for a scan now.
-    requests: Vec<mpsc::UnboundedSender<oneshot::Sender<()>>>,
+    /// Of each root.
+    scans: Vec<Scans>,
     tasks: Mutex<JoinSet<()>>,
 }
 
@@ -92,7 +101,8 @@ impl Library {
     /// Returns with the files known from the last run, and goes on scanning until it is closed or the runtime ends.
     pub async fn open(settings: &Settings, options: Options) -> anyhow::Result<Self> {
         let started = Instant::now();
-        let (stored, writes) = store::open(&settings.data_dir).await?;
+        let (stored, links) = links::open_links(&settings.data_dir).await?;
+        let (read, readings) = readings::open_readings(&settings.data_dir).await?;
         let public_url = settings.public_url.to_string();
         if stored.public_url.as_ref() != Some(&public_url) {
             if let Some(before) = &stored.public_url {
@@ -101,51 +111,38 @@ impl Library {
                      lose the places where films stopped"
                 );
             }
-            let _ = writes.send(Write::PublicUrl(public_url));
+            links.write(links::Change {
+                public_url: Some(public_url),
+                ..links::Change::default()
+            });
         }
         let roots = settings.roots.clone();
-        let restored = spawn_blocking(move || {
-            let Stored {
-                files,
-                roots: scanned,
-                ..
-            } = stored;
-            let catalogue = restore(&roots, &files, &scanned);
-            // Films of a root that left the settings are gone since now.
-            let present = files.iter().filter(|file| file.gone.is_none());
-            let left = present.filter_map(|file| catalogue.gone.get(&file.id.parse().ok()?));
-            let left = left.map(|gone| FileRow::new(&gone.record, Some(gone.since)));
-            (left.collect::<Vec<_>>(), catalogue)
-        });
-        let (left, catalogue) = restored.await?;
-        let _ = writes.send(Write::Put(left));
+        let restored = spawn_blocking(move || restore(&roots, &stored, &read));
+        let (catalogue, touched) = restored.await??;
         tracing::info!(
             "{} videos known from before, ready in {:?}",
             catalogue.items.len(),
             started.elapsed()
         );
 
-        let (requests, asked): (Vec<_>, Vec<_>) = settings
-            .roots
-            .iter()
-            .map(|_| mpsc::unbounded_channel())
-            .unzip();
         let inner = Arc::new(Inner {
             catalogue: RwLock::new(catalogue),
-            writes,
+            links,
+            readings,
             events: broadcast::channel(16).0,
             probes: probe::Queue::default(),
             work: latest::channel(()).0,
-            requests,
+            scans: settings.roots.iter().map(|_| Scans::default()).collect(),
             tasks: Mutex::default(),
         });
+        inner.settle(inner.write(), touched);
         let options = Arc::new(options);
         let interval = Duration::from_secs(60 * u64::from(settings.scan_interval_minutes));
         let mut tasks = JoinSet::new();
-        for (index, (root, asked)) in settings.roots.iter().zip(asked).enumerate() {
+        for (index, root) in settings.roots.iter().enumerate() {
             let (inner, options) = (Arc::clone(&inner), Arc::clone(&options));
             let scanner = Scanner::new(inner, options, index, root.clone());
-            tasks.spawn(keep_scanning(scanner, interval, asked));
+            tasks.spawn(scans::keep_scanning(scanner, interval));
         }
         for _ in 0..probe::AT_ONCE {
             let work = inner.work.subscribe();
@@ -166,24 +163,19 @@ impl Library {
             std::mem::take(&mut *tasks)
         };
         tasks.shutdown().await;
-        let (closed, done) = oneshot::channel();
-        self.0.write_later(Write::Close(closed));
-        if timeout(CLOSE_LIMIT, done).await.is_err() {
+        let written = async { tokio::join!(self.0.links.close(), self.0.readings.close()) };
+        if timeout(CLOSE_LIMIT, written).await.is_err() {
             tracing::warn!("the library's last changes couldn't be written in time");
         }
     }
 
-    /// Scans every root now and returns when all are done, which a hanging disk can put off for good.
+    /// Scans every root now and returns when all are done and none has to be looked at again to tell where films went. A
+    /// hanging disk can put that off for good.
     pub async fn rescan(&self) {
-        let ask = |requests: &mpsc::UnboundedSender<_>| {
-            let (done, wait) = oneshot::channel();
-            let _ = requests.send(done);
-            wait
-        };
-        let waits: Vec<_> = self.0.requests.iter().map(ask).collect();
-        for wait in waits {
-            let _ = wait.await;
+        for scans in &self.0.scans {
+            scans.ask();
         }
+        self.answers().await;
     }
 
     /// Films and videos of unknown kind, by title.
@@ -202,7 +194,8 @@ impl Library {
     /// Any video, extras included. An episode comes with its series' name and id, its season and its numbers. This is
     /// one look into a table, so asking for many ids one by one is fine.
     pub fn item(&self, id: &MediaId) -> Option<Arc<Item>> {
-        self.0.read().items.get(id).cloned()
+        let catalogue = self.0.read();
+        catalogue.items.get(&catalogue.film(id)?).cloned()
     }
 
     /// The films and episodes seen last, the newest first; of each series only its newest episode.
@@ -232,10 +225,72 @@ impl Library {
 
 impl MediaFiles for Library {
     fn file(&self, id: &MediaId) -> Option<MediaFile> {
-        self.item(id).map(|item| MediaFile {
+        let item = self.item(id)?;
+        let mut others = item.other_links.iter();
+        let other = others.find(|(other, _)| other == id);
+        Some(MediaFile {
             path: item.path.clone(),
-            link_name: item.link_name.clone(),
+            link_name: other.map_or(&item.link_name, |(_, name)| name).clone(),
+            version: item.version,
+            is_available: item.available,
         })
+    }
+
+    fn look_for<'a>(&'a self, id: &'a MediaId) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>> {
+        Box::pin(async {
+            // A disk that hangs may never answer.
+            let _ = timeout(LOOK_LIMIT, self.look(id)).await;
+        })
+    }
+}
+
+impl Library {
+    /// First where the film was, then in the other roots.
+    async fn look(&self, id: &MediaId) {
+        let place = || self.item(id).map(|item| (item.path.clone(), item.version));
+        let before = place();
+        let roots: (Vec<usize>, Vec<usize>) = {
+            let catalogue = self.0.read();
+            let Some(film) = catalogue.film(id) else {
+                return;
+            };
+            let root = catalogue.items.get(&film).map(|item| item.root_index);
+            let roots = 0..catalogue.roots.len();
+            roots
+                .filter(|index| catalogue.roots[*index].available)
+                .partition(|index| Some(*index) == root)
+        };
+        for roots in [roots.0, roots.1] {
+            // Side by side, so that none waits for another that hangs.
+            let mut looks = JoinSet::new();
+            for root in roots {
+                let inner = Arc::clone(&self.0);
+                looks.spawn(async move { inner.scans[root].look().await });
+            }
+            while looks.join_next().await.is_some() {
+                let now = place();
+                if now.is_some() && now != before {
+                    return;
+                }
+            }
+        }
+        // What was found may have raised a question about another root.
+        self.answers().await;
+    }
+
+    /// Waits until every scan that anyone asked for is done, and those that they asked for.
+    async fn answers(&self) {
+        for scans in self.0.scans.iter().cycle() {
+            scans.wait_for(scans.asked()).await;
+            if self
+                .0
+                .scans
+                .iter()
+                .all(|scans| scans.is_done(scans.asked()))
+            {
+                return;
+            }
+        }
     }
 }
 
@@ -250,12 +305,6 @@ impl Inner {
         self.catalogue
             .write()
             .unwrap_or_else(PoisonError::into_inner)
-    }
-
-    /// Called while the catalogue is locked, so that changes are stored in the order they were made. After a close
-    /// nothing is stored any more.
-    fn write_later(&self, write: Write) {
-        let _ = self.writes.send(write);
     }
 
     fn announce(&self) {
@@ -286,39 +335,46 @@ impl Inner {
         let item = Arc::make_mut(item);
         item.technical = technical.map(Arc::new);
         item.probed = true;
-        self.write_later(Write::Put(vec![FileRow::new(&item.record(), None)]));
+        self.readings.write(readings::Change {
+            put: Reading::new(&item.record()).into_iter().collect(),
+            ..readings::Change::default()
+        });
         drop(catalogue);
         self.announce();
     }
 
-    /// Whether a root without any film was really emptied. A disk that isn't mounted leaves an empty folder too, but
-    /// another one. Some disks get another number at every start, and then the films stay listed as unavailable.
-    fn may_be_emptied(&self, root: usize, folder: FolderId) -> bool {
-        let catalogue = self.read();
-        catalogue.roots[root].folder == Some(folder) || catalogue.in_root(root).next().is_none()
-    }
-
     /// The end of a whole scan of a root.
-    fn scanned(&self, root: usize, folder: FolderId, sight: Sight, remember: Duration) {
+    fn scanned(&self, root: usize, sight: Sight, remember: Duration) {
         let mut catalogue = self.write();
         let was_available = catalogue.roots[root].available;
-        let videos = sight.seen.len();
+        let (folder, videos) = (sight.folder, sight.files.len());
         let done = catalogue.finish_scan(root, sight, remember);
         let state = &mut catalogue.roots[root];
-        // An empty root may be a disk that isn't mounted yet: its first films are still to come.
-        if state.folder != Some(folder) && videos > 0 {
-            if state.folder.is_none() {
-                tracing::info!("the root {:?} was scanned: {videos} videos", state.name);
+        if state.available {
+            // An empty root may be a disk that isn't mounted yet: its first films are still to come.
+            if state.folder != Some(folder) && videos > 0 {
+                if state.folder.is_none() {
+                    tracing::info!("the root {:?} was scanned: {videos} videos", state.name);
+                }
+                state.folder = Some(folder);
+                self.links.write(links::Change {
+                    root: Some(RootRow {
+                        name: state.name.clone(),
+                        device: folder.0 as i64,
+                        inode: folder.1 as i64,
+                    }),
+                    ..links::Change::default()
+                });
             }
-            state.folder = Some(folder);
-            self.write_later(Write::Scanned(RootRow {
-                name: state.name.clone(),
-                device: folder.0 as i64,
-                inode: folder.1 as i64,
-            }));
-        }
-        if !was_available {
-            tracing::info!("the root {:?} is back", state.name);
+            if !was_available {
+                tracing::info!("the root {:?} is back", state.name);
+            }
+        } else if was_available {
+            tracing::warn!(
+                "the root {:?} is not the folder it was and holds none of its films, as if its disk weren't mounted: \
+                 its entries stay",
+                state.name
+            );
         }
         self.settle(catalogue, done);
         self.probes.scanned(root);
@@ -337,19 +393,32 @@ impl Inner {
         self.settle(catalogue, done);
     }
 
-    /// Stores what was done and tells everyone.
+    /// Stores what was done and tells everyone. The catalogue is still locked while it is stored, so that changes are
+    /// written in the order they were made.
     fn settle(&self, catalogue: RwLockWriteGuard<'_, Catalogue>, done: Finished) {
-        let has_new = !done.rows.is_empty();
+        let has_new = !done.touched.is_empty();
         if has_new {
-            self.write_later(Write::Put(done.rows));
-        }
-        if !done.forgotten.is_empty() {
-            self.write_later(Write::Remove(done.forgotten));
+            let mut links = links::Change::default();
+            let mut readings = readings::Change::default();
+            for id in done.touched {
+                let (record, gone) = if let Some(item) = catalogue.items.get(&id) {
+                    (&item.record(), None)
+                } else if let Some(gone) = catalogue.gone.get(&id) {
+                    (&gone.record, Some(gone.since))
+                } else {
+                    links.remove.push(id);
+                    readings.remove.push(id);
+                    continue;
+                };
+                links.put.push(FilmRow::new(record, gone));
+                readings.put.extend(Reading::new(record));
+            }
+            self.links.write(links);
+            self.readings.write(readings);
         }
         drop(catalogue);
         for root in done.ask {
-            // Nobody waits for this scan.
-            let _ = self.requests[root].send(oneshot::channel().0);
+            self.scans[root].ask();
         }
         if done.changed {
             self.announce();
@@ -360,124 +429,62 @@ impl Inner {
     }
 }
 
-async fn keep_scanning(
-    mut scanner: Scanner,
-    interval: Duration,
-    mut asked: mpsc::UnboundedReceiver<oneshot::Sender<()>>,
-) {
-    let mut waiting = Vec::new();
-    loop {
-        // A scan answers whoever asked before it began.
-        while let Ok(done) = asked.try_recv() {
-            waiting.push(done);
-        }
-        let started = Instant::now();
-        let Some(back) = on_disk(scanner, Scanner::scan).await else {
-            return;
-        };
-        scanner = back;
-        let took = started.elapsed();
-        for done in waiting.drain(..) {
-            let _ = done.send(());
-        }
-
-        let is_available = scanner.inner.read().roots[scanner.index].available;
-        let pause = if is_available {
-            interval
-        } else {
-            interval.min(LOOK_FOR_GONE)
-        };
-        let mut next_scan = Instant::now() + pause;
-        // A slow disk that changes all the time isn't scanned all the time.
-        let gather = scanner.options.gather.max(4 * took);
-        while Instant::now() < next_scan {
-            let next_look = scanner.next_look().unwrap_or(next_scan);
-            tokio::select! {
-                () = sleep_until(next_scan.into()) => {}
-                () = sleep_until(next_look.into()), if next_look < next_scan => {
-                    let Some(back) = on_disk(scanner, Scanner::look_again).await else {
-                        return;
-                    };
-                    scanner = back;
-                    if !scanner.inner.read().roots[scanner.index].available {
-                        // The disk hung, and answers again.
-                        break;
-                    }
-                }
-                () = scanner.changed.notified() => {
-                    next_scan = next_scan.min(Instant::now() + gather);
-                }
-                request = asked.recv() => {
-                    let Some(done) = request else { return };
-                    waiting.push(done);
-                    break;
-                }
-            }
-        }
-    }
-}
-
-/// Does what waits for the disk on a thread where it holds up nobody. If the disk stops answering, the root counts as
-/// gone until it goes on.
-async fn on_disk(mut scanner: Scanner, work: fn(&mut Scanner)) -> Option<Scanner> {
-    let (inner, index) = (Arc::clone(&scanner.inner), scanner.index);
-    let (stall, progress) = (scanner.options.stall, Arc::clone(&scanner.progress));
-    let mut last = progress.load(Ordering::Relaxed);
-    let mut running = spawn_blocking(move || {
-        work(&mut scanner);
-        scanner
-    });
-    loop {
-        match timeout(stall, &mut running).await {
-            Ok(Ok(scanner)) => return Some(scanner),
-            Ok(Err(died)) => {
-                tracing::error!("a root isn't scanned any more until the next start: {died}");
-                return None;
-            }
-            Err(_) => {
-                let now = progress.load(Ordering::Relaxed);
-                if now == last {
-                    inner.root_gone(index, "it doesn't answer");
-                }
-                last = now;
-            }
-        }
-    }
-}
-
-/// The catalogue as the store knew it. The films of a root that isn't in the settings any more count as gone from now on,
-/// so that they are recognised under another root's name.
-fn restore(roots: &[Root], files: &[FileRow], scanned: &[RootRow]) -> Catalogue {
+/// The catalogue as the store knew it, and what isn't stored that way. The films of a root that isn't in the settings any
+/// more count as gone from now on, so that they are recognised under another root's name.
+fn restore(
+    roots: &[Root],
+    stored: &links::Stored,
+    read: &Readings,
+) -> anyhow::Result<(Catalogue, Finished)> {
     let now = SystemTime::now();
+    let state = |root: &Root| {
+        let row = stored.roots.iter().find(|row| row.name == root.name);
+        RootState {
+            name: root.name.clone(),
+            available: true,
+            folder: row.map(|row| (row.device as u64, row.inode as u64)),
+            paths: HashMap::new(),
+            looked: None,
+            off_since: None,
+            waits: false,
+        }
+    };
     let mut catalogue = Catalogue {
-        roots: roots
-            .iter()
-            .map(|root| RootState {
-                name: root.name.clone(),
-                available: true,
-                folder: scanned
-                    .iter()
-                    .find(|row| row.name == root.name)
-                    .map(|row| (row.device as u64, row.inode as u64)),
-                paths: HashMap::new(),
-            })
-            .collect(),
+        roots: roots.iter().map(state).collect(),
         items: HashMap::new(),
         gone: HashMap::new(),
-        arrivals: Vec::new(),
+        others: HashMap::new(),
+        by_size: HashMap::new(),
     };
+    let mut touched = Finished::default();
 
+    let mut films = Vec::new();
+    for row in &stored.films {
+        let mut record = row.record()?;
+        read.complete(&mut record);
+        films.push((record, row.gone.map(from_nanos)));
+    }
+    // Two films can't lie at one place: only the one that came last can be there.
+    films.sort_by_key(|(film, _)| (std::cmp::Reverse(film.appeared), film.id));
+    let mut places = HashSet::new();
     let mut present = Vec::new();
-    for file in files {
-        let Some(record) = file.record() else {
-            continue;
-        };
+    for (record, gone) in films {
         let root = roots.iter().position(|root| root.name == *record.root);
-        match (root, file.gone) {
-            (Some(index), None) => present.push((index, record)),
+        match (root, gone) {
+            (Some(index), None) if places.insert((index, record.inside.clone())) => {
+                present.push((index, record));
+            }
             (_, gone) => {
-                let since = gone.map_or(now, from_nanos);
-                catalogue.gone.insert(record.id, Gone { record, since });
+                if gone.is_none() {
+                    touched.touched.insert(record.id);
+                }
+                catalogue.index(&record);
+                let gone = Gone {
+                    since: gone.unwrap_or(now),
+                    seen: None,
+                    record,
+                };
+                catalogue.gone.insert(gone.record.id, gone);
             }
         }
     }
@@ -496,10 +503,9 @@ fn restore(roots: &[Root], files: &[FileRow], scanned: &[RootRow]) -> Catalogue 
             .flat_map(|part| part.join().unwrap_or_default())
             .collect()
     });
+    let mut unchanged = Finished::default();
     for item in items {
-        let paths = &mut catalogue.roots[item.root_index].paths;
-        paths.insert(item.inside.clone(), item.id);
-        catalogue.items.insert(item.id, Arc::new(item));
+        catalogue.insert(item, &mut unchanged);
     }
-    catalogue
+    Ok((catalogue, touched))
 }

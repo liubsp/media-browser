@@ -1,28 +1,50 @@
 //! Keeps a film's link. Players remember where a film stopped by its whole link, so once a film was listed, its id and
 //! the name in its link stay for as long as the film exists, wherever it is moved and whatever it is called.
 //!
-//! A film that vanished at one place and appeared at another is recognised by its size and time of change, and only if
-//! no other file could be meant.
+//! After every scan of a root, the films without a file and the files without a film are put together, by the best
+//! evidence there is:
+//!
+//! 1. the same inode, size and time: the same file, whatever its name;
+//! 2. the same place, size and time;
+//! 3. the same size and time;
+//! 4. the same size, and a time as near as disks with coarse times leave it.
+//!
+//! Then a film that is left hands its links to a copy that was made shortly before; else a new file at its place
+//! replaces it, if the film can't be anywhere else. A link never goes to a file that may be another film: where the
+//! evidence fits several films, the files get links of their own.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use super::catalogue::{Catalogue, Item, Version, set_available};
+use super::catalogue::{Catalogue, FolderId, Item, Node, Version, set_available};
 use super::probe::Technical;
-use super::store::FileRow;
 use crate::link::MediaId;
+
+/// A copy takes over the links of its original if it isn't older than this when the original goes. The links of older
+/// duplicates may be the ones in use.
+const FRESH_COPY: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// 2026: a clock that says less wasn't set yet, as in small computers that just started.
+const CLOCK_IS_SET: Duration = Duration::from_secs(1_767_225_600);
 
 /// What is kept of a file, on the disk too.
 #[derive(Clone, Debug)]
 pub struct Record {
     pub id: MediaId,
+    pub link_name: String,
+    /// Links it was given as a copy, before it took over those of its original.
+    pub other_links: Vec<(MediaId, String)>,
     pub root: Arc<str>,
     pub inside: PathBuf,
-    pub link_name: String,
     pub version: Version,
+    pub node: Option<Node>,
     pub added: SystemTime,
+    /// When it was last seen after it wasn't there.
+    pub appeared: SystemTime,
+    /// Whether it lies where the root's disk should be mounted, and not on that disk.
+    pub stray: bool,
     pub technical: Option<Arc<Technical>>,
     pub probed: bool,
 }
@@ -30,82 +52,182 @@ pub struct Record {
 pub struct Gone {
     pub record: Record,
     pub since: SystemTime,
-}
-
-/// A file at a new place that may be a known film.
-pub struct Arrival {
-    pub item: Item,
-    /// Roots that hold a film just like it. Their next scans tell whether it is still there.
-    unsure: HashSet<usize>,
+    /// The begin of the last scan that saw it, if that was since the start.
+    pub seen: Option<Instant>,
 }
 
 /// What a whole scan of a root saw.
-#[derive(Default)]
 pub struct Sight {
-    pub seen: HashMap<PathBuf, Version>,
+    pub began: Instant,
+    pub folder: FolderId,
+    pub files: HashMap<PathBuf, File>,
     /// Folders and files that couldn't be read.
-    pub unreadable: Vec<PathBuf>,
-    /// Files at new places that may be known films.
-    pub arrivals: Vec<Item>,
-    /// Files that changed at their old places.
-    pub changed: Vec<Item>,
+    pub unreadable: HashSet<PathBuf>,
 }
 
-/// What became of it.
+pub struct File {
+    pub version: Version,
+    pub node: Option<Node>,
+    /// Since when it has been the way it is.
+    pub since: Instant,
+    /// Whether that is long enough to believe that nobody writes to it any more.
+    pub is_settled: bool,
+    /// It as a new film, unless it is the one known at its place.
+    pub item: Option<Item>,
+}
+
+/// What came of a scan.
 #[derive(Default)]
 pub struct Finished {
-    pub rows: Vec<FileRow>,
-    pub forgotten: Vec<MediaId>,
+    /// Films to write down again, or to forget if they are none any more.
+    pub touched: BTreeSet<MediaId>,
     /// Whether anything visible changed.
     pub changed: bool,
-    /// Roots to scan now, since an arrival waits for them.
-    pub ask: Vec<usize>,
+    /// Roots to scan now, since they decide about films of others.
+    pub ask: BTreeSet<usize>,
 }
 
+/// A film that may be one of the files.
+struct Candidate {
+    id: MediaId,
+    version: Version,
+    node: Option<Node>,
+    /// Where it was, if that was in the scanned root.
+    place: Option<PathBuf>,
+    /// None for one that only this scan misses.
+    gone: Option<SystemTime>,
+    /// Its place can't be read, so it may well be there still.
+    hidden: bool,
+}
+
+impl Candidate {
+    /// Orders by when it was seen last.
+    fn last_seen(&self) -> (bool, Option<SystemTime>) {
+        (self.gone.is_none(), self.gone)
+    }
+}
+
+/// Whether a film may be the file at a place, and whether that needs to hold for one film alone.
+type Evidence = (fn(&Candidate, &Path, &File) -> bool, bool);
+
+const EVIDENCE: [Evidence; 4] = [
+    (
+        |film, _, file| {
+            film.node.is_some() && film.node == file.node && film.version == file.version
+        },
+        false,
+    ),
+    (
+        |film, path, file| {
+            film.place.as_deref() == Some(path) && film.version.is_like(&file.version)
+        },
+        false,
+    ),
+    (
+        |film, _, file| !film.hidden && film.version == file.version,
+        true,
+    ),
+    (
+        |film, _, file| !film.hidden && file.is_settled && film.version.is_like(&file.version),
+        true,
+    ),
+];
+
 impl Catalogue {
-    /// What a scan didn't see is gone, unless it couldn't be read.
+    /// Decides which films the files of a whole scan are.
     pub fn finish_scan(&mut self, root: usize, sight: Sight, remember: Duration) -> Finished {
         let now = SystemTime::now();
-        let mut done = Finished {
-            changed: !std::mem::replace(&mut self.roots[root].available, true),
-            ..Finished::default()
-        };
-        // Films whose place another file has taken.
-        let mut displaced = Vec::new();
+        let mut done = Finished::default();
+        let mut files = sight.files;
+        let (mut present, mut lost, mut hidden) = (Vec::new(), Vec::new(), HashSet::new());
         for id in self.ids_in(root) {
-            let Some(item) = self.items.get_mut(&id) else {
+            let item = &self.items[&id];
+            let is_here = |file: &File| file.version == item.version && file.node == item.node;
+            if files.get(&item.inside).is_some_and(is_here) {
+                files.remove(&item.inside);
+                present.push(id);
                 continue;
-            };
-            let is_below = |folder: &PathBuf| item.inside.starts_with(folder);
-            match sight.seen.get(&item.inside) {
-                Some(version) => {
-                    if *version != item.version {
-                        displaced.push(id);
-                    }
-                    done.changed |= set_available(item, true);
-                }
-                None if sight.unreadable.iter().any(is_below) => {
-                    done.changed |= set_available(item, false);
-                }
-                None => self.lose(id, now, &mut done),
+            }
+            let mut folders = item.inside.ancestors();
+            if !sight.unreadable.is_empty() && folders.any(|f| sight.unreadable.contains(f)) {
+                hidden.insert(id);
+            }
+            lost.push(id);
+        }
+        let mut files: BTreeMap<PathBuf, File> = files
+            .into_iter()
+            .filter(|(_, file)| file.item.is_some())
+            .collect();
+        let mut pairs = self.recognise(root, &lost, &hidden, &files);
+
+        let is_disks = |id: &MediaId| {
+            let item = self.items.get(id);
+            item.is_some_and(|item| item.root_index == root && !item.stray)
+        };
+        let is_other_folder = self.roots[root]
+            .folder
+            .is_some_and(|known| known != sight.folder);
+        let mut seen = present.iter().chain(pairs.iter().map(|(id, _)| id));
+        // Some disks get another number at every start, but then their films are there.
+        let is_mounted =
+            !is_other_folder || seen.any(is_disks) || !self.ids_in(root).iter().any(is_disks);
+        if !is_mounted {
+            // Everything the disk holds stays as it is, and keeps its place.
+            files.retain(|path, _| self.at(root, path).is_none_or(|item| item.stray));
+            pairs.retain(|(_, path)| files.contains_key(path));
+        }
+
+        for id in present {
+            self.found(id, !is_mounted, &mut done);
+        }
+        let recognised: HashSet<MediaId> = pairs.iter().map(|(id, _)| *id).collect();
+        lost.retain(|id| !recognised.contains(id));
+        // All leave their old places before any takes its new one.
+        let moved: Vec<(Item, Record, bool)> = pairs
+            .into_iter()
+            .filter_map(|(id, path)| {
+                let item = files.remove(&path)?.item?;
+                let was_gone = self.gone.contains_key(&id);
+                Some((item, self.take(id)?, was_gone))
+            })
+            .collect();
+        for (mut item, film, was_gone) in moved {
+            item.appeared = if was_gone { now } else { film.appeared };
+            item.stray = !is_mounted;
+            item.become_film(film);
+            self.insert(item, &mut done);
+        }
+
+        for id in &lost {
+            let is_kept = hidden.contains(id) || !is_mounted && !self.items[id].stray;
+            if is_kept && let Some(item) = self.items.get_mut(id) {
+                done.changed |= set_available(item, false);
+            }
+        }
+        lost.retain(|id| !hidden.contains(id) && (is_mounted || self.items[id].stray));
+        if is_mounted {
+            self.hand_over(&mut lost, now, &mut done);
+        }
+        self.settle_places(root, &mut files, &mut lost, is_mounted, &mut done);
+        for id in lost {
+            self.lose(id, now, &mut done);
+        }
+        for (_, file) in files {
+            if let Some(mut item) = file.item {
+                item.stray = !is_mounted;
+                self.add(item, &mut done);
             }
         }
 
-        self.arrivals
-            .retain(|arrival| arrival.item.root_index != root);
-        for item in sight.arrivals {
-            let arrival = self.arrival(item);
-            self.arrivals.push(arrival);
+        self.forget(now, remember, &mut done);
+        if is_mounted {
+            let state = &mut self.roots[root];
+            done.changed |= !std::mem::replace(&mut state.available, true);
+            (state.looked, state.off_since) = (Some(sight.began), None);
+        } else {
+            self.switch_off(root, &mut done);
         }
-        self.decide(root, displaced, sight.changed, &mut done);
-
-        let expired = |gone: &Gone| {
-            let age = now.duration_since(gone.since);
-            age.is_ok_and(|age| age > remember)
-        };
-        for (id, _) in self.gone.extract_if(|_, gone| expired(gone)) {
-            done.forgotten.push(id);
-        }
+        self.wake_waiting(root, &mut done);
         done
     }
 
@@ -117,157 +239,316 @@ impl Catalogue {
                 set_available(item, false);
             }
         }
-        done.changed = std::mem::replace(&mut self.roots[root].available, false);
-        self.arrivals
-            .retain(|arrival| arrival.item.root_index != root);
-        self.decide(root, Vec::new(), Vec::new(), &mut done);
+        self.switch_off(root, &mut done);
+        self.wake_waiting(root, &mut done);
         done
+    }
+
+    fn switch_off(&mut self, root: usize, done: &mut Finished) {
+        let state = &mut self.roots[root];
+        done.changed |= std::mem::replace(&mut state.available, false);
+        state.off_since.get_or_insert_with(Instant::now);
+        state.waits = false;
+    }
+
+    /// Others may have waited for what is known of this root now.
+    fn wake_waiting(&self, root: usize, done: &mut Finished) {
+        let roots = self.roots.iter().enumerate();
+        let waiting = roots.filter(|(index, state)| *index != root && state.waits);
+        done.ask.extend(waiting.map(|(index, _)| index));
     }
 
     /// A file that is no known film.
     pub fn add(&mut self, mut item: Item, done: &mut Finished) {
-        let free = |id: &MediaId| !self.items.contains_key(id) && !self.gone.contains_key(id);
+        let is_free = |id: &MediaId| {
+            !self.items.contains_key(id)
+                && !self.gone.contains_key(id)
+                && !self.others.contains_key(id)
+        };
         // The id of its path may belong to a film that was there before and has moved.
-        let ids = (0..).map(|n| MediaId::nth(&item.root, &item.inside, n));
-        if let Some(id) = ids.into_iter().find(free) {
+        let mut ids = (0..).map(|n| MediaId::nth(&item.root, &item.inside, n));
+        if let Some(id) = ids.find(is_free) {
             item.id = id;
             item.link_name.clone_from(&item.file_name);
             self.insert(item, done);
         }
     }
 
-    /// Decides which arrivals are known films, now that `root` was looked at.
-    fn decide(
-        &mut self,
+    /// Puts together the lost and gone films and the files, by the best evidence first.
+    fn recognise(
+        &self,
         root: usize,
-        displaced: Vec<MediaId>,
-        mut changed: Vec<Item>,
-        done: &mut Finished,
-    ) {
-        let mut arrivals: HashMap<Version, Vec<Arrival>> = HashMap::new();
-        for mut arrival in std::mem::take(&mut self.arrivals) {
-            arrival.unsure.remove(&root);
-            let alike = arrivals.entry(arrival.item.version).or_default();
-            alike.push(arrival);
+        lost: &[MediaId],
+        hidden: &HashSet<MediaId>,
+        files: &BTreeMap<PathBuf, File>,
+    ) -> Vec<(MediaId, PathBuf)> {
+        if files.is_empty() {
+            return Vec::new();
         }
-        let mut homeless: HashMap<Version, Vec<MediaId>> = HashMap::new();
-        if !arrivals.is_empty() {
-            for (id, gone) in &self.gone {
-                homeless.entry(gone.record.version).or_default().push(*id);
+        let sizes: HashSet<u64> = files.values().map(|file| file.version.size).collect();
+        let mut films: HashMap<u64, Vec<Candidate>> = HashMap::new();
+        let missing = lost.iter().map(|id| {
+            let item = &self.items[id];
+            Candidate {
+                id: *id,
+                version: item.version,
+                node: item.node,
+                place: Some(item.inside.clone()),
+                gone: None,
+                hidden: hidden.contains(id),
             }
-            for id in displaced {
-                homeless
-                    .entry(self.items[&id].version)
-                    .or_default()
-                    .push(id);
+        });
+        let gone = self
+            .gone
+            .values()
+            .map(|Gone { record, since, .. }| Candidate {
+                id: record.id,
+                version: record.version,
+                node: record.node,
+                place: (*record.root == self.roots[root].name).then(|| record.inside.clone()),
+                gone: Some(*since),
+                hidden: false,
+            });
+        for film in missing.chain(gone) {
+            if sizes.contains(&film.version.size) {
+                films.entry(film.version.size).or_default().push(film);
             }
+        }
+        for alike in films.values_mut() {
+            alike.sort_by_key(|film| film.id);
         }
 
-        let mut unknown = Vec::new();
-        let mut open: Vec<Version> = arrivals.keys().copied().collect();
-        while let Some(version) = open.pop() {
-            let mut alike = arrivals.remove(&version).unwrap_or_default();
-            if alike.iter().any(|arrival| !arrival.unsure.is_empty()) {
-                done.ask.extend(alike.iter().flat_map(|a| &a.unsure));
-                self.arrivals.extend(alike);
-                continue;
-            }
-            let films = homeless.entry(version).or_default();
-            let mut pairs = Vec::new();
-            // Back where it was: that one is certain, whatever else is like it.
-            alike.retain(|arrival| {
-                let at_home = |id: &MediaId| {
-                    let gone = self.gone.get(id).map(|gone| &gone.record);
-                    gone.is_some_and(|g| {
-                        g.root == arrival.item.root && g.inside == arrival.item.inside
-                    })
-                };
-                let Some(at) = films.iter().position(at_home) else {
+        let mut pairs = Vec::new();
+        let mut open: Vec<(&PathBuf, &File)> = files.iter().collect();
+        for (fits, only_one) in EVIDENCE {
+            open.retain(|(path, file)| {
+                let Some(alike) = films.get_mut(&file.version.size) else {
                     return true;
                 };
-                pairs.push((arrival.item.clone(), films.swap_remove(at)));
+                // A film that is missing since this scan comes before a duplicate of it that went long ago.
+                let fitting = alike
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, film)| fits(film, path, file));
+                let fitting: Vec<_> = fitting.map(|(at, film)| (film.last_seen(), at)).collect();
+                let Some(newest) = fitting.iter().map(|(seen, _)| *seen).max() else {
+                    return true;
+                };
+                let mut newest = fitting.iter().filter(|(seen, _)| *seen == newest);
+                let first = newest.next();
+                if only_one && newest.next().is_some() {
+                    return true;
+                }
+                if let Some((_, at)) = first {
+                    pairs.push((alike.remove(*at).id, (*path).clone()));
+                }
                 false
             });
-            if alike.len() == 1 && films.len() == 1 {
-                pairs.extend(alike.pop().map(|a| a.item).zip(films.pop()));
-            }
-            unknown.extend(alike);
-
-            for (mut item, id) in pairs {
-                let Some(film) = self.take(id) else { continue };
-                // Whatever lies at its old place now is a file of its own.
-                if let Some(at) = changed
-                    .iter()
-                    .position(|c| c.root == film.root && c.inside == film.inside)
-                {
-                    let arrival = self.arrival(changed.swap_remove(at));
-                    let version = arrival.item.version;
-                    arrivals.entry(version).or_default().push(arrival);
-                    open.push(version);
-                }
-                item.id = film.id;
-                item.link_name = film.link_name;
-                item.added = film.added;
-                item.technical = film.technical;
-                item.probed = film.probed;
-                self.insert(item, done);
-            }
         }
-
-        self.add_unknown(unknown, done);
-        for mut item in changed {
-            let known = self.at(item.root_index, &item.inside).cloned();
-            let Some(known) = known else {
-                self.add(item, done);
-                continue;
-            };
-            item.id = known.id;
-            item.link_name.clone_from(&known.link_name);
-            item.added = known.added;
-            // What was read of the version before is shown until the new one is read.
-            item.technical.clone_from(&known.technical);
-            self.insert(item, done);
-        }
-        done.ask.sort_unstable();
-        done.ask.dedup();
+        pairs
     }
 
-    /// Arrivals that are no film we know. One at the place of a film that is gone replaces it, and takes over its link.
-    fn add_unknown(&mut self, unknown: Vec<Arrival>, done: &mut Finished) {
-        if unknown.is_empty() {
+    /// Moving a folder between disks copies all of it before it deletes anything, so a scan in between lists the copy as
+    /// a film of its own. Once the original goes, the copy is that film. Its own link goes on answering.
+    fn hand_over(&mut self, lost: &mut Vec<MediaId>, now: SystemTime, done: &mut Finished) {
+        if lost.is_empty() {
             return;
         }
-        let places = self.gone.values().map(|gone| {
-            let record = &gone.record;
-            ((Arc::clone(&record.root), record.inside.clone()), record.id)
-        });
-        let places: HashMap<(Arc<str>, PathBuf), MediaId> = places.collect();
-        for Arrival { mut item, unsure } in unknown {
-            let place = (Arc::clone(&item.root), item.inside.clone());
-            let Some(&id) = places.get(&place) else {
-                self.add(item, done);
-                continue;
+        let films: HashMap<MediaId, (Version, SystemTime)> = lost
+            .iter()
+            .map(|id| (*id, (self.items[id].version, self.items[id].appeared)))
+            .collect();
+        let mut lost_sizes: HashMap<u64, Vec<Version>> = HashMap::new();
+        for (version, _) in films.values() {
+            lost_sizes.entry(version.size).or_default().push(*version);
+        }
+        let mut copies: HashMap<u64, Vec<(SystemTime, MediaId, Version)>> = HashMap::new();
+        for item in self.items.values() {
+            // A clock that was set back makes nothing old.
+            let age = now.duration_since(item.appeared).unwrap_or_default();
+            if age < FRESH_COPY
+                && item.available
+                && lost_sizes.contains_key(&item.version.size)
+                && !films.contains_key(&item.id)
+            {
+                let copy = (item.appeared, item.id, item.version);
+                copies.entry(item.version.size).or_default().push(copy);
+            }
+        }
+        lost.retain(|id| {
+            let (version, appeared) = films[id];
+            let alike = lost_sizes[&version.size]
+                .iter()
+                .filter(|other| version.is_like(other));
+            // Which of several lost films it is a copy of shows nothing.
+            if alike.count() > 1 {
+                return true;
+            }
+            let copies = copies.get(&version.size).into_iter().flatten();
+            let copy = copies
+                .filter(|(since, _, other)| *since > appeared && version.is_like(other))
+                .min_by_key(|(since, id, other)| (version != *other, *since, *id));
+            let Some(&(_, copy, _)) = copy else {
+                return true;
             };
-            let version = self.gone[&id].record.version;
-            if self.arrivals.iter().any(|a| a.item.version == version) {
-                // The film itself may be the one that still waits.
-                self.arrivals.push(Arrival { item, unsure });
-            } else if let Some(film) = self.take(id) {
-                item.id = film.id;
-                item.link_name = film.link_name;
+            let Some(mut item) = self.items.get(&copy).map(|item| Item::clone(item)) else {
+                return true;
+            };
+            let (Some(film), Some(own)) = (self.take(*id), self.take(copy)) else {
+                return true;
+            };
+            let read = own.probed.then_some(own.technical);
+            item.become_film(film);
+            item.other_links.push((own.id, own.link_name));
+            item.other_links.extend(own.other_links);
+            if let Some(technical) = read {
+                (item.technical, item.probed) = (technical, true);
+            }
+            done.touched.insert(copy);
+            self.insert(item, done);
+            false
+        });
+    }
+
+    /// Leaves in `files` those that are new films, and in `lost` the films that are gone. A new file at a film's place is
+    /// that film in another version, if the film can't be anywhere else.
+    fn settle_places(
+        &mut self,
+        root: usize,
+        files: &mut BTreeMap<PathBuf, File>,
+        lost: &mut Vec<MediaId>,
+        is_mounted: bool,
+        done: &mut Finished,
+    ) {
+        self.roots[root].waits = false;
+        // While a file is written, what was at its place stays listed.
+        lost.retain(|id| {
+            let there = files.get(&self.items[id].inside);
+            there.is_none_or(|file| self.is_complete(file))
+        });
+        files.retain(|_, file| self.is_complete(file));
+        if files.is_empty() {
+            return;
+        }
+
+        let mut places: HashMap<PathBuf, &Gone> = HashMap::new();
+        for gone in self.gone.values() {
+            let record = &gone.record;
+            if *record.root == self.roots[root].name && files.contains_key(&record.inside) {
+                let latest = places.entry(record.inside.clone()).or_insert(gone);
+                if latest.since < gone.since {
+                    *latest = gone;
+                }
+            }
+        }
+        let mut open: HashMap<u64, Vec<Version>> = HashMap::new();
+        for file in files.values() {
+            open.entry(file.version.size)
+                .or_default()
+                .push(file.version);
+        }
+        let is_open = |version: &Version| {
+            let alike = open.get(&version.size).into_iter().flatten();
+            alike.into_iter().any(|other| version.is_like(other))
+        };
+        let last_scan = self.roots[root].looked;
+        let mut replaced = Vec::new();
+        let mut waiting = Vec::new();
+        for (path, file) in &*files {
+            let mut is_other_film = false;
+            for (id, _) in self.alike(&file.version) {
+                is_other_film = true;
+                // It may be that film, moved here: then the scan of its root shows that it is missing there.
+                let Some(twin) = self.items.get(&id) else {
+                    continue;
+                };
+                let state = &self.roots[twin.root_index];
+                let was_looked = state.looked.is_some_and(|looked| looked > file.since);
+                if twin.root_index != root && state.available && !was_looked {
+                    done.ask.insert(twin.root_index);
+                }
+            }
+            if !is_mounted {
+                continue;
+            }
+            let here = self.at(root, path).filter(|item| lost.contains(&item.id));
+            let film = match (here, places.get(path)) {
+                (Some(item), _) => (item.id, item.version, last_scan),
+                (None, Some(gone)) => (gone.record.id, gone.record.version, gone.seen),
+                (None, None) => continue,
+            };
+            let (id, version, seen) = film;
+            if is_other_film || is_open(&version) {
+                continue;
+            }
+            match self.elsewhere(root, seen, file.since) {
+                Elsewhere::No => replaced.push((id, path.clone())),
+                Elsewhere::Ask(roots) => {
+                    done.ask.extend(roots);
+                    waiting.push((id, path.clone()));
+                }
+                Elsewhere::Perhaps => {}
+            }
+        }
+
+        for (id, path) in waiting {
+            self.roots[root].waits = true;
+            files.remove(&path);
+            lost.retain(|lost| *lost != id);
+        }
+        for (id, path) in replaced {
+            lost.retain(|lost| *lost != id);
+            let item = files.remove(&path).and_then(|file| file.item);
+            if let Some(mut item) = item
+                && let Some(film) = self.take(id)
+            {
+                item.become_film(film);
                 self.insert(item, done);
             }
         }
     }
 
-    fn arrival(&self, item: Item) -> Arrival {
-        let alike = self.items.values().filter(|known| {
-            known.version == item.version
-                && known.root_index != item.root_index
-                && self.roots[known.root_index].available
+    /// Just like a film we know, down to the time, it is complete too.
+    fn is_complete(&self, file: &File) -> bool {
+        file.is_settled
+            || self
+                .alike(&file.version)
+                .any(|(_, version)| version == file.version)
+    }
+
+    /// All films that a file with this version may be, those that are gone included.
+    pub fn alike(&self, version: &Version) -> impl Iterator<Item = (MediaId, Version)> {
+        let same_size = self.by_size.get(&version.size).into_iter().flatten();
+        let versions = same_size.filter_map(|id| {
+            let here = self.items.get(id).map(|item| item.version);
+            let version = here.or_else(|| Some(self.gone.get(id)?.record.version))?;
+            Some((*id, version))
         });
-        let unsure = alike.map(|known| known.root_index).collect();
-        Arrival { item, unsure }
+        versions.filter(|(_, other)| version.is_like(other))
+    }
+
+    /// Whether a film that isn't where it was in `root` may be in another root. `seen` is the last scan that found it,
+    /// `since` when another file was first at its place.
+    fn elsewhere(&self, root: usize, seen: Option<Instant>, since: Instant) -> Elsewhere {
+        let mut ask = BTreeSet::new();
+        for (index, other) in self.roots.iter().enumerate() {
+            if index == root {
+                continue;
+            }
+            if other.available {
+                if other.looked.is_none_or(|looked| looked <= since) {
+                    ask.insert(index);
+                }
+            } else if seen.is_none() || other.off_since >= seen {
+                // It may have gone with that disk.
+                return Elsewhere::Perhaps;
+            }
+        }
+        if ask.is_empty() {
+            Elsewhere::No
+        } else {
+            Elsewhere::Ask(ask)
+        }
     }
 
     pub fn at(&self, root: usize, inside: &Path) -> Option<&Arc<Item>> {
@@ -278,29 +559,102 @@ impl Catalogue {
         self.roots[root].paths.values().copied().collect()
     }
 
-    fn insert(&mut self, item: Item, done: &mut Finished) {
+    /// It is where it was.
+    fn found(&mut self, id: MediaId, stray: bool, done: &mut Finished) {
+        let Some(item) = self.items.get_mut(&id) else {
+            return;
+        };
+        done.changed |= set_available(item, true);
+        if item.stray != stray {
+            Arc::make_mut(item).stray = stray;
+            done.touched.insert(id);
+        }
+    }
+
+    pub fn insert(&mut self, item: Item, done: &mut Finished) {
         done.changed = true;
-        done.rows.push(FileRow::new(&item.record(), None));
+        done.touched.insert(item.id);
         let paths = &mut self.roots[item.root_index].paths;
         paths.insert(item.inside.clone(), item.id);
+        self.index(&item.record());
         self.items.insert(item.id, Arc::new(item));
     }
 
     fn lose(&mut self, id: MediaId, now: SystemTime, done: &mut Finished) {
+        let seen = self
+            .items
+            .get(&id)
+            .and_then(|item| self.roots[item.root_index].looked);
         if let Some(record) = self.take(id) {
             done.changed = true;
-            done.rows.push(FileRow::new(&record, Some(now)));
-            self.gone.insert(id, Gone { record, since: now });
+            done.touched.insert(id);
+            self.index(&record);
+            let gone = Gone {
+                record,
+                since: now,
+                seen,
+            };
+            self.gone.insert(id, gone);
         }
     }
 
     /// Takes a film out, whether it is there or gone.
     fn take(&mut self, id: MediaId) -> Option<Record> {
-        if let Some(gone) = self.gone.remove(&id) {
-            return Some(gone.record);
+        let record = if let Some(gone) = self.gone.remove(&id) {
+            gone.record
+        } else {
+            let item = self.items.remove(&id)?;
+            self.roots[item.root_index].paths.remove(&item.inside);
+            item.record()
+        };
+        let size = record.version.size;
+        if let Some(alike) = self.by_size.get_mut(&size) {
+            alike.remove(&id);
+            if alike.is_empty() {
+                self.by_size.remove(&size);
+            }
         }
-        let item = self.items.remove(&id)?;
-        self.roots[item.root_index].paths.remove(&item.inside);
-        Some(item.record())
+        for (other, _) in &record.other_links {
+            self.others.remove(other);
+        }
+        Some(record)
     }
+
+    /// Finds a film, there or gone, by its size and its other links.
+    pub fn index(&mut self, film: &Record) {
+        self.by_size
+            .entry(film.version.size)
+            .or_default()
+            .insert(film.id);
+        for (other, _) in &film.other_links {
+            self.others.insert(*other, film.id);
+        }
+    }
+
+    fn forget(&mut self, now: SystemTime, remember: Duration, done: &mut Finished) {
+        let is_set = |time: SystemTime| time >= UNIX_EPOCH + CLOCK_IS_SET;
+        let mut expired = Vec::new();
+        for (id, gone) in &mut self.gone {
+            if is_set(now) && !is_set(gone.since) {
+                gone.since = now;
+                done.touched.insert(*id);
+            }
+            let age = now.duration_since(gone.since);
+            if age.is_ok_and(|age| age > remember) {
+                expired.push(*id);
+            }
+        }
+        for id in expired {
+            self.take(id);
+            done.touched.insert(id);
+        }
+    }
+}
+
+enum Elsewhere {
+    No,
+    /// These roots have to be looked at first.
+    Ask(BTreeSet<usize>),
+    /// On a disk that went away meanwhile.
+    Perhaps,
 }

@@ -187,7 +187,7 @@ async fn trouble(item: &Item) -> Option<Outcome> {
     let (path, version) = (item.path.clone(), item.version);
     let looked = spawn_blocking(move || {
         let mut file = File::open(path)?;
-        if scan::version_of(&file.metadata()?) != version {
+        if scan::version(&file.metadata()?) != version {
             return Err(io::Error::other("it changed since the last scan"));
         }
         file.read(&mut [0])

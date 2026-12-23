@@ -1,0 +1,201 @@
+//! What makes links last: which film has which ids, where it lies and how it is recognised.
+
+use std::ffi::OsStr;
+use std::os::unix::ffi::OsStrExt;
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
+
+use anyhow::bail;
+use toasty::Db;
+
+use super::{Table, Writer, is_unusable, open};
+use crate::library::catalogue::{Node, Version, from_nanos, to_nanos};
+use crate::library::identity::Record;
+use crate::link::MediaId;
+
+#[derive(Clone, Debug, toasty::Model)]
+#[table = "films"]
+pub struct FilmRow {
+    /// The `MediaId` in the link it is shown with.
+    #[key]
+    pub id: String,
+    /// The name in that link.
+    pub link_name: String,
+    /// Its other links, a JSON list of ids and names.
+    pub other_links: String,
+    pub root: String,
+    /// The path inside the root, in bytes since it needn't be UTF-8.
+    pub inside: Vec<u8>,
+    pub size: i64,
+    pub modified: i64,
+    pub device: Option<i64>,
+    pub inode: Option<i64>,
+    pub added: i64,
+    pub appeared: i64,
+    pub stray: bool,
+    /// Since when the file is gone.
+    pub gone: Option<i64>,
+}
+
+impl FilmRow {
+    pub fn new(record: &Record, gone: Option<SystemTime>) -> Self {
+        let others = record.other_links.iter();
+        let others: Vec<_> = others.map(|(id, name)| (id.to_string(), name)).collect();
+        Self {
+            id: record.id.to_string(),
+            link_name: record.link_name.clone(),
+            other_links: serde_json::to_string(&others).unwrap_or_default(),
+            root: record.root.to_string(),
+            inside: record.inside.as_os_str().as_bytes().to_owned(),
+            size: record.version.size as i64,
+            modified: record.version.modified,
+            device: record.node.map(|(device, _)| device as i64),
+            inode: record.node.map(|(_, inode)| inode as i64),
+            added: to_nanos(record.added),
+            appeared: to_nanos(record.appeared),
+            stray: record.stray,
+            gone: gone.map(to_nanos),
+        }
+    }
+
+    pub fn record(&self) -> anyhow::Result<Record> {
+        let id = |id: &str| match id.parse::<MediaId>() {
+            Ok(id) => Ok(id),
+            Err(_) => bail!("{id:?} is no film's id"),
+        };
+        let others: Vec<(String, String)> = serde_json::from_str(&self.other_links)?;
+        let others = others
+            .into_iter()
+            .map(|(other, name)| Ok((id(&other)?, name)));
+        let node = self.device.zip(self.inode);
+        Ok(Record {
+            id: id(&self.id)?,
+            link_name: self.link_name.clone(),
+            other_links: others.collect::<anyhow::Result<_>>()?,
+            root: self.root.as_str().into(),
+            inside: PathBuf::from(OsStr::from_bytes(&self.inside)),
+            version: Version {
+                size: self.size as u64,
+                modified: self.modified,
+            },
+            node: node.map(|(device, inode)| -> Node { (device as u64, inode as u64) }),
+            added: from_nanos(self.added),
+            appeared: from_nanos(self.appeared),
+            stray: self.stray,
+            technical: None,
+            probed: false,
+        })
+    }
+}
+
+/// A root that was scanned once, so that what appears in it from then on is new.
+#[derive(Clone, Debug, toasty::Model)]
+#[table = "roots"]
+pub struct RootRow {
+    #[key]
+    pub name: String,
+    /// The folder it was then: what a disk that isn't mounted leaves is another.
+    pub device: i64,
+    pub inode: i64,
+}
+
+/// The address the links began with at the last start.
+#[derive(Clone, Debug, toasty::Model)]
+#[table = "public_url"]
+pub struct PublicUrlRow {
+    #[key]
+    pub url: String,
+}
+
+#[derive(Default)]
+pub struct Stored {
+    pub films: Vec<FilmRow>,
+    pub roots: Vec<RootRow>,
+    pub public_url: Option<String>,
+}
+
+/// What is written as a whole or not at all. The removals come first.
+#[derive(Default)]
+pub struct Change {
+    pub remove: Vec<MediaId>,
+    pub put: Vec<FilmRow>,
+    pub root: Option<RootRow>,
+    pub public_url: Option<String>,
+}
+
+struct Links;
+
+impl Table for Links {
+    const FILE: &str = "links.sqlite";
+    const VERSION: i64 = 1;
+    const LOSS: &str = "Until then a restart may give renamed films new links";
+
+    type Stored = Stored;
+    type Change = Change;
+
+    fn models() -> toasty::schema::app::ModelSet {
+        toasty::models!(FilmRow, RootRow, PublicUrlRow)
+    }
+
+    async fn load(db: &mut Db) -> toasty::Result<Stored> {
+        let urls = PublicUrlRow::all().exec(db).await?;
+        Ok(Stored {
+            public_url: urls.into_iter().next().map(|row| row.url),
+            films: FilmRow::all().exec(db).await?,
+            roots: RootRow::all().exec(db).await?,
+        })
+    }
+
+    async fn carry_out(db: &mut toasty::Transaction<'_>, change: &Change) -> toasty::Result<()> {
+        for id in &change.remove {
+            FilmRow::delete_by_id(db, id.to_string()).await?;
+        }
+        for row in &change.put {
+            FilmRow::upsert_by_id(&row.id)
+                .link_name(&row.link_name)
+                .other_links(&row.other_links)
+                .root(&row.root)
+                .inside(row.inside.clone())
+                .size(row.size)
+                .modified(row.modified)
+                .device(row.device)
+                .inode(row.inode)
+                .added(row.added)
+                .appeared(row.appeared)
+                .stray(row.stray)
+                .gone(row.gone)
+                .exec(db)
+                .await?;
+        }
+        if let Some(root) = &change.root {
+            RootRow::upsert_by_name(&root.name)
+                .device(root.device)
+                .inode(root.inode)
+                .exec(db)
+                .await?;
+        }
+        if let Some(url) = &change.public_url {
+            PublicUrlRow::all().delete().exec(db).await?;
+            toasty::create!(PublicUrlRow { url: url.clone() })
+                .exec(db)
+                .await?;
+        }
+        Ok(())
+    }
+}
+
+/// Never begins anew in place of a file that is there: that would give every renamed film another link.
+pub async fn open_links(data_dir: &Path) -> anyhow::Result<(Stored, Writer<Change>)> {
+    open::<Links>(data_dir).await.map_err(|error| {
+        if !is_unusable(&error) {
+            return error;
+        }
+        let file = data_dir.join(Links::FILE);
+        error.context(format!(
+            "cannot use {}, which holds the permanent links of all films. Start the version of this server that \
+             wrote it, or put a backup of the file in its place. If the file is moved away, the server begins a new \
+             one, and players lose the places in all films that were ever renamed or moved",
+            file.display()
+        ))
+    })
+}
