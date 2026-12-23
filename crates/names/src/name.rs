@@ -20,7 +20,8 @@ pub fn tidy(name: &str) -> String {
         })
         .collect();
     let name = pattern::BRACKETED_NUMBER.replace_all(&name, "$1");
-    let name = pattern::JOINED_NUMBERS.replace_all(&name, "$1$2");
+    let name = pattern::BOTH_NUMBERS.replace_all(&name, "$1$2");
+    let name = pattern::NUMBER_RANGE.replace_all(&name, "$1-$2");
     let name = pattern::SEASON_FOLDER.replace(&name, "Season $n$m");
     let name = pattern::EAST_ASIAN_SEASON.replace(&name, "Season $1");
     let name = pattern::BRACKET_EDGE.replace_all(&name, "$1 [");
@@ -41,7 +42,7 @@ pub fn read(name: &str) -> Reading {
     let (folders, stem) = masked.rsplit_once('/').unwrap_or(("", &masked));
     let stem = match pattern::LEADING_YEAR.captures(stem) {
         Some(found) => Cow::Owned(format!("{} ({})", &found[2], &found[1])),
-        None => pattern::COUNT_BEFORE_OTHER_SCRIPT.replace(stem, "$1. $2"),
+        None => Cow::Borrowed(stem),
     };
     let found = hunch::hunch(&format!("{folders}/{stem}.mkv"));
     let mut title = unmask(found.title().unwrap_or_default());

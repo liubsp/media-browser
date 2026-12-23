@@ -26,9 +26,12 @@ patterns! {
         ) | 第 \d+ [話话集回]";
     EPISODE_WORD = r"(?i)^[^\pL\pN]*e\pL*[\s._]*\d+$";
     /// Seven and a half: a recap between two episodes.
-    HALF_NUMBER = r"\s-\s\d{1,4}\.\d\b";
+    HALF_NUMBER = r"(^|\s-\s)\d{1,4}\.\d\b";
     /// `- 07`, as nobody writes a number inside a film's title.
     DASH_COUNT = r"[\s_]-[\s_]0\d";
+    STARTS_WITH_YEAR = r"^((?:19|20)\d\d)[\s._]+\pL";
+    /// `05`, `05 - The Storm`, `05. The Storm`, `05-06 - The Storm`.
+    COUNTED = r"^(?P<first>\d{1,4})(?:(?:-|\s*[&+]\s*)(?P<last>\d{1,3}))?(?:\s*-\s+|\.\s*|[\s_]+|$)(?P<rest>.*)$";
     STARTS_WITH_COUNT = r"^(0\d|\d{2,3}\s-\s)";
     /// `Lecture 01`: one of several files, not a film.
     HOLDS_COUNT = r"\s0\d+\b";
@@ -43,8 +46,9 @@ patterns! {
     RELEASE_END = r"(?ix)( \d{3,4}[pi] | [xh][.\s]?26[45] | hevc | bluray | web | web-?dl | webrip | hdtv | (19|20)\d\d
         | e\d+ | [)\]] | -[a-z0-9]+ )$";
     BONUS_END = r"(?ix)\b(?: official \s | teaser \s )?
-        ( trailer | teaser | featurette | interview | making\ of | behind\ the\ scenes | deleted\ scenes? )$";
-/// `Film-trailer2`; without a number hunch knows them.
+        ( trailer | teaser | featurette | interview | making[\s-]of | behind\ the\ scenes | deleted\ scenes? )$";
+    BONUS_START = r"(?i)^(making[\s-]of|behind the scenes|deleted scenes?|gag reel|bloopers|outtakes)\b";
+    /// `Film-trailer2`; without a number hunch knows them.
     BONUS_FILE = r"(?i)\S-(trailer|teaser|featurette|interview|scene|short|clip|deleted|behindthescenes)\d+$";
     /// The group behind a release name: capitals, with at least one letter.
     RELEASE_GROUP = r"-([A-Z0-9]*[A-Z][A-Z0-9]*)$";
@@ -72,7 +76,9 @@ patterns! {
     COUNTRY = r"\b(US|UK|AU|NZ|CA)\b";
     /// `[2x05]`: hunch takes a number in brackets for the end of the series' name.
     BRACKETED_NUMBER = r"(?i)\[(\d{1,2}x\d{2,3}|s\d{1,2}e\d{1,3})\]";
-    JOINED_NUMBERS = r"(?i)(s\d{1,4}e\d+)\s*[&+-]\s*(e\d+)";
+    /// `S01E05 & E06`, `S01E05 - E06`: hunch knows them only without the spaces.
+    BOTH_NUMBERS = r"(?i)(s\d{1,4}e\d+)\s*[&+]\s*(e\d+)";
+    NUMBER_RANGE = r"(?i)(s\d{1,4}e\d+)\s+-\s+(e\d+)";
     LEADING_YEAR = r"^(?:[(\[]((?:19|20)\d\d)[)\]])[\s._-]*(\S.*)$";
     /// Season folders hunch doesn't know. "Series 2" is one only by itself.
     SEASON_FOLDER = r"(?i)^(?:сезон\s*(?P<n>\d+)|series\s*(?P<m>\d{1,2})$)";
@@ -81,8 +87,6 @@ patterns! {
     /// The word hunch cuts out of titles; see `name::read`.
     SAMPLE_WORD = r"(?i)\b(sam)p(le)\b";
     MASKED_SAMPLE = r"(?i)\b(sam)q(le)\b";
-    /// `05 - 嵐`: hunch takes such a number for the episode's only before a Latin letter or a full stop.
-    COUNT_BEFORE_OTHER_SCRIPT = r"^(\d{1,3})\s-\s([^\x00-\x7f])";
     BRACKET_EDGE = r"([^\s\[\]])\[";
     BRACKET_END = r"\]([^\s\[\].-])";
 }

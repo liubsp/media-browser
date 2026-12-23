@@ -110,6 +110,15 @@ impl Video<'_> {
             };
         }
 
+        let folder_season = self.folder_season();
+        if let Some(stem) = folder_season.and_then(|season| self.numbered_in(season)) {
+            return Video {
+                folders: self.folders,
+                stem: &stem,
+            }
+            .recognise();
+        }
+
         let own = read(self.stem);
         let whole = read(&format!("{}/{}", self.folders.join("/"), self.stem));
         if whole.is_extra() {
@@ -123,8 +132,8 @@ impl Video<'_> {
                 _ => unknown(readable(self.stem)),
             };
         }
-        if whole.is_episode() || self.folder_season().is_some() {
-            self.episode(&own, &whole)
+        if whole.is_episode() || folder_season.is_some() {
+            self.episode(&own, &whole, folder_season)
         } else {
             self.film(&own)
         }
@@ -136,10 +145,11 @@ impl Video<'_> {
             pattern::SAMPLES_FOLDER.is_match(folder)
                 || at > 0
                     && pattern::EXTRAS_FOLDER.is_match(folder)
-                    && !self
-                        .folders
-                        .get(at + 1)
-                        .is_some_and(|next| read(next).season().is_some())
+                    && !(pattern::CATEGORY.is_match(&self.folders[at - 1])
+                        && self
+                            .folders
+                            .get(at + 1)
+                            .is_some_and(|next| read(next).season().is_some()))
         })
     }
 
@@ -235,9 +245,9 @@ impl Video<'_> {
             {
                 return film(own.title.clone(), own_year);
             }
-            let bonus = pattern::BONUS_END
-                .captures(&own.title)
-                .is_some_and(|found| !has_word(&folder.title, &found[1]));
+            let bonus = [&pattern::BONUS_START, &pattern::BONUS_END]
+                .iter()
+                .any(|bonus| bonus.is_match(&own.title) && !bonus.is_match(&folder.title));
             if bonus && own_year.is_none() {
                 return Recognised::Extra;
             }
@@ -253,6 +263,13 @@ impl Video<'_> {
             } else {
                 unknown(own.title.clone())
             };
+        }
+        // `2000 Miles`: hunch takes the number for the year, but nobody puts a bare year first.
+        if pattern::STARTS_WITH_YEAR
+            .captures(self.stem)
+            .is_some_and(|found| found[1].parse() == Ok(own_year.unwrap_or_default()))
+        {
+            return film(readable(self.stem), None);
         }
         if own.title.is_empty() {
             // The whole name is a year, or nothing hunch takes for a title.
@@ -302,9 +319,8 @@ impl Video<'_> {
         }
     }
 
-    fn episode(&self, own: &Reading, whole: &Reading) -> Recognised {
+    fn episode(&self, own: &Reading, whole: &Reading, folder_season: Option<u16>) -> Recognised {
         let numbered = pattern::NUMBERED.find(self.stem);
-        let folder_season = self.folder_season();
         let in_group = self.stem.starts_with('[');
         let plain = || unknown(readable(self.stem));
 
@@ -371,6 +387,29 @@ impl Video<'_> {
             season,
             episodes,
             title,
+        }
+    }
+
+    /// The name of a file counted inside a season folder, such as `05 - The Storm`, with its number written in full.
+    /// hunch would look for the number anywhere in the name.
+    fn numbered_in(&self, season: u16) -> Option<String> {
+        if pattern::NUMBERED.is_match(self.stem) || pattern::HALF_NUMBER.is_match(self.stem) {
+            return None;
+        }
+        let found = pattern::COUNTED.captures(self.stem)?;
+        let (first, rest) = (&found["first"], &found["rest"]);
+        if let Some(last) = found.name("last").map(|last| last.as_str()) {
+            return (first.len() == last.len())
+                .then(|| format!("S{season}E{first}-E{last} {rest}"));
+        }
+        // 205 in the second season is its fifth episode; 101 in the first may be the hundred and first.
+        let within = first
+            .strip_prefix(&season.to_string())
+            .filter(|within| within.len() == 2 && season > 1);
+        match within {
+            Some(within) => Some(format!("S{season}E{within} {rest}")),
+            None if first.len() < 4 => Some(format!("S{season}E{first} {rest}")),
+            None => None,
         }
     }
 

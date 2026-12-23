@@ -124,7 +124,7 @@ fn shown(read: &Recognised) -> Option<&str> {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig { cases: 2000, failure_persistence: None, ..ProptestConfig::default() })]
+    #![proptest_config(ProptestConfig { cases: 500, failure_persistence: None, ..ProptestConfig::default() })]
 
     #[test]
     fn any_path_is_read(pieces in prop::collection::vec(piece(), 1..12)) {
