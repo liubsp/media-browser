@@ -12,6 +12,7 @@ use hyper_util::rt::TokioIo;
 use media_browser_server::library_index::LibraryIndex;
 use media_browser_server::link::{MediaId, media_url};
 use media_browser_server::settings::Root;
+use media_browser_server::tls::Certificates;
 use media_browser_server::{AppState, router, serve};
 use tempfile::TempDir;
 use tokio::io::{AsyncRead, AsyncWrite};
@@ -41,6 +42,10 @@ impl Films {
 
     /// Starts a server for the films now in the folder, which runs until the test ends.
     pub async fn serve(&self) -> Server {
+        self.serve_with(None).await
+    }
+
+    pub async fn serve_with(&self, tls: Option<Certificates>) -> Server {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         let root = Root {
@@ -49,7 +54,7 @@ impl Films {
         };
         let files = Arc::new(LibraryIndex::walk(&[root]));
         let router = router(AppState { files });
-        tokio::spawn(serve::serve(listener, router, std::future::pending()));
+        tokio::spawn(serve::serve(listener, tls, router, std::future::pending()));
         Server { address }
     }
 }

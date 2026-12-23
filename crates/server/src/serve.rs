@@ -2,6 +2,7 @@
 
 use std::future::Future;
 use std::net::SocketAddr;
+use std::sync::Arc;
 use std::time::Duration;
 
 use axum::Router;
@@ -13,36 +14,50 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::watch;
 use tokio::task::JoinSet;
+use tokio::time::{sleep, timeout};
+
+use crate::tls::Certificates;
 
 /// How long open streams may go on after the server is told to stop.
 const STOP_GRACE: Duration = Duration::from_secs(3);
 
+/// How long a client may take to set up TLS, which happens before any film is asked for.
+const HANDSHAKE_LIMIT: Duration = Duration::from_secs(30);
+
 /// Serves until `stop` completes. Idle connections and paused streams stay open for as long as their client is
 /// there; only TCP keep-alive ends them, once the client is gone.
-pub async fn serve(listener: TcpListener, router: Router, stop: impl Future<Output = ()>) {
+pub async fn serve(
+    listener: TcpListener,
+    tls: Option<Certificates>,
+    router: Router,
+    stop: impl Future<Output = ()>,
+) {
+    let tls = tls.map(Arc::new);
     let (stopping, stopped) = watch::channel(());
     let mut connections = JoinSet::new();
     let mut stop = std::pin::pin!(stop);
     loop {
-        tokio::select! {
+        let accepted = tokio::select! {
             () = &mut stop => break,
-            accepted = listener.accept() => match accepted {
-                Ok((stream, client)) => {
-                    connections.spawn(connection(stream, client, router.clone(), stopped.clone()));
-                }
-                Err(error) => {
-                    // Often too many open files, which lasts: without a pause this loop would spin.
-                    tracing::warn!("cannot accept a connection: {error}");
-                    tokio::time::sleep(Duration::from_millis(200)).await;
-                }
-            },
-            Some(_) = connections.join_next() => {}
+            accepted = listener.accept() => accepted,
+            Some(_) = connections.join_next() => continue,
+        };
+        match accepted {
+            Ok((stream, client)) => {
+                let (tls, router, stopped) = (tls.clone(), router.clone(), stopped.clone());
+                connections.spawn(connection(stream, client, tls, router, stopped));
+            }
+            Err(error) => {
+                // Often too many open files, which lasts: without a pause this loop would spin.
+                tracing::warn!("cannot accept a connection: {error}");
+                sleep(Duration::from_millis(200)).await;
+            }
         }
     }
     drop(listener);
     drop(stopping);
     let all_done = async { while connections.join_next().await.is_some() {} };
-    if tokio::time::timeout(STOP_GRACE, all_done).await.is_err() {
+    if timeout(STOP_GRACE, all_done).await.is_err() {
         tracing::info!("stopped with streams still open");
     }
 }
@@ -50,13 +65,21 @@ pub async fn serve(listener: TcpListener, router: Router, stop: impl Future<Outp
 async fn connection(
     stream: TcpStream,
     client: SocketAddr,
+    tls: Option<Arc<Certificates>>,
     router: Router,
     stopped: watch::Receiver<()>,
 ) {
     if let Err(error) = keep_alive(&stream) {
         tracing::debug!("{client}: cannot set up the connection: {error}");
     }
-    http(stream, client, router, stopped).await;
+    let Some(tls) = tls else {
+        return http(stream, client, router, stopped).await;
+    };
+    match timeout(HANDSHAKE_LIMIT, tls.acceptor().accept(stream)).await {
+        Ok(Ok(stream)) => http(stream, client, router, stopped).await,
+        Ok(Err(error)) => tracing::debug!("{client}: no TLS connection: {error}"),
+        Err(_) => tracing::debug!("{client}: no TLS connection in time"),
+    }
 }
 
 /// A player may pause for hours, but one that vanished without closing must not hold its file for ever.

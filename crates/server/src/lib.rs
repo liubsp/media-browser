@@ -5,6 +5,7 @@ pub mod link;
 pub mod serve;
 pub mod settings;
 pub mod stream;
+pub mod tls;
 
 use std::sync::Arc;
 

@@ -4,3 +4,4 @@ mod links;
 mod settings;
 mod streaming;
 mod support;
+mod tls;
