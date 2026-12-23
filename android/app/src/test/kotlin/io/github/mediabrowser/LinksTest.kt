@@ -20,12 +20,10 @@ class LinksTest {
             "package=com.brouken.player;S.title=Test%20Film",
     ) = "intent://$address#Intent;$parts;end"
 
-    private fun request(link: String) = (playerLink(link) as PlayerLink.Film).request
-
     @Test
     fun `a film link opens its player with the exact address, type and title`() {
         for (name in listOf("com.brouken.player", "org.videolan.vlc")) {
-            val intent = request(link().replace("com.brouken.player", name)).intent()
+            val intent = playerRequest(link().replace("com.brouken.player", name))!!.intent()
             assertEquals(name, intent.`package`)
             assertEquals(Intent.ACTION_VIEW, intent.action)
             assertEquals("https://media.example:8090/media/abc/Test%20Film%20(2024).mkv", intent.dataString)
@@ -35,36 +33,39 @@ class LinksTest {
     }
 
     @Test
-    fun `a film that isn't on https is refused as unencrypted, however the link spells it`() {
+    fun `a film on plain http opens too`() {
+        assertEquals("http", playerRequest(link().replace("scheme=https;", "scheme=http;"))!!.film.scheme)
+    }
+
+    @Test
+    fun `only http and https addresses open, however the link spells them`() {
         val https = "scheme=https;"
         for (link in listOf(
-            link().replace(https, "scheme=http;"),
             link().replace(https, "scheme=HTTP;"),
-            link().replace(https, "scheme=Http;"),
             link().replace(https, "scheme= https;"),
             link().replace(https, ""),
             link().replace(https, "scheme=;"),
-            link().replace(https, "scheme=https;scheme=http;"),
+            link().replace(https, "scheme=https;scheme=file;"),
             link().replace(https, "scheme=file;"),
             link().replace(https, "scheme=content;"),
             link().replace(https, "scheme=rtsp;"),
-            link().replace("intent://", "intent:http://").replace(https, ""),
+            link().replace(https, "scheme=javascript;"),
+            link().replace("intent://", "intent:file:///sdcard/").replace(https, ""),
             link().replace("intent://", "intent:http://"),
-            link().replace("intent://", "intent:https://"),
             link(address = ""),
         )) {
-            assertEquals(link, PlayerLink.Unencrypted, playerLink(link))
+            assertNull(link, playerRequest(link))
         }
     }
 
     @Test
-    fun `whatever a link says, the player gets https or nothing`() {
-        for (scheme in listOf("http", "https", "HTTP", "HTTPS", "", "http:https", "https:http")) {
-            for (second in listOf("", "scheme=http;", "scheme=https;", "scheme=HTTP;")) {
-                for (start in listOf("intent://", "intent:http://", "intent:https://", "intent:HTTP://")) {
+    fun `whatever a link says, the player gets a web address of the named server or nothing`() {
+        for (scheme in listOf("http", "https", "HTTPS", "file", "", "file:https", "https:file")) {
+            for (second in listOf("", "scheme=http;", "scheme=file;", "scheme=content;")) {
+                for (start in listOf("intent://", "intent:http://", "intent:file://", "intent:FILE://")) {
                     val link = link().replace("scheme=https;", "scheme=$scheme;$second").replace("intent://", start)
-                    val opened = playerLink(link) as? PlayerLink.Film ?: continue
-                    assertTrue(link, opened.request.intent().dataString!!.startsWith("https://media.example:8090/"))
+                    val address = (playerRequest(link) ?: continue).intent().dataString!!
+                    assertTrue(link, Regex("https?://media\\.example:8090/.*").matches(address))
                 }
             }
         }
@@ -72,18 +73,18 @@ class LinksTest {
 
     @Test
     fun `nothing else in a link reaches the player`() {
-        val intent = request(
+        val intent = playerRequest(
             link().replace(
                 ";end",
                 ";component=com.brouken.player/.Other;launchFlags=0x10000001;i.position=5000;B.return_result=true;" +
                     "S.subs=http%3A%2F%2Fx;category=android.intent.category.HOME;SEL;package=com.other;end",
             ),
-        ).intent()
+        )!!.intent()
         assertEquals(setOf("title"), intent.extras!!.keySet())
         assertNull(intent.component)
         assertNull(intent.selector)
         assertNull(intent.categories)
-        assertEquals(0, intent.flags)
+        assertEquals(Intent.FLAG_ACTIVITY_NEW_TASK, intent.flags)
     }
 
     @Test
@@ -100,23 +101,21 @@ class LinksTest {
             "android-app://com.brouken.player/http/media.example/film.mkv",
             "",
         )
-        for (link in refused) assertNull(link, playerLink(link))
+        for (link in refused) assertNull(link, playerRequest(link))
     }
 
     @Test
     fun `only pages of the library's host open inside the app`() {
         val home = "http://media.example:8080/"
-        for (page in listOf("http://media.example:8080/film/1", "https://MEDIA.example/", "https://media.example:1/")) {
+        for (page in listOf("http://media.example:8080/film/1", "https://MEDIA.example/")) {
             assertTrue(page, belongsTo(home, Uri.parse(page)))
         }
         for (page in listOf(
-            "http://other.example:8080/", "https://other.example/", "http://media.example/", "http://media.example.evil.example/", "http://media.example@evil.example/",
+            "http://other.example:8080/", "https://other.example/", "http://media.example.evil.example/", "http://media.example@evil.example/",
             "file:///sdcard/x.html", "javascript:alert(1)", "content://media.example/x", "about:blank",
         )) {
             assertFalse(page, belongsTo(home, Uri.parse(page)))
         }
-        assertFalse(belongsTo("https://media.example/", Uri.parse("http://media.example/")))
-        assertFalse(belongsTo("https://media.example:80/", Uri.parse("http://media.example/")))
     }
 
     @Test

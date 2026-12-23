@@ -35,13 +35,13 @@ class Pages(private val activity: Activity, private val frame: ViewGroup, privat
         /** A page didn't come; `reason` says why, for the user. */
         fun pageFailed(reason: String)
 
-        fun playerLinkOpened(link: PlayerLink)
+        fun openPlayer(request: PlayerRequest)
+
+        fun changeAddress()
     }
 
     private val timer = Handler(Looper.getMainLooper())
     private var web: WebView? = null
-
-    @Volatile // Also read while a page's parts load, on another thread.
     private var home = ""
 
     /** Where the home address led, when the library sends its visitors on to another page of its own. */
@@ -75,6 +75,7 @@ class Pages(private val activity: Activity, private val frame: ViewGroup, privat
     fun back(): Boolean {
         val web = web ?: return false
         if (isHome(page)) return false
+        if (stay()) return true
         if (web.canGoBack()) {
             val history = web.copyBackForwardList()
             expect(history.getItemAtIndex(history.currentIndex - 1).url)
@@ -160,6 +161,20 @@ class Pages(private val activity: Activity, private val frame: ViewGroup, privat
         timer.postDelayed(::giveUp, LOAD_TIMEOUT_MS)
     }
 
+    /** Gives up a page that hasn't replaced the one before it, which is then current again; false without one. */
+    private fun stay(): Boolean {
+        val web = web ?: return false
+        val current = web.copyBackForwardList().currentItem?.url
+        if (current == null || current == page) return false
+        web.stopLoading()
+        timer.removeCallbacksAndMessages(null)
+        page = current
+        loading = false
+        failed = false
+        events.pageShown()
+        return true
+    }
+
     private fun giveUp() {
         val web = web ?: return
         if (web.progress == 100) return
@@ -214,19 +229,16 @@ class Pages(private val activity: Activity, private val frame: ViewGroup, privat
                 if (request.isForMainFrame && !request.isRedirect) expect(request.url.toString())
                 return false
             }
-            val link = playerLink(request.url.toString())
-            if (link != null) {
-                events.playerLinkOpened(link)
-            } else if (request.isRedirect && request.isForMainFrame) {
+            val link = request.url.toString()
+            val film = playerRequest(link)
+            if (film != null) {
+                events.openPlayer(film)
+            } else if (link == CHANGE_ADDRESS_LINK) {
+                events.changeAddress()
+            } else if (request.isRedirect && request.isForMainFrame && !stay()) {
                 fail(activity.getString(R.string.leads_elsewhere, server(), request.url.authority))
             }
             return true
-        }
-
-        /** Nothing but the library's own address is fetched over plain http, artwork included. */
-        override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
-            if (request.url.scheme != "http" || belongsTo(home, request.url)) return null
-            return WebResourceResponse("text/plain", null, 403, "Unencrypted", null, null)
         }
 
         override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {

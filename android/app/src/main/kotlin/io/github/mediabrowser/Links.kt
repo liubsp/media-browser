@@ -15,26 +15,23 @@ data class PlayerRequest(val player: Player, val film: Uri, val type: String?, v
     /**
      * Carries the address, type and title, and nothing else: given a position, subtitles or a request for a
      * result, Just Player no longer remembers where the film stopped.
+     *
+     * The player gets a task of its own, as from a browser: inside another app's task, VLC closes again at once.
      */
     fun intent(): Intent = Intent(Intent.ACTION_VIEW)
         .setDataAndType(film, type)
         .setPackage(player.packageName)
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         .apply { if (title != null) putExtra("title", title) }
 }
 
-/** What a page's link to a player comes to. */
-sealed interface PlayerLink {
-    data class Film(val request: PlayerRequest) : PlayerLink
-
-    /** The film's address isn't https. Films never travel unencrypted, so it doesn't open. */
-    data object Unencrypted : PlayerLink
-}
+private fun Uri.isWeb() = (scheme == "http" || scheme == "https") && !host.isNullOrEmpty()
 
 /**
  * Reads an `intent:` link, or gives null when it is anything but a film for one of the players. Only the known
  * parts are taken over, so a link can't name a component, set flags or slip in further extras.
  */
-fun playerLink(link: String): PlayerLink? {
+fun playerRequest(link: String): PlayerRequest? {
     if (!link.startsWith("intent:")) return null
     val asked = try {
         Intent.parseUri(link, Intent.URI_INTENT_SCHEME)
@@ -44,27 +41,17 @@ fun playerLink(link: String): PlayerLink? {
         return null
     }
     val player = Player.entries.find { it.packageName == asked.`package` } ?: return null
-    val film = asked.data ?: return null
+    val film = asked.data?.takeIf { it.isWeb() } ?: return null
     if (asked.action != Intent.ACTION_VIEW) return null
-    if (film.scheme != "https" || film.host.isNullOrEmpty()) return PlayerLink.Unencrypted
-    return PlayerLink.Film(PlayerRequest(player, film, asked.type, asked.getStringExtra("title")))
+    return PlayerRequest(player, film, asked.type, asked.getStringExtra("title"))
 }
 
-/**
- * Whether `address` belongs to the library at `home`, and so may open inside the app: https pages of the same
- * host, and plain http only at the very host and port the user chose.
- */
-fun belongsTo(home: String, address: Uri): Boolean {
-    val library = Uri.parse(home)
-    return when (address.scheme) {
-        "https" -> address.host.equals(library.host, ignoreCase = true)
-        "http" -> library.scheme == "http" && address.host.equals(library.host, ignoreCase = true) &&
-            address.httpPort() == library.httpPort()
-        else -> false
-    }
-}
+/** The link a page may offer, to be asked for another address of the library. */
+const val CHANGE_ADDRESS_LINK = "mediabrowser:change-address"
 
-private fun Uri.httpPort() = if (port == -1) 80 else port
+/** Whether a page belongs to the library at `home`, and so may open inside the app. */
+fun belongsTo(home: String, page: Uri): Boolean =
+    page.isWeb() && page.host.equals(Uri.parse(home).host, ignoreCase = true)
 
 private val ADDRESS = Regex(
     """(?:(https?)://)?([a-z0-9_-]+(?:\.[a-z0-9_-]+)*|\[[0-9a-f:.]+])(?::(\d{1,5}))?(/.*)?""",

@@ -21,8 +21,7 @@
         </intent>
     </queries>
 
-    <!-- Cleartext: pages at home may come over plain http. Pages.kt keeps that to the address the user chose,
-         which can't be named here, and films open over https alone.
+    <!-- Cleartext: a library at home is often served without a certificate.
          Back callback: only the older way of handling Back also tells when the key is held. -->
     <application
         android:allowBackup="false"
@@ -40,7 +39,7 @@
             android:configChanges="colorMode|density|fontScale|fontWeightAdjustment|keyboard|keyboardHidden|layoutDirection|locale|navigation|orientation|screenLayout|screenSize|smallestScreenSize|touchscreen|uiMode"
             android:exported="true"
             android:launchMode="singleTop"
-            android:windowSoftInputMode="adjustResize">
+            android:windowSoftInputMode="stateHidden|adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />

@@ -98,7 +98,7 @@ class MainActivity : Activity(), Pages.Events {
                 setup.hide()
                 if (pages.isOpen) arrange() else openPages(home)
             }
-            setup.isShown || status.visibility == View.VISIBLE || !pages.back() -> moveTaskToBack(true)
+            setup.isShown || !pages.back() -> moveTaskToBack(true)
         }
     }
 
@@ -123,20 +123,7 @@ class MainActivity : Activity(), Pages.Events {
         retries.postDelayed(pages::reload, RETRY_MS)
     }
 
-    override fun playerLinkOpened(link: PlayerLink) = when (link) {
-        is PlayerLink.Film -> openPlayer(link.request)
-        PlayerLink.Unencrypted -> refuseUnencrypted()
-    }
-
-    private fun refuseUnencrypted() {
-        AlertDialog.Builder(this)
-            .setTitle(R.string.unencrypted_title)
-            .setMessage(R.string.unencrypted_text)
-            .setPositiveButton(R.string.close, null)
-            .show()
-    }
-
-    private fun openPlayer(request: PlayerRequest) {
+    override fun openPlayer(request: PlayerRequest) {
         try {
             startActivity(request.intent())
         } catch (_: ActivityNotFoundException) {
@@ -164,7 +151,7 @@ class MainActivity : Activity(), Pages.Events {
             .show()
     }
 
-    private fun changeAddress() {
+    override fun changeAddress() {
         setup.show(address)
         arrange()
     }

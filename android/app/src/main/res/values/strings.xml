@@ -23,9 +23,6 @@
     <string name="leads_elsewhere">%1$s sends its visitors on to %2$s. If that is your library, enter that address instead.</string>
     <string name="page_stopped">The page at %1$s stopped working.</string>
 
-    <string name="unencrypted_title">This film can’t be played securely</string>
-    <string name="unencrypted_text">Films play only over an encrypted connection, and this one’s address doesn’t start with https. Set an https address for films on the server.</string>
-
     <string name="missing_title">%1$s isn’t installed</string>
     <string name="missing_text">This device needs %1$s to play this film. Install it, or choose another player in the library.</string>
     <string name="install">Install %1$s</string>
