@@ -1,0 +1,3 @@
+[build]
+# A share of the machine's threads, so builds leave room for its other work.
+jobs = 3

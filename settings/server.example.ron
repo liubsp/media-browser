@@ -1,0 +1,31 @@
+// Settings of media-browser-server. Start it with `--settings <this file>`, or name the file in the
+// environment variable MEDIA_BROWSER_SETTINGS.
+(
+    // Address and port to listen on. 0.0.0.0 accepts connections from every network the machine is on.
+    listen: "0.0.0.0:8090",
+
+    // The address the players reach this server by, also when a reverse proxy stands in front of it. Every film's
+    // link starts with it, and players remember where a film stopped by its link: changing it loses those places.
+    public_url: "http://media.example:8090",
+
+    // Where the server keeps its own data. Links don't depend on it.
+    data_dir: "/var/lib/media-browser",
+
+    // The folders with films and series. A root's name is part of every link inside it, its path isn't: a folder
+    // may move to another disk under the same name and keep its links.
+    roots: [
+        (name: "Films", path: "/srv/media/films"),
+        (name: "Series", path: "/srv/media/series"),
+    ],
+
+    // HTTPS from certificate files, reloaded when they are renewed. The players refuse self-signed certificates.
+    // `None` serves plain HTTP.
+    tls: None,
+    // tls: Some((certificate: "/etc/media-browser/fullchain.pem", key: "/etc/media-browser/privkey.pem")),
+
+    // How often the folders are scanned for changes.
+    scan_interval_minutes: 15,
+
+    // Key for The Movie Database, for descriptions and artwork. `None` makes no request to any outside host.
+    tmdb_key: None,
+)

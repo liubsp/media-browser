@@ -1,0 +1,67 @@
+//! The permanent link of a film. Players remember where a film stopped by its link, so everything here, down to
+//! which characters are percent-encoded, may never change.
+
+use std::fmt;
+use std::path::{Component, Path};
+use std::str::FromStr;
+
+use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
+use url::Url;
+
+/// Names a file by its root's name and its path inside that root, and nothing else: the same file has the same id
+/// after a restart, a lost database or a move of the whole root.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct MediaId(u64);
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct InvalidMediaId;
+
+impl MediaId {
+    /// `inside` is the file's path relative to its root.
+    pub fn new(root: &str, inside: &Path) -> Self {
+        let mut hasher = blake3::Hasher::new();
+        hasher.update(root.as_bytes());
+        for component in inside.components() {
+            if let Component::Normal(name) = component {
+                hasher.update(b"/").update(name.as_encoded_bytes());
+            }
+        }
+        let mut first = [0; 8];
+        hasher.finalize_xof().fill(&mut first);
+        Self(u64::from_be_bytes(first))
+    }
+}
+
+impl fmt::Display for MediaId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{:016x}", self.0)
+    }
+}
+
+impl FromStr for MediaId {
+    type Err = InvalidMediaId;
+
+    fn from_str(text: &str) -> Result<Self, InvalidMediaId> {
+        let is_digit = |byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f');
+        if text.len() != 16 || !text.bytes().all(is_digit) {
+            return Err(InvalidMediaId);
+        }
+        u64::from_str_radix(text, 16)
+            .map(Self)
+            .map_err(|_| InvalidMediaId)
+    }
+}
+
+/// Everything but the characters RFC 3986 calls unreserved.
+const ENCODED: &AsciiSet = &NON_ALPHANUMERIC
+    .remove(b'-')
+    .remove(b'.')
+    .remove(b'_')
+    .remove(b'~');
+
+/// The link a player opens. The file name at its end only gives the player a title and a format.
+pub fn media_url(public_url: &Url, id: &MediaId, file_name: &str) -> String {
+    let base = public_url.as_str().trim_end_matches('/');
+    let name = utf8_percent_encode(file_name, ENCODED);
+    format!("{base}/media/{id}/{name}")
+}
