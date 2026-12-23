@@ -8,6 +8,10 @@ use crate::patterns as pattern;
 /// change of script, `AKA`, brackets, a slash or a spaced dash sets apart is split, and wrongly at times (`Mission
 /// Impossible - Fallout`), so every name but the first is a suggestion to look up. Empty for a blank title.
 pub fn title_variants(title: &str) -> Vec<String> {
+    split_up(title, &[by_also_known_as, by_brackets, by_signs, by_script])
+}
+
+fn split_up(title: &str, splits: &[fn(&str) -> Vec<&str>]) -> Vec<String> {
     let title = title.trim();
     if title.is_empty() {
         return Vec::new();
@@ -15,7 +19,6 @@ pub fn title_variants(title: &str) -> Vec<String> {
     let mut seen = HashSet::from([title]);
     let mut variants = vec![title.to_owned()];
     let mut names = vec![title];
-    let splits: [fn(&str) -> Vec<&str>; 4] = [by_also_known_as, by_brackets, by_signs, by_script];
     for split in splits {
         names = names.into_iter().flat_map(split).map(trimmed).collect();
         for &name in &names {
@@ -80,6 +83,18 @@ fn by_script(title: &str) -> Vec<&str> {
     }
     names.push(&title[start..]);
     names
+}
+
+/// The title, then the names it surely gives. A dash or a slash may as well stand inside one name, and another series
+/// may be called by half of it: `Coral - Harbour Unit`.
+pub fn given_names(title: &str) -> Vec<String> {
+    split_up(title, &[by_also_known_as, by_brackets, by_script])
+}
+
+/// Whether two names are written in different scripts.
+pub fn differ_in_script(a: &str, b: &str) -> bool {
+    let first = |name: &str| name.chars().find_map(Script::of);
+    matches!((first(a), first(b)), (Some(a), Some(b)) if a != b)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

@@ -12,15 +12,14 @@ mod name;
 mod patterns;
 mod variants;
 
-pub use variants::title_variants;
-
 use std::path::{Component, Path};
 
 use hunch::Property;
 
 use extras::Verdict;
-use name::{Reading, is_related, read, readable, same_title};
+use name::{Reading, is_related, is_title, read, readable};
 use patterns as pattern;
+pub use variants::title_variants;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Recognised {
@@ -63,7 +62,7 @@ pub fn recognise(inside: &Path) -> Recognised {
     };
     match video.recognise() {
         Recognised::Unknown { title } if title.is_empty() => Recognised::Unknown {
-            title: inside.to_string_lossy().into_owned(),
+            title: name::composed(&inside.to_string_lossy()),
         },
         recognised => recognised,
     }
@@ -124,7 +123,22 @@ impl Video<'_> {
         if pattern::CAMERA.is_match(self.stem) {
             return unknown(readable(self.stem));
         }
+        // `Some.Series.S01E02-GRP/grp-ser102.mkv`
+        if let Some((folder, above)) = self.nearest_folder()
+            && pattern::NUMBERED.is_match(folder)
+            && !pattern::NUMBERED.is_match(self.stem)
+            && !pattern::COUNTED.is_match(self.stem)
+        {
+            let folder = Video {
+                folders: above,
+                stem: folder,
+            };
+            return folder.recognise();
+        }
         let hash = pattern::is_hash(self.stem);
+        if !hash && let Some(episode) = self.counted(&own) {
+            return episode;
+        }
         if hash || pattern::GENERIC.is_match(self.stem) {
             return match self.telling_folder() {
                 Some((folder, above)) => Video {
@@ -138,9 +152,7 @@ impl Video<'_> {
         }
 
         let folder_season = self.folder_season();
-        if let Some(episode) = folder_season.and_then(|season| self.counted_in(season)) {
-            episode
-        } else if own.is_episode() || folder_season.is_some() {
+        if own.is_episode() || folder_season.is_some() {
             self.episode(&own, folder_season)
         } else {
             self.film(&own)
@@ -152,22 +164,25 @@ impl Video<'_> {
         if self.stem.chars().all(|c| c.is_ascii_digit()) {
             return self.only_a_number();
         }
-        if own_year.is_none() && self.is_numbered_like_folder() {
-            return unknown(readable(self.stem));
+        if own_year.is_none() {
+            if self.is_numbered_like_folder() {
+                return unknown(readable(self.stem));
+            }
+            if let Some(episode) = self.loose_count() {
+                return episode;
+            }
         }
         if let Some(folder) = self.folder_film() {
-            if own_year.is_some() && own_year != folder.year && folder.sure {
-                return film(self.film_title(own), own_year);
+            if folder.sure && own_year.is_some() {
+                // Its own title and year say what it is, though it may lie in another film's folder.
+                let same = own_year == folder.year && self.stands_for(own, &folder);
+                return if same {
+                    film(folder.title, folder.year)
+                } else {
+                    film(self.film_title(own), own_year)
+                };
             }
-            // "The Quiet Harbour - An Interview" lies beside the film.
-            let subtitled = own.title.contains(" - ") && !folder.title.contains(" - ");
-            let longer =
-                name::after_title(&own.title, &folder.title).is_some_and(|rest| !rest.is_empty());
-            let tells_nothing_else = own_year.is_some()
-                || own.has_release_tag()
-                || is_related(&own.title, &folder.title) && !subtitled && !longer;
-            if name::is_abbreviated(&own.title, &folder.title) || folder.sure && tells_nothing_else
-            {
+            if self.stands_for(own, &folder) {
                 return film(folder.title, folder.year);
             }
             if folder.sure {
@@ -208,6 +223,22 @@ impl Video<'_> {
         film(title, own_year.or_else(year_folder))
     }
 
+    /// Whether the file's name is a short, cut or decorated form of its folder's film. Words that the title lacks say that
+    /// it is something else: "The Quiet Harbour - An Interview" lies beside the film.
+    fn stands_for(&self, own: &Reading, folder: &folders::FolderFilm) -> bool {
+        let name = readable(self.stem);
+        let cryptic = pattern::GROUP_START.replace(&name, "");
+        name::is_abbreviated(&own.title, &folder.title, folder.year)
+            || name::is_abbreviated(&name, &folder.title, folder.year)
+            || folder.sure
+                && (is_title(&own.title, &folder.title)
+                    || is_related(&own.title, &folder.title)
+                        && name::holds_words(&folder.title, &own.title)
+                    || !self.stem.contains(' ') && is_title(&cryptic, &folder.title)
+                    || own.has_release_tag() && own.has(Property::Language)
+                    || name::ends_in_title(&name, &folder.title))
+    }
+
     /// The film's title in its own name, with the words hunch leaves out of it.
     fn film_title(&self, own: &Reading) -> String {
         let bracket = pattern::BRACKETED_YEAR
@@ -230,6 +261,11 @@ impl Video<'_> {
         };
         let lacks_mark = marks(&own.title) < marks(&name);
         let title = pattern::PADDED_COUNT.replace(&own.title, "");
+        let part = |name: &str| {
+            let found = pattern::PART.captures(name)?;
+            let number = found.get(2).or(found.get(3))?;
+            Some(format!("{} {}", &found[1], number.as_str()))
+        };
         // `Saga - Episode IV - A New Tide`: hunch takes only the first part.
         let subtitled = own.has(Property::AlternativeTitle)
             && name
@@ -245,31 +281,42 @@ impl Video<'_> {
             return name;
         }
         // Without a year, hunch keeps the part out of the title; but a second part is another film.
-        match pattern::PART.find(&name) {
+        let behind_year = bracket.and_then(|year| part(&readable(&self.stem[year.end()..])));
+        match part(&name).or(behind_year) {
             Some(part) if own.has(Property::Part) && !name::has_word(&title, "part") => {
-                format!("{title} {}", part.as_str())
+                format!("{title} {part}")
             }
             _ => title.into_owned(),
         }
     }
 
-    /// `300.mkv` is a film, `07.mkv` one of several files, and `300.mkv` in a folder with a name could be either.
+    /// `300.mkv` is a film, `07.mkv` one of several files, and `1917.mkv` in a folder with a name could be either.
     fn only_a_number(&self) -> Recognised {
         let on_a_shelf = self.folders.last().is_none_or(|f| pattern::is_shelf(f));
-        if on_a_shelf && matches!(self.stem.len(), 3 | 4) && !self.stem.starts_with('0') {
+        if on_a_shelf && self.stem.len() < 5 && !self.stem.starts_with('0') {
             film(self.stem.to_owned(), None)
         } else {
             unknown(self.under_folder())
         }
     }
 
-    /// The name to show for a file that isn't known: behind its folders where it starts with nothing but a number.
+    /// The name to show for a file that isn't known: behind its folders where it starts with nothing but a number, or
+    /// doesn't name the film or series it lies with.
     fn shown(&self) -> String {
-        if self.stem.starts_with(|c: char| c.is_ascii_digit())
+        let name = readable(self.stem);
+        let number_first = self.stem.starts_with(|c: char| c.is_ascii_digit())
             || pattern::NUMBERED
                 .find(self.stem)
-                .is_some_and(|found| found.start() == 0)
-        {
+                .is_some_and(|found| found.start() == 0);
+        let work = if self.folder_season().is_some() {
+            self.folder_series().map(|series| series.title)
+        } else {
+            self.folder_film()
+                .filter(|film| film.sure)
+                .map(|film| film.title)
+        };
+        let unnamed = work.is_some_and(|title| !is_related(&name, &title));
+        if number_first || unnamed && !pattern::YEAR_END.is_match(&name) {
             self.under_folder()
         } else {
             readable(self.stem)
@@ -279,11 +326,15 @@ impl Video<'_> {
 
 /// Whether a name is just the title of its folder's film, perhaps with the year.
 fn is_named_like(name: &str, folder: &folders::FolderFilm, own: &Reading) -> bool {
-    let years_agree = folder.year.is_none_or(|year| own.year() == Some(year));
-    same_title(name, &folder.title)
-        || years_agree
-            && name::after_title(name, &folder.title)
-                .is_some_and(|rest| pattern::YEAR.is_match(rest.trim_end_matches([')', ']'])))
+    let is_its_year = |rest: &str| {
+        let year = rest.trim_end_matches([')', ']']);
+        // hunch finds no year in `9.11.2001.2012`, a date with the film's year behind it.
+        pattern::YEAR.is_match(year)
+            && folder
+                .year
+                .is_none_or(|known| own.year() == Some(known) || year.parse() == Ok(known))
+    };
+    is_title(name, &folder.title) || name::after_title(name, &folder.title).is_some_and(is_its_year)
 }
 
 fn film(title: String, year: Option<u16>) -> Recognised {

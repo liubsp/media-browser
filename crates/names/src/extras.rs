@@ -2,8 +2,10 @@
 
 use hunch::Property;
 
-use crate::folders::{film_in, title_of};
-use crate::name::{Reading, after_title, has_word, readable, same_title, season_folder};
+use crate::folders::film_in;
+use crate::name::{
+    Reading, after_title, ends_in_title, has_word, is_title, readable, same_title, season_folder,
+};
 use crate::{Video, patterns as pattern};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -29,7 +31,10 @@ impl Video<'_> {
                 continue;
             }
             let above = &self.folders[..at];
-            let parent = above.last().filter(|parent| !pattern::is_shelf(parent));
+            let parent = above
+                .iter()
+                .rfind(|parent| !pattern::is_quality(parent))
+                .filter(|parent| !pattern::is_shelf(parent));
             let of_a_work = parent.is_some_and(|parent| {
                 pattern::NUMBERED.is_match(parent) || film_in(parent).is_some_and(|film| film.sure)
             }) || above.iter().any(|folder| season_folder(folder).is_some());
@@ -55,6 +60,13 @@ impl Video<'_> {
                 None if bonus && !samples && on_its_own => {}
                 _ if bonus => return Verdict::Bonus,
                 _ if on_its_own => {}
+                Some(_)
+                    if pattern::MARK
+                        .captures(self.stem)
+                        .is_some_and(|found| found.name("rest").is_none()) =>
+                {
+                    return Verdict::Bonus;
+                }
                 _ => verdict = Verdict::Doubt,
             }
         }
@@ -63,14 +75,17 @@ impl Video<'_> {
 
     /// What the file's own name says, for a file that doesn't bear the title of its folder's film.
     pub fn by_name(&self, own: &Reading) -> Verdict {
-        if pattern::ADVERT.is_match(self.stem) || pattern::SAMPLE_START.is_match(self.stem) {
+        if pattern::ADVERT.is_match(self.stem)
+            || pattern::SAMPLE_START.is_match(self.stem)
+            || pattern::SAMPLE_OF_GROUP.is_match(self.stem)
+        {
             return Verdict::Bonus;
         }
         let name = readable(self.stem);
         let season = self.folder_season().is_some();
         let folder = Beside {
             title: if season {
-                self.series_folder().and_then(title_of)
+                self.folder_series().map(|series| series.title)
             } else {
                 self.folder_title()
             }
@@ -81,8 +96,11 @@ impl Video<'_> {
                 .filter(|film| film.sure)
                 .map(|film| film.year),
         };
-        let numbered =
-            pattern::NUMBERED.is_match(self.stem) || season && pattern::COUNTED.is_match(self.stem);
+        let numbered = pattern::NUMBERED.is_match(self.stem)
+            || pattern::COUNTED.is_match(self.stem)
+                && (season
+                    || folder.sure_year.is_none()
+                        && pattern::STARTS_WITH_COUNT.is_match(self.stem));
 
         // hunch's title is no help: it lacks some of these words.
         let undated = pattern::YEAR_END.replace(&name, "");
@@ -107,7 +125,7 @@ impl Video<'_> {
             }
         }
         if !numbered && let Some(start) = pattern::MARK_START.captures(self.stem) {
-            if same_title(&start["rest"], &folder.title) {
+            if is_title(&start["rest"], &folder.title) {
                 return Verdict::Bonus;
             }
             if &start["separator"] == "-" {
@@ -155,12 +173,16 @@ impl Beside {
     /// Whether the file is named like `Film-trailer`. Other words than that could be a title's, as in
     /// `the-last-interview`, unless there is something for them to belong to.
     fn has_tight_mark(&self, stem: &str, numbered: bool) -> bool {
+        let of_title = |word: &str| has_word(&self.title, word) && ends_in_title(stem, &self.title);
         pattern::TIGHT_MARK.captures(stem).is_some_and(|found| {
+            if of_title(&found["word"]) {
+                return false;
+            }
             self.season
                 || self.sure_year.is_some()
                 || numbered
                 || has_word("sample trailer", &found["word"])
-                || same_title(&found["rest"], &self.title)
+                || is_title(&found["rest"], &self.title)
         })
     }
 
@@ -206,7 +228,7 @@ impl Beside {
             || separator.contains(['(', '['])
             || pattern::YEAR_OR_TAG_END.is_match(rest)
             || pattern::PHRASE_END.is_match(rest) && has_word("trailer", word)
-            || self.holds(own)
+            || self.holds(own) && own.year().is_none() && pattern::CLEAR_MARK.is_match(word)
         {
             return Verdict::Bonus;
         }

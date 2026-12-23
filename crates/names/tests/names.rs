@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 use media_browser_names::{Recognised, recognise, title_variants};
 use proptest::prelude::*;
 use serde::Deserialize;
+use unicode_normalization::UnicodeNormalization;
 
 #[derive(Deserialize)]
 enum Expected {
@@ -157,7 +158,7 @@ proptest! {
         let path = pieces.concat() + ".mkv";
         let title = match recognise(Path::new(&path)) {
             Recognised::Film { title, .. } | Recognised::Unknown { title } => {
-                let known = path.to_lowercase();
+                let known: String = path.nfc().collect::<String>().to_lowercase();
                 for word in words(&title) {
                     prop_assert!(known.contains(&*word), "{word:?} of {title:?} isn't in {path:?}");
                 }
