@@ -1,4 +1,4 @@
-# tv-media-browser
+# media-browser
 
 A private media library: browse films and series kept as plain files on your own server, from a phone, a tablet, a
 computer or a TV with its remote, and stream them to VLC or Just Player on that device.
