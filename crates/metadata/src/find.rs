@@ -16,6 +16,8 @@ const FAR_BETTER_KNOWN: u32 = 20;
 const KNOWN: u32 = 100;
 /// How many entries are looked at closely for one film or series.
 const MAX_PAGES: usize = 8;
+/// How many of them, after one search, whose known titles don't fit. The search may have found them by another title.
+const MAX_DOUBTFUL: usize = 3;
 /// How many seasons are fetched at once.
 const SEASONS_AT_ONCE: usize = 10;
 
@@ -73,6 +75,12 @@ struct Seen {
     /// The entry's own page, once fetched.
     entry: Option<Entry>,
     is_gone: bool,
+}
+
+impl Seen {
+    fn is_doubtful(&self) -> bool {
+        self.score.evidence[0].points <= 0
+    }
 }
 
 enum Verdict {
@@ -137,6 +145,7 @@ impl<P: Provider> Hunt<'_, P> {
     /// Fetches the pages of those entries that may win or stand in the way of the best one. Only a page tells the other
     /// titles, the length and the episodes.
     async fn look_closer(&mut self) -> Result<(), ProviderError> {
+        let mut doubtful = 0;
         while self.pages < MAX_PAGES {
             let best = self
                 .seen
@@ -150,11 +159,13 @@ impl<P: Provider> Hunt<'_, P> {
                 .iter()
                 .enumerate()
                 .filter(|(_, seen)| seen.entry.is_none() && !seen.is_gone)
+                .filter(|(_, seen)| doubtful < MAX_DOUBTFUL || !seen.is_doubtful())
                 .map(|(at, seen)| (self.promise(seen), at))
                 .filter(|(promise, _)| *promise > best.max(ENOUGH) - CLEARLY)
                 .max_by_key(|(promise, at)| (*promise, std::cmp::Reverse(*at)));
             let Some((_, at)) = next else { break };
             self.pages += 1;
+            doubtful += usize::from(self.seen[at].is_doubtful());
             match self.page(self.seen[at].candidate.id).await? {
                 Some(entry) => {
                     self.seen[at].candidate = entry.candidate();

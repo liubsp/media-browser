@@ -178,7 +178,7 @@ fn refused(status: StatusCode, headers: &HeaderMap) -> ProviderError {
     let (kind, reason) = match status.as_u16() {
         401 | 403 => (ErrorKind::KeyRefused, "TMDB refuses the key"),
         429 => (ErrorKind::Unavailable, "TMDB is asked too often"),
-        408 | 300..400 | 500.. => (ErrorKind::Unavailable, "TMDB fails"),
+        408 | 300..=399 | 500.. => (ErrorKind::Unavailable, "TMDB fails"),
         _ => (ErrorKind::Rejected, "TMDB refuses the request"),
     };
     ProviderError {

@@ -1,6 +1,6 @@
 //! The searches that may lead to an entry, likeliest first.
 
-use crate::clean::{self, Name, is_shelf};
+use crate::clean::{self, Name, is_shelf, split_humps};
 use crate::text::words;
 use crate::{Clues, EntryKind, Kind, Query};
 
@@ -90,38 +90,47 @@ fn shorter(text: &str) -> Vec<String> {
         .collect()
 }
 
-/// The title as it may be spelled at the provider: `IV` or `Four` for `4`, `ü` for `ue`, and Cyrillic for a transcribed Russian
-/// title.
+/// The title as it may be spelled at the provider: `Star Wars` for `StarWars`, `IV` or `Four` for `4`, `ü` for `ue`, and
+/// Cyrillic for a transcribed Russian title.
 fn other_spellings(text: &str) -> Vec<String> {
-    let mut spellings = Vec::new();
-    for spelled in [ROMAN, ENGLISH] {
-        let spelled: Vec<&str> = text
-            .split_whitespace()
-            .enumerate()
-            .map(|(at, word)| {
-                let number: usize = word.trim_start_matches('0').parse().unwrap_or(0);
-                // The first number is 2: a first film has none.
-                let index = number.checked_sub(2).filter(|_| at > 0);
-                index
-                    .and_then(|at| spelled.get(at).copied())
-                    .unwrap_or(word)
-            })
-            .collect();
-        spellings.push(spelled.join(" "));
-    }
-    if text.is_ascii() {
-        let lower = text.to_lowercase();
-        spellings.push(
-            lower
-                .replace("ae", "ä")
-                .replace("oe", "ö")
-                .replace("ue", "ü"),
-        );
-        if !NOT_RUSSIAN.iter().any(|letters| lower.contains(letters)) {
-            spellings.push(cyrillic(&lower));
-        }
+    let apart = split_humps(text);
+    let umlauts = with_umlauts(text);
+    let mut spellings = vec![
+        with_numbers(text, &ROMAN),
+        with_numbers(text, &ENGLISH),
+        apart,
+        with_numbers(&umlauts, &ROMAN),
+        umlauts,
+    ];
+    let lower = text.to_lowercase();
+    if text.is_ascii() && !NOT_RUSSIAN.iter().any(|letters| lower.contains(letters)) {
+        spellings.push(cyrillic(&lower));
     }
     spellings
+}
+
+fn with_umlauts(text: &str) -> String {
+    let pairs = [
+        ("ae", "ä"),
+        ("oe", "ö"),
+        ("ue", "ü"),
+        ("Ae", "Ä"),
+        ("Oe", "Ö"),
+        ("Ue", "Ü"),
+    ];
+    pairs
+        .into_iter()
+        .fold(text.to_owned(), |text, (from, to)| text.replace(from, to))
+}
+
+/// The title with its numbers from 2 written as in `names`. A first film has none, and a title may begin with one.
+fn with_numbers(text: &str, names: &[&str]) -> String {
+    let spelled = text.split_whitespace().enumerate().map(|(at, word)| {
+        let number: usize = word.trim_start_matches('0').parse().unwrap_or(0);
+        let index = number.checked_sub(2).filter(|_| at > 0);
+        index.and_then(|at| names.get(at).copied()).unwrap_or(word)
+    });
+    spelled.collect::<Vec<_>>().join(" ")
 }
 
 const ROMAN: [&str; 11] = [

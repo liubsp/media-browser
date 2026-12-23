@@ -25,6 +25,9 @@ struct Row {
     is: String,
     #[serde(default)]
     at: u16,
+    /// Nothing tells the right entry from another, if that is all the provider has.
+    #[serde(default)]
+    namesake: bool,
 }
 
 fn film() -> Kind {
@@ -60,7 +63,10 @@ struct Tally {
 impl Tally {
     async fn of(rows: &[Row], right_is_missing: bool) -> Self {
         let mut tally = Self::default();
-        for row in rows {
+        for row in rows
+            .iter()
+            .filter(|row| !(row.namesake && right_is_missing))
+        {
             let (world, expected) = match row.right() {
                 Some((title, year)) if right_is_missing => {
                     (World::full().without(title, year), None)

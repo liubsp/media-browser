@@ -257,10 +257,15 @@ fn spaced(title: &str) -> String {
         }
     }
     if !title.contains(char::is_whitespace) {
-        title = HUMP.replace_all(&title, "$1 $2").into_owned();
+        title = split_humps(&title);
     }
     let title = YEAR_ATTACHED.replace_all(&title, "$1 $2");
     NUMBER_ATTACHED.replace_all(&title, "$1 $2").into_owned()
+}
+
+/// `Star Wars` for `StarWars`.
+pub(crate) fn split_humps(text: &str) -> String {
+    HUMP.replace_all(text, "$1 $2").into_owned()
 }
 
 /// Single spaces, and no signs left over at the ends.

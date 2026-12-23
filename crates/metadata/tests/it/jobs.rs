@@ -234,6 +234,15 @@ async fn a_deleted_file_ends_its_job() {
 }
 
 #[tokio::test]
+async fn an_outcome_that_cannot_be_kept_is_found_again() {
+    let library = Library::new(harbours).await;
+    library.jobs.refuse(5);
+    library.add(find_film("Harbour 7"));
+    library.clock.advance(HOUR).await;
+    assert_eq!(library.jobs.found().len(), 1);
+}
+
+#[tokio::test]
 async fn no_match_is_tried_again_ever_more_rarely_and_at_once_under_a_new_name() {
     let library = Library::new(harbours).await;
     let id = library.add(find_film("Hrbr 7"));

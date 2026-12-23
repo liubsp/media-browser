@@ -1,7 +1,6 @@
 //! Simulated time and a store of jobs in memory, for tests in which weeks pass.
 
 use std::collections::BTreeMap;
-use std::convert::Infallible;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
@@ -96,6 +95,8 @@ struct Kept {
     jobs: BTreeMap<JobId, Job>,
     last: JobId,
     outcomes: Vec<(JobId, Outcome)>,
+    /// How many outcomes can't be kept from now on.
+    refusals: usize,
 }
 
 /// Keeps the jobs, each written and read back as a database would, and what became of them.
@@ -119,6 +120,11 @@ impl Jobs {
         self.0.lock().unwrap().jobs.values().cloned().collect()
     }
 
+    /// Lets the next outcomes get lost, as on a full disk.
+    pub fn refuse(&self, outcomes: usize) {
+        self.0.lock().unwrap().refusals = outcomes;
+    }
+
     /// What was found so far, by job.
     pub fn found(&self) -> Vec<(JobId, String)> {
         let kept = self.0.lock().unwrap();
@@ -138,7 +144,7 @@ impl Jobs {
 }
 
 impl JobStore for Jobs {
-    type Error = Infallible;
+    type Error = String;
 
     async fn due(
         &self,
@@ -146,7 +152,7 @@ impl JobStore for Jobs {
         now: SystemTime,
         running: &[JobId],
         limit: usize,
-    ) -> Result<Vec<Job>, Infallible> {
+    ) -> Result<Vec<Job>, String> {
         let kept = self.0.lock().unwrap();
         let mut due: Vec<&Job> = kept.jobs.values().collect();
         due.retain(|job| {
@@ -166,14 +172,18 @@ impl JobStore for Jobs {
         Ok(due.into_iter().take(limit).cloned().collect())
     }
 
-    async fn next_due(&self, source: Source) -> Result<Option<SystemTime>, Infallible> {
+    async fn next_due(&self, source: Source) -> Result<Option<SystemTime>, String> {
         let kept = self.0.lock().unwrap();
         let of_source = kept.jobs.values().filter(|job| job.work.source() == source);
         Ok(of_source.map(|job| job.due).min())
     }
 
-    async fn settle(&self, id: JobId, settled: Settled) -> Result<(), Infallible> {
+    async fn settle(&self, id: JobId, settled: Settled) -> Result<(), String> {
         let mut kept = self.0.lock().unwrap();
+        if kept.refusals > 0 {
+            kept.refusals -= 1;
+            return Err("the disk is full".to_owned());
+        }
         let Some(mut job) = kept.jobs.get(&id).cloned() else {
             return Ok(());
         };

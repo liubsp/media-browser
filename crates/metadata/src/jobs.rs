@@ -341,7 +341,8 @@ impl<S: JobStore, P: Provider + 'static, C: Clock + Clone> Run<'_, S, P, C> {
     }
 
     async fn next_due(&self) -> Result<SystemTime, S::Error> {
-        let mut next = self.shared.clock.now() + LOOK_AGAIN;
+        let now = self.shared.clock.now();
+        let mut next = now + LOOK_AGAIN;
         for (source, gate) in [
             (Source::Entries, &self.entries),
             (Source::Pictures, &self.pictures),
@@ -350,7 +351,8 @@ impl<S: JobStore, P: Provider + 'static, C: Clock + Clone> Run<'_, S, P, C> {
                 next = next.min(gate.closed_until.map_or(due, |until| until.max(due)));
             }
         }
-        Ok(next)
+        // Never at once, or a store that names a job here but not as due would keep the machine busy.
+        Ok(next.max(now + Duration::from_millis(100)))
     }
 
     async fn settle(&mut self, ended: Result<(TaskId, Answer), JoinError>) -> Result<(), S::Error> {
