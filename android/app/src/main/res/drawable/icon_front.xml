@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A shelf of tiles, the chosen one larger and ready to play. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#5B6374"
+        android:pathData="M27,40h10a3,3 0 0 1 3,3v22a3,3 0 0 1 -3,3h-10a3,3 0 0 1 -3,-3v-22a3,3 0 0 1 3,-3z" />
+    <path
+        android:fillColor="#5B6374"
+        android:pathData="M71,40h10a3,3 0 0 1 3,3v22a3,3 0 0 1 -3,3h-10a3,3 0 0 1 -3,-3v-22a3,3 0 0 1 3,-3z" />
+    <path
+        android:fillColor="#FFB84D"
+        android:fillType="evenOdd"
+        android:pathData="M42,32h24a4,4 0 0 1 4,4v36a4,4 0 0 1 -4,4h-24a4,4 0 0 1 -4,-4v-36a4,4 0 0 1 4,-4zM49,45v18l14,-9z" />
+</vector>

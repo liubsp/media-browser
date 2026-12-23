@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:icon="@mipmap/icon"
+        android:shortcutId="address"
+        android:shortcutShortLabel="@string/change_address">
+        <intent
+            android:action="io.github.mediabrowser.CHANGE_ADDRESS"
+            android:targetClass="io.github.mediabrowser.MainActivity"
+            android:targetPackage="io.github.mediabrowser" />
+    </shortcut>
+</shortcuts>

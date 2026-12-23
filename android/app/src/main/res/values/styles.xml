@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="background">#101216</color>
+    <color name="panel">#262A33</color>
+    <color name="text">#F2F3F5</color>
+    <color name="text_soft">#B4BAC6</color>
+    <color name="accent">#FFB84D</color>
+
+    <style name="App" parent="android:Theme.Material.NoActionBar">
+        <item name="android:colorAccent">@color/accent</item>
+        <item name="android:colorPrimaryDark">@color/background</item>
+        <item name="android:navigationBarColor">@color/background</item>
+        <item name="android:windowBackground">@color/background</item>
+    </style>
+
+    <style name="Title">
+        <item name="android:textColor">@color/text</item>
+        <item name="android:textSize">28sp</item>
+    </style>
+
+    <style name="Text">
+        <item name="android:lineSpacingMultiplier">1.15</item>
+        <item name="android:textColor">@color/text_soft</item>
+        <item name="android:textSize">16sp</item>
+    </style>
+
+    <style name="Action">
+        <item name="android:background">@drawable/action</item>
+        <item name="android:focusable">true</item>
+        <item name="android:gravity">center_vertical</item>
+        <item name="android:minHeight">52dp</item>
+        <item name="android:paddingHorizontal">20dp</item>
+        <item name="android:paddingVertical">8dp</item>
+        <item name="android:stateListAnimator">@null</item>
+        <item name="android:textAllCaps">false</item>
+        <item name="android:textColor">@color/action_text</item>
+        <item name="android:textSize">18sp</item>
+    </style>
+</resources>

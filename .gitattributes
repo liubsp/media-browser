@@ -1,3 +1,6 @@
 * text=auto size-limit=800
 Cargo.lock -size-limit
 LICENSE -size-limit
+/android/gradlew -size-limit
+*.jar binary
+*.png binary

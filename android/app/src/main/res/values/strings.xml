@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Media Browser</string>
+
+    <string name="setup_title">Where is your library?</string>
+    <string name="setup_searching">Looking on your home network…</string>
+    <string name="setup_found">Found on your home network:</string>
+    <string name="setup_library">%1$s\n%2$s</string>
+    <string name="setup_type">Or type the address of the computer that runs it:</string>
+    <string name="setup_hint">192.168.1.20:8080</string>
+    <string name="setup_connect">Connect</string>
+    <string name="setup_invalid">This isn’t a complete address. It looks like 192.168.1.20:8080 or https://media.example.</string>
+    <string name="setup_later">To change it later, hold Back on the remote, or hold the app’s icon on a phone.</string>
+
+    <string name="connecting">Connecting…</string>
+    <string name="unreachable">Can’t reach your library</string>
+    <string name="retrying">Trying again by itself every few seconds.</string>
+    <string name="try_again">Try again</string>
+    <string name="change_address">Change address</string>
+    <string name="no_answer">No answer from %1$s. Check that the computer there is on, and that this device is on the same network.</string>
+    <string name="unknown_name">Nothing named %1$s was found. Check the address, and that this device is on the same network.</string>
+    <string name="not_trusted">%1$s has a certificate this device doesn’t trust.</string>
+    <string name="leads_elsewhere">%1$s sends its visitors on to %2$s. If that is your library, enter that address instead.</string>
+    <string name="page_stopped">The page at %1$s stopped working.</string>
+
+    <string name="unencrypted_title">This film can’t be played securely</string>
+    <string name="unencrypted_text">Films play only over an encrypted connection, and this one’s address doesn’t start with https. Set an https address for films on the server.</string>
+
+    <string name="missing_title">%1$s isn’t installed</string>
+    <string name="missing_text">This device needs %1$s to play this film. Install it, or choose another player in the library.</string>
+    <string name="install">Install %1$s</string>
+    <string name="open_in">Open in %1$s</string>
+    <string name="close">Close</string>
+</resources>
