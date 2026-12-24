@@ -656,4 +656,20 @@
     ("Amber (1995)/Amber - Episode 3 - Low Tide.mkv", Episode("Amber", 1995, 1, [3], Some("Low Tide"))),
     ("Dark Tide/2017/S01E01.mkv", Episode("Dark Tide", None, 1, [1], None)),
     ("2012/Season 1/2012.S01E01.mkv", Episode("2012", None, 1, [1], None)),
+    // The year behind a word that has its number before it is the release's, in whatever order the words stand
+    ("Коралл.2.сезон.05.серия.2020.WEB-DL.1080p.mkv", Episode("Коралл", None, 2, [5], None)),
+    ("Коралл.05.серия.2.сезон.2020.WEB-DL.1080p.mkv", Episode("Коралл", None, 2, [5], None)),
+    ("Коралл 2 сезон 2020/05.mkv", Episode("Коралл", 2020, 2, [5], None)),
+    ("Coral 2. Staffel 05. Folge 2020.mkv", Episode("Coral", None, 2, [5], None)),
+    ("Coral.2.sezon.5.bölüm.2020.1080p.mkv", Episode("Coral", None, 2, [5], None)),
+    ("Coral 2 sezon 5 odcinek 2020.mkv", Episode("Coral", None, 2, [5], None)),
+    ("Coral Episode 5 Season 2 2020.mkv", Episode("Coral", None, 2, [5], None)),
+    ("Coral Season 2020/05.mkv", Episode("Coral", 2020, 2020, [5], None)),
+    // Signs between a season's and an episode's mark
+    ("coral_s03_e12.avi", Episode("coral", None, 3, [12], None)),
+    ("Coral.s03.e12.avi", Episode("Coral", None, 3, [12], None)),
+    ("Coral s03 - e12.avi", Episode("Coral", None, 3, [12], None)),
+    // Before the year such a word may end the title: only the film's folder tells a trailer from a film
+    ("The Red Trailer (2014).mkv", Film("The Red Trailer", 2014)),
+    ("Coral Tide (2014)/Coral_Tide_trailer_2014.mp4", Extra),
 ]

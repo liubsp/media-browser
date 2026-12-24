@@ -53,7 +53,7 @@ pub fn marks(name: &str) -> Vec<Mark> {
 }
 
 /// The word with the number beside it. `2 сезон 05 серия`: a number between two words belongs to the second, if the
-/// first has another one.
+/// first has another one. A year behind the word is the release's: `05 серия 2020`.
 fn mark_at(name: &str, free: usize, word: Range<usize>, kind: Kind) -> Option<Mark> {
     let text = &name[word.clone()];
     let mark = |at: Range<usize>, digits: &str| {
@@ -89,12 +89,17 @@ fn mark_at(name: &str, free: usize, word: Range<usize>, kind: Kind) -> Option<Ma
     });
     match (before, after) {
         (Some((before, ordinal)), Some(after)) => {
+            let year = (1900..2100).contains(&after.number);
             let rest = name[after.at.end..].trim_start_matches([' ', '.', '_', '-']);
             let next = pattern::COUNTING_WORD.find(rest);
             let taken = next.is_some_and(|word| word.start() == 0);
             // The full stop in `Coral 3. Folge 5` may be a sentence's.
             let ordinal = ordinal.is_some_and(|sign| !sign.starts_with('.'));
-            Some(if ordinal || taken { before } else { after })
+            Some(if ordinal || taken || year {
+                before
+            } else {
+                after
+            })
         }
         (before, after) => before.map(|(mark, _)| mark).or(after),
     }

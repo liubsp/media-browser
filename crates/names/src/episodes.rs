@@ -3,7 +3,7 @@
 use hunch::Property;
 
 use crate::folders::{is_same_series, title_of, without_country};
-use crate::marks::{Kind, is_numbered, marks, numbered};
+use crate::marks::{Kind, is_numbered, marks, numbered, season_in};
 use crate::name::{Reading, after_title, country_in, episode_title, read, readable, same_title};
 use crate::{Recognised, Video, film, patterns as pattern, unknown};
 
@@ -78,7 +78,15 @@ impl Video<'_> {
         }
 
         let title = own.found.first(Property::EpisodeTitle);
-        let title = at.map_or(title.unwrap_or_default(), |at| &self.stem[at.end..]);
+        let title = at.map_or(title.unwrap_or_default(), |at| {
+            let behind = &self.stem[at.end..];
+            // `5 серия 2 сезон`
+            let season = marks(behind).into_iter().next().filter(|mark| {
+                mark.kind == Kind::Season
+                    && !behind[..mark.at.start].contains(char::is_alphanumeric)
+            });
+            &behind[season.map_or(0, |mark| mark.at.end)..]
+        });
         let title = episode_title(title, !self.stem.contains(' '));
         let Some((series, year)) = self.series(own, before, numbered.is_some()) else {
             return unknown(self.under_folder());
@@ -219,6 +227,8 @@ impl Video<'_> {
         let before = self.stem[..at].trim_end_matches([' ', '.', '_', '(', '[', '-']);
         let of_film = match numbered(before) {
             // `Saga Episode 4 New Tide (1977)`, `Episode 50 (2011)`
+            // but not `Series 5 серия 2 сезон 2020`
+            Some((_, true)) if season_in(before, false).is_some() => false,
             Some((at, true)) => at.end < before.len() || at.start == 0,
             Some((at, false)) => at == (0..before.len()),
             None => read(before).has(Property::Episode),
