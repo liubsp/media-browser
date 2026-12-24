@@ -1,8 +1,7 @@
 //! What the folders above a video say about it.
 
-use hunch::Property;
-
-use crate::name::{after_title, country_in, is_title, read, readable, season_folder};
+use crate::marks::is_numbered;
+use crate::name::{after_title, country_in, film_name, is_title, read, readable, season_folder};
 use crate::{Recognised, Video, patterns as pattern};
 
 /// A film as its folder names it.
@@ -15,7 +14,7 @@ pub struct FolderFilm {
 
 /// The film a folder's own name gives.
 pub fn film_in(folder: &str) -> Option<FolderFilm> {
-    if pattern::is_shelf(folder) || pattern::COLLECTION.is_match(folder) {
+    if pattern::is_shelf(folder) {
         return None;
     }
     let alone = Video {
@@ -26,27 +25,22 @@ pub fn film_in(folder: &str) -> Option<FolderFilm> {
     let dated = pattern::BRACKETED_YEAR
         .find_iter(folder)
         .last()
-        .filter(|year| year.start() > 0)
-        .filter(|_| !pattern::NUMBERED.is_match(folder) && !pattern::SHORT_SEASON.is_match(folder));
-    let film = match dated {
-        Some(year) => Recognised::Film {
-            title: alone.film_title(&read(folder)),
-            year: year
-                .as_str()
-                .trim_matches(['(', ')', '[', ']'])
-                .parse()
-                .ok(),
-        },
-        None => alone.recognise(),
+        .is_some_and(|year| year.start() > 0 && !is_numbered(folder));
+    let (title, year) = if dated {
+        film_name(folder, read(folder).year)
+    } else if let Recognised::Film { title, year } = alone.recognise() {
+        (title, year)
+    } else {
+        return None;
     };
-    match film {
-        Recognised::Film { title, year } => Some(FolderFilm {
-            title,
-            year,
-            sure: pattern::BRACKETED_YEAR.is_match(folder) || read(folder).has_release_tag(),
-        }),
-        _ => None,
-    }
+    // `The Collection (2012)` may be a film, or hold several.
+    let several = pattern::COLLECTION.is_match(folder);
+    (!several || year.is_some()).then(|| FolderFilm {
+        title,
+        year,
+        sure: !several
+            && (pattern::BRACKETED_YEAR.is_match(folder) || pattern::TAG.is_match(folder)),
+    })
 }
 
 /// A series as its folders name it.
@@ -64,30 +58,30 @@ struct SeasonPlace {
 }
 
 impl Video<'_> {
-    /// The nearest folder that isn't just one disc or one quality of a film, with the folders above it.
-    pub fn nearest_folder(&self) -> Option<(&str, &[String])> {
-        let at = self
-            .folders
-            .iter()
-            .rposition(|folder| !is_part_of_work(folder))?;
-        Some((&self.folders[at], &self.folders[..at]))
+    /// The nearest folder that isn't just one disc or one quality of a film, below the folders above it.
+    pub fn nearest_folder(&self) -> Option<Video<'_>> {
+        let whole = |folder: &String| !is_part_of_work(folder);
+        let at = self.folders.iter().rposition(whole)?;
+        Some(Video {
+            folders: &self.folders[..at],
+            stem: &self.folders[at],
+        })
     }
 
     pub fn folder_film(&self) -> Option<FolderFilm> {
-        film_in(self.nearest_folder()?.0)
+        film_in(self.nearest_folder()?.stem)
     }
 
     /// The nearest folder, if its own name says which film or episode it holds.
-    pub fn telling_folder(&self) -> Option<(&str, &[String])> {
-        let (folder, above) = self.nearest_folder()?;
-        (pattern::NUMBERED.is_match(folder) || film_in(folder).is_some_and(|film| film.sure))
-            .then_some((folder, above))
+    pub fn telling_folder(&self) -> Option<Video<'_>> {
+        self.nearest_folder().filter(|folder| {
+            is_numbered(folder.stem) || film_in(folder.stem).is_some_and(|film| film.sure)
+        })
     }
 
     /// The title of the nearest folder, unless it is only a shelf.
     pub fn folder_title(&self) -> Option<String> {
-        let (folder, _) = self.nearest_folder()?;
-        title_of(folder)
+        title_of(self.nearest_folder()?.stem)
     }
 
     /// The season the folders give, the nearest first: `Series S01-S03/Season 2` is season 2.
@@ -96,61 +90,60 @@ impl Video<'_> {
     }
 
     fn season_place(&self) -> Option<SeasonPlace> {
-        (0..self.folders.len())
-            .rev()
-            .find_map(|at| self.season_at(at))
+        let mut places = (0..self.folders.len()).rev();
+        places.find_map(|at| self.season_at(at))
     }
 
     fn season_at(&self, at: usize) -> Option<SeasonPlace> {
         let folder = &self.folders[at];
-        let place = |season, title| Some(SeasonPlace { at, season, title });
+        let counted = is_numbered(self.stem) || pattern::COUNTED.is_match(self.stem);
         if let Some((season, title)) = season_folder(folder) {
             // `Herring Season 2 (2008)` is a film, unless its files are counted.
-            let counted =
-                pattern::NUMBERED.is_match(self.stem) || pattern::COUNTED.is_match(self.stem);
             let dated = !title.is_empty() && pattern::BRACKETED_YEAR.is_match(folder);
-            let film = dated
-                && (!counted
-                    || film_in(folder).is_some_and(|film| {
-                        !pattern::NUMBERED.is_match(self.stem)
-                            && after_title(self.stem, &film.title).is_some()
-                    }));
-            return if film { None } else { place(season, title) };
+            return (counted || !dated).then_some(SeasonPlace { at, season, title });
         }
         let name = readable(folder);
-        // Only a number below the series' folder, alone or behind its title again.
+        // Below the series' folder a number alone, or behind a word nobody told us if the file bears the series' title:
+        // `Kalevipoeg/Osa 2/Kalevipoeg 03`.
         if let Some(above) = at.checked_sub(1).map(|above| &self.folders[above])
             && season_folder(above).is_none()
             && let Some(title) = title_of(above)
-            && let Some(number) = Some(name.as_str())
-                .filter(|name| is_season_number(name))
-                .or_else(|| after_title(&name, &title).filter(|rest| is_season_number(rest)))
         {
-            return place(number.parse().ok()?, String::new());
+            let of_series = || after_title(self.stem, &title).is_some_and(|rest| !rest.is_empty());
+            let number = match name.split_once(' ') {
+                None => name.as_str(),
+                Some((word, number)) if word.chars().all(char::is_alphabetic) && of_series() => {
+                    number
+                }
+                Some(_) => "",
+            };
+            // `Crime/24` is more likely a series.
+            let season = number.parse().ok().filter(|season| *season < 21);
+            if let Some(season) = season.filter(|_| number.len() < 3 && !is_part_of_work(folder)) {
+                let title = String::new();
+                return Some(SeasonPlace { at, season, title });
+            }
         }
-        // `Coral 2/03.mkv`: only a counted file tells a season from a second film.
-        if is_part_of_work(folder) || pattern::PIECE_FOLDER.is_match(folder) {
-            return None;
-        }
+        // `Coral 2/03.mkv`: only a counted file tells a season from a second film. It may not name another season or
+        // bear the folder's whole name, as in `Area 5/Area 5 - 03`.
         let found = pattern::TITLE_AND_DIGIT.captures(&name)?;
-        let season = found[2].parse().ok()?;
-        let own = read(self.stem);
-        let counted = pattern::COUNTED.is_match(self.stem)
-            || pattern::PART_COUNT.is_match(self.stem)
-            || own.title.is_empty() && own.season() == Some(season);
-        let nearest = self.folders[at + 1..].iter().all(|f| is_part_of_work(f));
-        if counted && nearest && !pattern::is_shelf(folder) && title_of(folder).is_some() {
-            return place(season, found[1].to_owned());
-        }
-        None
+        let (title, season) = (found[1].to_owned(), found[2].parse().ok()?);
+        let file = readable(self.stem);
+        let of_season = (counted || pattern::END_COUNT.is_match(&file))
+            && after_title(&file, &name).is_none()
+            && read(self.stem).season().is_none_or(|own| own == season)
+            && !is_part_of_work(folder);
+        of_season.then_some(SeasonPlace { at, season, title })
     }
 
     /// The series the folders name: the season's folder or the one above it. A folder further up with the same title
     /// gives the title, the year and the country, since all seasons share it.
     pub fn folder_series(&self) -> Option<Series> {
+        // The first of several years: `Coral (2001-2005)`.
+        let years = |folder: &str| pattern::YEARS.captures(folder)?[1].parse().ok();
         let named = |title: String, folder: &str| Series {
             title,
-            year: series_year(folder),
+            year: years(folder).or_else(|| read(folder).year),
             country: country_in(&folder.replace('_', " ")),
         };
         let place = self.season_place();
@@ -161,7 +154,11 @@ impl Video<'_> {
         let above = place.as_ref().map_or(self.folders.len(), |place| place.at);
         for folder in self.folders[..above].iter().rev() {
             let only_season = season_folder(folder).is_some_and(|(_, title)| title.is_empty());
-            if is_part_of_work(folder) || pattern::YEAR_FOLDER.is_match(folder) || only_season {
+            // `Dark/2017/S01E01`
+            let year = place.is_none()
+                && pattern::YEAR.is_match(folder)
+                && self.folders.first() != Some(folder);
+            if is_part_of_work(folder) || only_season || year {
                 continue;
             }
             let Some(title) = title_of(folder) else {
@@ -186,33 +183,17 @@ impl Video<'_> {
         })
     }
 
-    /// Whether the file is named by its folder's title and a number, like `Amber (1995)/Amber 2`: a part or another film.
-    pub fn is_numbered_like_folder(&self) -> bool {
-        let Some(title) = self.folder_title() else {
-            return false;
-        };
-        after_title(&readable(self.stem), &title).is_some_and(|rest| {
-            matches!(rest.len(), 1..=3) && rest.chars().all(|c| c.is_ascii_digit())
-        })
-    }
-
     /// The file's name behind the folders that make it readable, for a file named only by a number or a word.
     pub fn under_folder(&self) -> String {
-        let named = self
-            .folders
-            .iter()
+        let folders = || self.folders.iter();
+        let named = folders()
             .rposition(|folder| {
-                !pattern::is_shelf(folder)
+                title_of(folder).is_some()
                     && !pattern::PIECE_FOLDER.is_match(folder)
                     && !pattern::EXTRAS_FOLDER.is_match(folder)
                     && !pattern::SAMPLES_FOLDER.is_match(folder)
-                    && season_folder(folder).is_none_or(|(_, title)| !title.is_empty())
             })
-            .or_else(|| {
-                self.folders.iter().rposition(|folder| {
-                    folder.chars().any(char::is_alphabetic) && !pattern::is_shelf(folder)
-                })
-            })
+            .or_else(|| folders().rposition(|folder| !pattern::is_shelf(folder)))
             .unwrap_or(self.folders.len());
         let mut shown: Vec<String> = self.folders[named..]
             .iter()
@@ -231,11 +212,6 @@ fn is_part_of_work(folder: &str) -> bool {
     pattern::DISC_FOLDER.is_match(folder) || pattern::is_quality(folder)
 }
 
-fn is_season_number(name: &str) -> bool {
-    // `Crime/24` is more likely a series.
-    name.len() < 3 && name.parse::<u8>().is_ok_and(|number| number < 21)
-}
-
 /// Whether two titles name one series, though only one may tell its country.
 pub fn is_same_series(a: &str, b: &str) -> bool {
     let (a, b) = (without_country(a), without_country(b));
@@ -244,37 +220,22 @@ pub fn is_same_series(a: &str, b: &str) -> bool {
 
 /// The title without a country at its end.
 pub fn without_country(title: &str) -> &str {
-    match title.rsplit_once(' ') {
-        Some((title, last)) if country_in(last).is_some() => title,
-        _ => title,
-    }
-}
-
-/// The year in a series' folder name, the first of several.
-fn series_year(folder: &str) -> Option<u16> {
-    let year = match pattern::YEARS.captures(folder) {
-        Some(years) => years[1].parse().ok(),
-        None => read(folder).year(),
-    };
-    // `1923` is a title.
-    year.filter(|year| !folder.starts_with(&year.to_string()))
+    let country = title.rsplit_once(' ');
+    country.map_or(title, |(rest, last)| {
+        country_in(last).map_or(title, |_| rest)
+    })
 }
 
 /// The title a folder bears, unless it is only a shelf.
 pub fn title_of(folder: &str) -> Option<String> {
-    if pattern::is_shelf(folder) || pattern::YEAR_FOLDER.is_match(folder) {
+    if pattern::is_shelf(folder) {
         return None;
     }
-    let title = match (season_folder(folder), film_in(folder)) {
-        (Some((_, title)), _) => title,
-        (None, Some(film)) => film.title,
-        // hunch reads `Room 104` as an episode.
-        (None, None) => Some(read(folder))
-            .filter(|own| !own.has(Property::Episode) || pattern::NUMBERED.is_match(folder))
-            .map(|own| own.title)
-            .filter(|title| !title.is_empty())
-            .unwrap_or_else(|| readable(folder)),
+    let title = match season_folder(folder) {
+        Some((_, title)) => title,
+        None if is_numbered(folder) => read(folder).title,
+        // hunch reads `Room 104` as an episode, but nobody names a folder of several so.
+        None => film_name(folder, read(folder).year).0,
     };
-    Some(pattern::COMPLETE_SERIES.replace(&title, "").into_owned())
-        .filter(|title| !title.is_empty())
+    Some(title).filter(|title| !title.is_empty())
 }

@@ -1,6 +1,6 @@
 //! The names a title may consist of, when it gives the film's name in two languages.
 
-use std::collections::HashSet;
+use std::ops::Range;
 
 use crate::patterns as pattern;
 
@@ -16,13 +16,13 @@ fn split_up(title: &str, splits: &[fn(&str) -> Vec<&str>]) -> Vec<String> {
     if title.is_empty() {
         return Vec::new();
     }
-    let mut seen = HashSet::from([title]);
     let mut variants = vec![title.to_owned()];
     let mut names = vec![title];
     for split in splits {
         names = names.into_iter().flat_map(split).map(trimmed).collect();
         for &name in &names {
-            if name.contains(char::is_alphanumeric) && seen.insert(name) {
+            let known = variants.iter().any(|known| known == name);
+            if name.contains(char::is_alphanumeric) && !known {
                 variants.push(name.to_owned());
             }
         }
@@ -54,32 +54,24 @@ fn by_signs(title: &str) -> Vec<&str> {
 fn by_script(title: &str) -> Vec<&str> {
     let mut names = Vec::new();
     let mut start = 0;
-    let mut current = None;
-    let mut word_start = 0;
-    let mut in_word = None;
-    for (at, c) in title.char_indices() {
-        if c.is_whitespace() {
-            word_start = at + c.len_utf8();
-            in_word = None;
-            continue;
-        }
-        let Some(script) = Script::of(c) else {
-            continue;
-        };
-        let glued = in_word.is_some_and(|before| before != script);
-        let cut = match current {
-            Some(before) if before == script => None,
-            Some(_) if !glued => Some(word_start),
-            Some(before) if before == Script::EastAsian || script == Script::EastAsian => Some(at),
-            Some(_) => continue,
-            None => None,
-        };
-        if let Some(cut) = cut {
+    let mut before: Option<Run> = None;
+    for run in runs(title) {
+        if let Some(before) = &mut before
+            && before.script != run.script
+        {
+            let space = title[..run.at.start].rfind(char::is_whitespace);
+            let cut = match space.filter(|&space| space >= before.at.end) {
+                Some(space) => space + title[space..].chars().next().map_or(0, char::len_utf8),
+                None if before.script == EAST_ASIAN || run.script == EAST_ASIAN => run.at.start,
+                None => {
+                    before.at.end = run.at.end;
+                    continue;
+                }
+            };
             names.push(&title[start..cut]);
             start = cut;
         }
-        current = Some(script);
-        in_word = Some(script);
+        before = Some(run);
     }
     names.push(&title[start..]);
     names
@@ -93,42 +85,27 @@ pub fn given_names(title: &str) -> Vec<String> {
 
 /// Whether two names are written in different scripts.
 pub fn differ_in_script(a: &str, b: &str) -> bool {
-    let first = |name: &str| name.chars().find_map(Script::of);
+    let first = |name| runs(name).next().map(|run| run.script);
     matches!((first(a), first(b)), (Some(a), Some(b)) if a != b)
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Script {
-    Latin,
-    Greek,
-    Cyrillic,
-    Hebrew,
-    Arabic,
-    /// Chinese and Japanese, whose names mix their signs.
-    EastAsian,
-    Hangul,
-    Other,
+/// Letters of one script in a row.
+struct Run {
+    /// Which of the pattern's groups they are.
+    script: usize,
+    at: Range<usize>,
 }
 
-impl Script {
-    /// The script of a letter; none for digits and signs.
-    fn of(c: char) -> Option<Self> {
-        if !c.is_alphabetic() {
-            return None;
-        }
-        Some(match c {
-            '\0'..='\u{24f}' | '\u{1e00}'..='\u{1eff}' => Self::Latin,
-            '\u{370}'..='\u{3ff}' | '\u{1f00}'..='\u{1fff}' => Self::Greek,
-            '\u{400}'..='\u{52f}' => Self::Cyrillic,
-            '\u{590}'..='\u{5ff}' => Self::Hebrew,
-            '\u{600}'..='\u{6ff}' | '\u{750}'..='\u{77f}' => Self::Arabic,
-            '\u{3005}'..='\u{30ff}' | '\u{3400}'..='\u{9fff}' | '\u{f900}'..='\u{faff}' => {
-                Self::EastAsian
-            }
-            '\u{1100}'..='\u{11ff}' | '\u{3130}'..='\u{318f}' | '\u{ac00}'..='\u{d7af}' => {
-                Self::Hangul
-            }
-            _ => Self::Other,
+/// The group of Chinese and Japanese, whose names mix their signs.
+const EAST_ASIAN: usize = 1;
+
+fn runs(text: &str) -> impl Iterator<Item = Run> {
+    pattern::SCRIPT.captures_iter(text).filter_map(|found| {
+        let groups = found.iter().enumerate().skip(1);
+        let (script, letters) = groups.into_iter().find(|(_, group)| group.is_some())?;
+        Some(Run {
+            script,
+            at: letters?.range(),
         })
-    }
+    })
 }

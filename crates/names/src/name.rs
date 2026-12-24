@@ -5,6 +5,7 @@ use std::borrow::Cow;
 use hunch::{HunchResult, Property};
 use unicode_normalization::UnicodeNormalization;
 
+use crate::marks::{Kind, in_english, is_numbered, marks, numbered, season_in};
 use crate::patterns as pattern;
 use crate::variants::{differ_in_script, given_names};
 
@@ -31,86 +32,126 @@ pub fn tidy(name: &str) -> String {
     name.trim().to_owned()
 }
 
-/// What hunch finds in one name.
+/// What hunch finds in one name, and the title before it.
 pub struct Reading {
-    found: HunchResult,
+    pub found: HunchResult,
+    /// The text before the season or episode, the year and the first release tag, whichever comes first.
     pub title: String,
+    pub year: Option<u16>,
 }
 
 /// Reads the name of a folder, or of a file without its extension. hunch never sees a whole path: it would take the
 /// title or the year from any folder in it.
 pub fn read(name: &str) -> Reading {
-    let name = match pattern::LEADING_YEAR.captures(name) {
-        Some(found) => Cow::Owned(format!("{} ({})", &found[2], &found[1])),
-        None => Cow::Borrowed(name),
-    };
-    let mut reading = ask("", &name);
-    // Hyphens stand for spaces where nothing else does.
-    if !name.contains([' ', '.', '_'])
-        && reading.title.matches('-').count() > 1
-        && reading.title.contains(char::is_alphabetic)
-    {
-        reading.title = reading.title.replace('-', " ");
-    }
-    reading
-}
-
-/// The season a folder's own name gives, and the title it holds beside.
-pub fn season_folder(folder: &str) -> Option<(u16, String)> {
-    for only_season in [&pattern::YEAR_SEASON, &pattern::BOOK_SEASON] {
-        if let Some(found) = only_season.captures(folder) {
-            return Some((found[1].parse().ok()?, String::new()));
+    let name = year_behind(name);
+    let english = in_english(&name);
+    let english = pattern::BOTH_NUMBERS.replace_all(&english, "$1$2");
+    let found = hunch::hunch(&format!("/{english}.mkv"));
+    let year = found.year().and_then(|year| year.try_into().ok());
+    let number = numbered(&name).map(|(at, _)| at.start);
+    let season = season_in(&name, false).map(|(_, start)| start);
+    let title = match number.into_iter().chain(season).min() {
+        Some(end) => {
+            let end = year_at(&name[..end], year).map_or(end, |(at, _)| at);
+            title_in(&name[..end])
         }
-    }
-    let mut folder = folder.replace('_', " ");
-    if !folder.contains([' ', '.']) {
-        folder = folder.replace('-', " ");
-    }
-    let folder = pattern::SPELLED_SEASON.replace(&folder, |found: &regex::Captures| {
-        let words = [
-            "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
-        ];
-        let number = words
-            .iter()
-            .position(|word| found[1].eq_ignore_ascii_case(word));
-        format!("Season {}", number.unwrap_or_default() + 1)
-    });
-    let reading = ask(
-        &pattern::SEASON_FOLDER.replace(&folder, "Season $n$m"),
-        "05",
-    );
-    // `Room 104` isn't the first season.
-    let bare = pattern::THREE_DIGITS.replace_all(&folder, "");
-    if bare != folder && ask(&bare, "05").season().is_none() {
-        return None;
-    }
-    match reading.all(Property::Season)[..] {
-        [season] => Some((season.parse().ok()?, reading.title)),
-        _ => None,
+        // `Some Title - 07`: only hunch tells such a number from a title's.
+        None if found.episode().is_some() => found.title().unwrap_or_default().trim().to_owned(),
+        None => film_name(&name, year).0,
+    };
+    Reading { found, title, year }
+}
+
+/// The name with a year in front of it put behind.
+fn year_behind(name: &str) -> Cow<'_, str> {
+    match pattern::LEADING_YEAR.captures(name) {
+        // `2001 - A Space Odyssey (1968)`
+        Some(found) if !pattern::ANY_YEAR.is_match(&found[2]) && !is_numbered(&found[2]) => {
+            Cow::Owned(format!("{} ({})", &found[2], &found[1]))
+        }
+        _ => Cow::Borrowed(name),
     }
 }
 
-/// Asks hunch, in the spellings it knows. None of them may be shown.
-fn ask(folder: &str, name: &str) -> Reading {
-    // hunch cuts the word "sample" out of every title. We tell samples apart ourselves, so it gets a word it
-    // doesn't know, and the titles get theirs back.
-    let name = pattern::SAMPLE_WORD.replace_all(name, "${1}q${2}");
-    let name = pattern::DOCTOR.replace(&name, "MqD$1");
-    let name = pattern::BRACKETED_NUMBER.replace_all(&name, " $1 ");
-    let name = pattern::BOTH_NUMBERS.replace_all(&name, "$1$2");
-    let name = pattern::NUMBER_RANGE.replace_all(&name, "$1-$2");
-    let name = pattern::LATIN_SERIYA.replace(&name, "серия");
-    let name = pattern::EAST_ASIAN_SEASON.replace(&name, "Season $1");
-    let name = pattern::BRACKET_EDGE.replace_all(&name, "$1 [");
-    let name = pattern::BRACKET_END.replace_all(&name, "] $1");
-    let folder = pattern::EAST_ASIAN_SEASON.replace(folder, "Season $1");
-    let found = hunch::hunch(&format!("{folder}/{name}.mkv"));
-    let mut title = unmask(found.title().unwrap_or_default());
-    let whole = if folder.is_empty() { &name } else { &folder };
-    if let Some(second) = second_name(&unmask(whole), &title) {
-        title = format!("{title} {second}");
+/// The year of a film or series and where it or its bracket starts, if something is before it.
+fn year_at(name: &str, year: Option<u16>) -> Option<(usize, regex::Match<'_>)> {
+    let bracketed = pattern::BRACKETED_YEAR.find_iter(name).last();
+    let bracketed = bracketed.map(|year| year.start()).filter(|&at| at > 0);
+    let bare = || name.rfind(&year?.to_string()).filter(|&at| at > 0);
+    let at = bracketed.or_else(bare)?;
+    Some((at, pattern::ANY_YEAR.find_at(name, at)?))
+}
+
+/// What stands behind the year of a film or series.
+pub fn behind_year(name: &str, year: Option<u16>) -> Option<&str> {
+    year_at(name, year).map(|(_, year)| &name[year.end()..])
+}
+
+/// A film's title and year: the text before the year, or before the first release tag.
+pub fn film_name(name: &str, year: Option<u16>) -> (String, Option<u16>) {
+    let name = year_behind(name);
+    let year = year_at(&name, year);
+    let end = year.map_or(name.len(), |(at, _)| at);
+    // Before a year in brackets, `Harbour 4K` is a title.
+    let bracketed = name[end..].starts_with(['(', '[']);
+    let tag = pattern::TAG.find(&name).map(|tag| tag.start());
+    let tag = tag.filter(|&tag| tag > 0 && tag < end && !bracketed);
+    let mut title = title_in(&name[..tag.unwrap_or(end)]);
+    cut_edition(&mut title, tag.is_some() && year.is_none());
+    let Some((_, year)) = year else {
+        return (title, None);
+    };
+    title = pattern::LEADING_COUNT.replace(&title, "").into_owned();
+    // `Harbour (1999) Part 2` is another film than `Harbour (1999)`.
+    let behind = &name[year.end()..];
+    if let Some(part) = marks(behind).first()
+        && part.kind == Kind::Part
+        && !behind[..part.at.start].contains(char::is_alphanumeric)
+    {
+        title = format!("{title} {}", spaced(&behind[part.at.clone()]));
     }
-    Reading { found, title }
+    (title, year.as_str().parse().ok())
+}
+
+/// Cuts the version of a film off its title, and before release tags its languages, too.
+pub fn cut_edition(title: &mut String, tagged: bool) {
+    let editions = if tagged {
+        &pattern::EDITION_OR_LANGUAGE
+    } else {
+        &pattern::EDITION
+    };
+    while let Some(edition) = editions.find(title) {
+        let rest = title[..edition.start()].to_lowercase();
+        if matches!(&*rest, "" | "the" | "a" | "an") {
+            break;
+        }
+        title.truncate(edition.start());
+    }
+}
+
+/// An episode's title: the text behind its number, up to the year, the first release tag or, where the name has no
+/// spaces, the group.
+pub fn episode_title(behind: &str, spaceless: bool) -> Option<String> {
+    let behind = pattern::MORE_NUMBERS.replace(behind, " ");
+    let start = |pattern: &regex::Regex| pattern.find(&behind).map(|found| found.start());
+    let tag = start(&pattern::TAG);
+    let group = start(&pattern::RELEASE_GROUP).filter(|_| spaceless);
+    let year = start(&pattern::BRACKETED_YEAR);
+    let end = tag.into_iter().chain(year).chain(group).min();
+    // Unlike a film's, the title may be nothing but `REPACK`.
+    let mut title = format!("x {}", title_in(&behind[..end.unwrap_or(behind.len())]));
+    cut_edition(&mut title, tag.is_some());
+    let title = title[1..].trim_start_matches(['-', ' ']);
+    let nothing = title == "END" || pattern::YEAR.is_match(title);
+    (!nothing && title.contains(char::is_alphanumeric)).then(|| title.to_owned())
+}
+
+/// The season a folder's own name gives, and the title before it.
+pub fn season_folder(folder: &str) -> Option<(u16, String)> {
+    let (season, start) = season_in(folder, true)?;
+    let before = &folder[..start];
+    let end = year_at(before, read(before).year).map_or(start, |(at, _)| at);
+    Some((season, title_in(&before[..end])))
 }
 
 fn is_country(name: &str) -> bool {
@@ -119,54 +160,52 @@ fn is_country(name: &str) -> bool {
     rest.trim_matches(['(', ')']).is_empty()
 }
 
-/// The name in brackets behind the title, as in `Амели (Amélie)`, which hunch leaves out.
-fn second_name(whole: &str, title: &str) -> Option<String> {
-    let whole = spaced(whole);
-    let behind = &whole[whole.find(title).filter(|_| !title.is_empty())? + title.len()..];
-    let found = pattern::NEXT_BRACKET.captures(behind)?;
-    let inside = match (found.get(1), found.get(2)) {
-        (Some(name), _) => name.as_str(),
-        // Square brackets hold tags and groups, unless the script says otherwise.
-        (None, Some(name)) if differ_in_script(name.as_str(), title) => name.as_str(),
-        _ => return None,
+/// A title as a person would write it, from the part of a name that holds nothing behind it.
+fn title_in(text: &str) -> String {
+    let text = pattern::SITE.replace(text, "");
+    let bare = pattern::BRACKETS.replace_all(&text, " ");
+    let title = if bare.contains(char::is_alphanumeric) {
+        // `Амели (Amélie)`: a second name belongs to the title. Square brackets hold tags and groups, unless the script
+        // says otherwise.
+        pattern::BRACKETS.replace_all(&text, |found: &regex::Captures| {
+            match (found.get(1), found.get(2)) {
+                (Some(name), _) if is_name(name.as_str()) => found[0].to_owned(),
+                (_, Some(name))
+                    if differ_in_script(name.as_str(), &bare) && is_name(name.as_str()) =>
+                {
+                    format!(" ({}) ", name.as_str())
+                }
+                _ => " ".to_owned(),
+            }
+        })
+    } else {
+        without_brackets(&text).into()
     };
-    let read = hunch::hunch(&format!("/{inside}.mkv"));
-    let is_name = read.title().is_some_and(|name| inside.starts_with(name))
-        && read.first(Property::Source).is_none()
-        && read.first(Property::Season).is_none()
-        && read.year().is_none()
-        && !pattern::NO_NAME.is_match(inside)
-        && !pattern::ANY_MARK.is_match(inside)
-        && !is_country(inside);
-    is_name.then(|| format!("({inside})"))
+    let mut title = spaced(&title);
+    // Hyphens stand for spaces where nothing else does.
+    if !title.contains(' ') && title.matches('-').count() > 1 && title.contains(char::is_alphabetic)
+    {
+        title = title.replace('-', " ");
+    }
+    let title = pattern::SENTENCE_END.replace(&title, "$1");
+    title.trim_end_matches([' ', '-', ',', ':', '+']).to_owned()
 }
 
-fn unmask(text: &str) -> String {
-    let text = pattern::MASKED_SAMPLE.replace_all(text, "${1}p${2}");
-    let text = pattern::MASKED_DOCTOR.replace_all(&text, "MD");
-    text.trim().to_owned()
+/// `[FOG]`: the brackets hold all there is.
+fn without_brackets(text: &str) -> String {
+    text.replace(['[', ']', '{', '}'], " ")
+}
+
+/// Whether brackets hold a name rather than a remark.
+fn is_name(inside: &str) -> bool {
+    let read = hunch::hunch(&format!("/{inside}.mkv"));
+    read.title().is_some_and(|name| inside.starts_with(name)) && !is_country(inside)
 }
 
 impl Reading {
-    pub fn is_film(&self) -> bool {
-        self.found.is_movie()
-    }
-
-    pub fn is_episode(&self) -> bool {
-        self.found.is_episode()
-    }
-
-    pub fn is_extra(&self) -> bool {
-        self.found.is_extra()
-    }
-
-    pub fn year(&self) -> Option<u16> {
-        self.found.year()?.try_into().ok()
-    }
-
     /// The season, if the name gives exactly one.
     pub fn season(&self) -> Option<u16> {
-        match self.all(Property::Season)[..] {
+        match self.found.all(Property::Season)[..] {
             [season] => season.parse().ok(),
             _ => None,
         }
@@ -174,20 +213,6 @@ impl Reading {
 
     pub fn has(&self, property: Property) -> bool {
         self.found.first(property).is_some()
-    }
-
-    pub fn first(&self, property: Property) -> String {
-        unmask(self.found.first(property).unwrap_or_default())
-    }
-
-    pub fn all(&self, property: Property) -> Vec<&str> {
-        self.found.all(property)
-    }
-
-    pub fn has_release_tag(&self) -> bool {
-        [Property::ScreenSize, Property::Source, Property::VideoCodec]
-            .into_iter()
-            .any(|tag| self.has(tag))
     }
 }
 
@@ -209,8 +234,7 @@ pub fn country_in(name: &str) -> Option<String> {
 pub fn readable(whole: &str) -> String {
     let mut name = pattern::TAG_GROUP.replace_all(whole, " ");
     if !name.contains(char::is_alphanumeric) {
-        // `[FOG]`: the brackets hold all there is.
-        name = Cow::Owned(whole.replace(['[', ']', '{', '}'], " "));
+        name = without_brackets(whole).into();
     }
     spaced(match pattern::TAG.find(&name) {
         Some(tag) if tag.start() > 0 => &name[..tag.start()],
@@ -219,17 +243,23 @@ pub fn readable(whole: &str) -> String {
 }
 
 /// The name with spaces for the signs that stand for them.
-pub fn spaced(name: &str) -> String {
+fn spaced(name: &str) -> String {
     let name = if name.trim().contains(' ') {
         name.to_owned()
     } else {
-        name.replace('.', " ")
+        // `The.Boats.of.C.O.R.A.L`
+        let kept = pattern::ACRONYM.replace_all(name, |found: &regex::Captures| {
+            format!("{}{} ", &found[1], found[2].replace('.', "\0"))
+        });
+        kept.replace('.', " ").replace('\0', ".")
     };
     let words: Vec<&str> = name
         .split(|c: char| c == '_' || c.is_whitespace())
         .filter(|word| !word.is_empty())
         .collect();
-    words.join(" ").trim_matches([' ', '-']).to_owned()
+    let name = words.join(" ");
+    let name = pattern::GLUED_PART.replace(&name, "$1 $2");
+    name.trim_matches([' ', '-']).to_owned()
 }
 
 fn words(text: &str) -> Vec<String> {
@@ -271,8 +301,8 @@ pub fn same_title(a: &str, b: &str) -> bool {
 
 /// Whether the title has every word of the name.
 pub fn holds_words(title: &str, name: &str) -> bool {
-    let title = words(title);
-    words(name).iter().all(|word| title.contains(word))
+    let (title, name) = (words(title), words(name));
+    !name.is_empty() && name.iter().all(|word| title.contains(word))
 }
 
 /// Whether a name is the title, or one of the names a title in two languages gives.
@@ -292,9 +322,7 @@ pub fn ends_in_title(name: &str, title: &str) -> bool {
 
 /// Whether one title holds all the words of the other.
 pub fn is_related(a: &str, b: &str) -> bool {
-    let (a, b) = (words(a), words(b));
-    let (short, long) = if a.len() < b.len() { (a, b) } else { (b, a) };
-    !short.is_empty() && short.iter().all(|word| long.contains(word))
+    holds_words(a, b) || holds_words(b, a)
 }
 
 /// Whether a name without spaces is short for the title, perhaps behind a group's name: its initials, its beginning or
@@ -324,9 +352,7 @@ pub fn is_abbreviated(name: &str, title: &str, year: Option<u16>) -> bool {
         let long = short.chars().count();
         (number.len() < 2 || of_year)
             && !title.iter().any(|known| known == short)
-            && (long > 1 && short == initials
-                || long > 2 && joined.starts_with(short)
-                || long > 2 && is_skeleton(short, &title))
+            && (long > 1 && short == initials || long > 2 && is_skeleton(short, &title))
     })
 }
 
@@ -353,11 +379,9 @@ pub fn after_title<'n>(name: &'n str, title: &str) -> Option<&'n str> {
 fn after_name<'n>(name: &'n str, title: &str) -> Option<&'n str> {
     let signs = |c: char| !c.is_alphanumeric();
     let mut title = words(title);
-    let ends_in_and = title.last().is_some_and(|word| word == "and");
+    let end = title.split_off(title.iter().rposition(|word| word != "and")?);
     title.retain(|word| word != "and");
-    if title.is_empty() {
-        return None;
-    }
+    title.extend(end);
     let mut title = title.iter();
     let mut wanted = title.next();
     let mut rest = name.trim_start_matches(signs);
@@ -369,10 +393,6 @@ fn after_name<'n>(name: &'n str, title: &str) -> Option<&'n str> {
         } else if found != "and" {
             return None;
         }
-        rest = rest[end..].trim_start_matches(signs);
-    }
-    let end = rest.find(signs).unwrap_or(rest.len());
-    if ends_in_and && fold(&rest[..end]) == "and" {
         rest = rest[end..].trim_start_matches(signs);
     }
     Some(rest)

@@ -210,6 +210,19 @@ proptest! {
         let read = recognise(Path::new(&path));
         prop_assert!(matches!(read, Recognised::Extra | Recognised::Unknown { .. }), "{path} is read as {read:?}");
     }
+
+    #[test]
+    fn a_trailer_marked_behind_the_year_is_never_the_film(
+        title in title(),
+        mark in prop::sample::select(vec!["Trailer", "trailer 2", "Teaser", "Bande-annonce", "Трейлер", "Featurette"]),
+        behind in prop::sample::select(vec!["", " HD", " German", " Deutsch 1080p", " - The Coast"]),
+        beside in prop::bool::ANY,
+    ) {
+        let folder = if beside { format!("{title} (2001)/") } else { String::new() };
+        let path = format!("{folder}{title} (2001) {mark}{behind}.mkv");
+        let read = recognise(Path::new(&path));
+        prop_assert!(matches!(read, Recognised::Extra | Recognised::Unknown { .. }), "{path} is read as {read:?}");
+    }
 }
 
 #[test]
