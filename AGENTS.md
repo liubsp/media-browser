@@ -2,6 +2,11 @@
 
 A private media library for the TV, phones, tablets and computers. Private, non-commercial use, published under MIT.
 
+## Scope
+
+- Build and test for the owner's own set-up and devices only: Docker, Traefik, NFS, Google TV, phones, tablets,
+  computers. No work for other users' set-ups.
+
 ## Licences and names
 
 - Any dependency, code or asset may be used whose licence lets us use and share it free of charge, copyleft (GPL,
