@@ -11,7 +11,9 @@ use url::Url;
 /// Names a video for good. A new video gets the id of its root's name and its path inside that root, so that the same
 /// files have the same ids after a lost database or a move of the whole root. It keeps this id when it is moved or
 /// renamed.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
 pub struct MediaId(u64);
 
 #[derive(Debug, PartialEq, Eq)]

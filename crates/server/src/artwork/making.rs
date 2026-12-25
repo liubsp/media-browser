@@ -1,0 +1,194 @@
+//! Takes covers and frames out of the videos, one at a time.
+
+use std::collections::HashMap;
+use std::io;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use media_browser_names::Recognised;
+use tokio::task::spawn_blocking;
+use tokio::time::sleep_until;
+
+use super::cover::cover;
+use super::frame::frame;
+use super::store::Key;
+use crate::library::reading::wait;
+use crate::library::{Item, Library, Version, probe};
+use crate::metadata::Metadata;
+use crate::stream::MediaFiles;
+
+/// What only tests change.
+#[derive(Clone, Debug)]
+pub struct Options {
+    /// A name is looked for on PATH.
+    pub ffmpeg: PathBuf,
+    /// How long ffmpeg may take for a picture.
+    pub limit: Duration,
+    /// A minute of the schedule by which a picture is tried again that couldn't be taken.
+    pub minute: Duration,
+    /// The least time between two pictures from a disk while a video streams from it.
+    pub beside_streams: Duration,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Self {
+            ffmpeg: "ffmpeg".into(),
+            limit: Duration::from_secs(60),
+            minute: Duration::from_secs(60),
+            beside_streams: Duration::from_secs(30),
+        }
+    }
+}
+
+/// A picture that couldn't be taken from this version of its video.
+struct Failure {
+    version: Version,
+    since: Instant,
+    due: Instant,
+}
+
+#[derive(Default)]
+struct Maker {
+    failures: HashMap<Key, Failure>,
+    /// Of each root, when a picture was last taken from it.
+    last: HashMap<Arc<str>, Instant>,
+    is_missing_told: bool,
+}
+
+/// Goes on until it is dropped.
+pub async fn keep_making(library: Library, metadata: Metadata, options: Options) {
+    let mut events = library.events();
+    let mut maker = Maker::default();
+    loop {
+        let due = match maker.next(&library, &metadata, &options) {
+            Ok((key, item)) => {
+                maker.last.insert(Arc::clone(&item.root), Instant::now());
+                let made = make(&library, &metadata, &options, &key, &item).await;
+                maker.settle(key, &item, made, &options);
+                continue;
+            }
+            Err(due) => due,
+        };
+        let due = async {
+            match due {
+                Some(due) => sleep_until(due.into()).await,
+                None => std::future::pending().await,
+            }
+        };
+        tokio::select! {
+            _ = events.recv() => {}
+            () = metadata.artwork().wake.notified() => {}
+            () = due => {}
+        }
+    }
+}
+
+impl Maker {
+    /// The next picture to be taken, else when there may be one. Those that never failed come first, the newest video's
+    /// before the others.
+    fn next(
+        &self,
+        library: &Library,
+        metadata: &Metadata,
+        options: &Options,
+    ) -> Result<(Key, Arc<Item>), Option<Instant>> {
+        let mut items = library.items();
+        items.retain(|item| item.probed && item.available && item.recognised != Recognised::Extra);
+        items.sort_by_key(|item| (std::cmp::Reverse(item.added), item.id));
+
+        let now = Instant::now();
+        let mut later: Option<Instant> = None;
+        let mut retry = None;
+        for item in items {
+            let wanted = metadata.wanted(&item);
+            if wanted.is_waiting {
+                let due = now + options.minute;
+                later = Some(later.map_or(due, |later| later.min(due)));
+            }
+            for key in wanted.keys {
+                let failure = self.failures.get(&key);
+                let failure = failure.filter(|failure| failure.version == item.version);
+                let last = self.last.get(&item.root);
+                let pause = last.map(|last| *last + options.beside_streams);
+                let is_streaming = || {
+                    library
+                        .file(&item.id)
+                        .is_some_and(|f| f.disk.is_streaming())
+                };
+                let pause = pause.filter(|pause| *pause > now && is_streaming());
+                let due = failure.map(|failure| failure.due).max(pause);
+                match due.filter(|due| *due > now) {
+                    Some(due) => later = Some(later.map_or(due, |later| later.min(due))),
+                    None if failure.is_none() => return Ok((key, item)),
+                    None => {
+                        retry.get_or_insert_with(|| (key, Arc::clone(&item)));
+                    }
+                }
+            }
+        }
+        retry.ok_or(later)
+    }
+
+    fn settle(&mut self, key: Key, item: &Item, made: io::Result<()>, options: &Options) {
+        let Err(error) = made else {
+            self.failures.remove(&key);
+            self.is_missing_told = false;
+            return;
+        };
+        let is_missing = error.kind() == io::ErrorKind::NotFound;
+        let now = Instant::now();
+        let before = self.failures.get(&key);
+        let before = before.filter(|before| before.version == item.version);
+        let since = before.map_or(now, |before| before.since);
+        if is_missing && !std::mem::replace(&mut self.is_missing_told, true) {
+            tracing::error!(
+                "cannot run {}, so videos show no frame and no cover: {error}",
+                options.ffmpeg.display()
+            );
+        } else if before.is_none() && !is_missing {
+            let what = if matches!(key, Key::Cover(_)) {
+                "cover"
+            } else {
+                "frame"
+            };
+            tracing::warn!(
+                "no {what} can be taken from {} yet, it is tried again: {error}",
+                item.path.display()
+            );
+        }
+        let failure = Failure {
+            version: item.version,
+            since,
+            due: now + wait(now - since, options.minute),
+        };
+        self.failures.insert(key, failure);
+    }
+}
+
+async fn make(
+    library: &Library,
+    metadata: &Metadata,
+    options: &Options,
+    key: &Key,
+    item: &Item,
+) -> io::Result<()> {
+    let gone = || io::Error::other("the video is gone");
+    let disk = library.file(&item.id).ok_or_else(gone)?.disk;
+    if let Some(trouble) = probe::trouble(&disk, item).await {
+        return Err(io::Error::other(match trouble {
+            probe::Outcome::NotNow(error) => error.to_string(),
+            _ => "its disk doesn't answer".to_owned(),
+        }));
+    }
+    let (ffmpeg, limit) = (&options.ffmpeg, options.limit);
+    let duration = item.technical.as_ref().and_then(|t| t.duration);
+    let bytes = match key {
+        Key::Cover(_) => cover(ffmpeg, &item.path, limit).await?,
+        _ => frame(ffmpeg, &item.path, duration.unwrap_or_default(), limit).await?,
+    };
+    let (artwork, key, version) = (Arc::clone(metadata.artwork()), key.clone(), item.version);
+    let kept = spawn_blocking(move || artwork.keep(&key, Some(&version), &bytes)).await?;
+    kept.map_err(io::Error::other)
+}

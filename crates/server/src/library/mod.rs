@@ -4,8 +4,9 @@
 mod catalogue;
 mod identity;
 mod ignored;
-mod probe;
-mod reading;
+mod known;
+pub(crate) mod probe;
+pub(crate) mod reading;
 mod replaced;
 mod scan;
 mod scans;
@@ -28,6 +29,7 @@ use tokio::task::{JoinSet, spawn_blocking};
 use tokio::time::timeout;
 
 pub use self::catalogue::{Folder, Found, Item, Season, Series, SeriesId, Subfolder, Version};
+pub use self::known::{Known, KnownFilm, KnownSeries};
 pub use self::probe::{Hdr, Technical, Track};
 
 use self::catalogue::{Catalogue, RootState, from_nanos};
@@ -130,6 +132,8 @@ pub struct Library(Arc<Inner>);
 
 struct Inner {
     catalogue: RwLock<Catalogue>,
+    /// Whatever is given out is placed by this.
+    known: RwLock<Arc<Known>>,
     links: Writer<links::Change>,
     readings: Writer<readings::Change>,
     events: broadcast::Sender<LibraryChanged>,
@@ -176,6 +180,7 @@ impl Library {
         let disk = |_| Disk::new(REQUESTS_AT_ONCE, Arc::clone(&options.on_request));
         let inner = Arc::new(Inner {
             catalogue: RwLock::new(catalogue),
+            known: RwLock::default(),
             links,
             readings,
             events: broadcast::channel(16).0,
@@ -308,15 +313,20 @@ impl Library {
         catalogue::series(&self.items(), None)
     }
 
+    /// Also by the id it had before it turned out to be the same as another.
     pub fn series_by_id(&self, id: &SeriesId) -> Option<Series> {
-        catalogue::series(&self.items(), Some(*id)).pop()
+        let id = self.known().series_id(*id);
+        catalogue::series(&self.items(), Some(id)).pop()
     }
 
     /// Any video, extras and those that can't be read yet included. An episode comes with its series' name and id, its season and its numbers. This is
     /// one look into a table, so asking for many ids one by one is fine.
     pub fn item(&self, id: &MediaId) -> Option<Arc<Item>> {
-        let catalogue = self.0.read();
-        catalogue.items.get(&catalogue.video(id)?).cloned()
+        let item = {
+            let catalogue = self.0.read();
+            Arc::clone(catalogue.items.get(&catalogue.video(id)?)?)
+        };
+        Some(self.known().place(&item))
     }
 
     /// The films and episodes seen last, the newest first; of each series only its newest episode.
@@ -327,7 +337,12 @@ impl Library {
     /// `path` begins with a root's name; an empty one gives the list of roots. `None` if no video lies there. Files that
     /// can't be read yet are here alone.
     pub fn folder(&self, path: &str) -> Option<Folder> {
-        self.0.read().folder(path)
+        let mut folder = self.0.read().folder(path)?;
+        let known = self.known();
+        for file in &mut folder.files {
+            *file = known.place(file);
+        }
+        Some(folder)
     }
 
     /// What holds every word of `text`, ignoring case and accents.
@@ -340,12 +355,52 @@ impl Library {
     }
 
     /// All that can be read, or could once. Taken out first, so that sorting holds up nobody.
-    fn items(&self) -> Vec<Arc<Item>> {
-        let is_any = self.0.queue.is_without_ffprobe();
-        let catalogue = self.0.read();
-        let items = catalogue.items.values();
-        let shown = items.filter(|item| is_any || item.was_readable());
-        shown.cloned().collect()
+    pub fn items(&self) -> Vec<Arc<Item>> {
+        let known = self.known();
+        let items = self.by_name();
+        let shown = items.iter().filter(|item| self.can_play(item));
+        shown.map(|item| known.place(item)).collect()
+    }
+
+    /// Whether it can be read, or could once. Without ffprobe nobody knows, and every video counts.
+    pub fn can_play(&self, item: &Item) -> bool {
+        item.was_readable() || self.0.queue.is_without_ffprobe()
+    }
+
+    /// Whether ffprobe hasn't tried this version of it yet, and will soon.
+    pub fn is_to_be_read(&self, item: &Item) -> bool {
+        let is_new = !item.probed && item.failing.is_none();
+        is_new && item.available && !self.0.queue.is_without_ffprobe()
+    }
+
+    /// Every video that isn't left out, as its name alone tells it.
+    pub fn by_name(&self) -> Vec<Arc<Item>> {
+        self.0.read().items.values().cloned().collect()
+    }
+
+    /// The videos that the roots' rules leave out, as their names tell them.
+    pub fn left_out(&self) -> Vec<Arc<Item>> {
+        self.0.read().ignored.values().cloned().collect()
+    }
+
+    /// Whether a video is there, left out, or gone so lately that it may turn up again.
+    pub fn remembers(&self, id: &MediaId) -> bool {
+        self.0.read().video(id).is_some()
+    }
+
+    fn known(&self) -> Arc<Known> {
+        let known = self.0.known.read();
+        Arc::clone(&known.unwrap_or_else(PoisonError::into_inner))
+    }
+
+    /// From now on videos are shown by what the lookup found.
+    pub fn set_known(&self, known: Known) {
+        if *self.known() == known {
+            return;
+        }
+        let place = self.0.known.write();
+        *place.unwrap_or_else(PoisonError::into_inner) = Arc::new(known);
+        self.0.announce();
     }
 }
 

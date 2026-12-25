@@ -88,6 +88,7 @@ impl FileBody {
         self.unread.start = end;
         if start < end {
             let source = Arc::clone(&self.source);
+            source.disk.stream();
             self.reading.spawn(async move {
                 let (disk, path) = (source.disk.clone(), source.path.clone());
                 disk.run(path, move || source.read(start, end)).await?

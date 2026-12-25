@@ -1,0 +1,298 @@
+//! Pictures from the videos and from TMDB, over HTTP.
+
+use std::os::unix::fs::PermissionsExt;
+use std::path::PathBuf;
+use std::process::Command;
+use std::time::Duration;
+
+use axum::http::StatusCode;
+use media_browser_api::*;
+use media_browser_server::library::Options;
+use media_browser_server::settings::Secret;
+use media_browser_server::{artwork, metadata};
+use serde_json::json;
+use tokio::time::sleep;
+
+use crate::probing::samples;
+use crate::shelf::{Shelf, quick};
+use crate::site::{KEY, Site, no_pictures};
+use crate::support::Reply;
+use crate::tmdb::Tmdb;
+use crate::waiting::soon;
+
+/// A video of 10 s in H.264 that is red for 1 s, then blue. Its pictures are twice as wide as they are stored.
+fn squeezed(shelf: &Shelf) -> Vec<u8> {
+    let path = shelf.path("made.mkv");
+    let made = Command::new("ffmpeg")
+        .args([
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=red:s=360x360:r=10:d=1",
+        ])
+        .args(["-f", "lavfi", "-i", "color=blue:s=360x360:r=10:d=9"])
+        .args([
+            "-filter_complex",
+            "concat,setsar=2",
+            "-c:v",
+            "libx264",
+            "-g",
+            "10",
+        ])
+        .arg(&path)
+        .status();
+    assert!(made.unwrap().success());
+    std::fs::read(path).unwrap()
+}
+
+/// Runs `script` in place of ffmpeg. `$here` is the shelf's folder.
+fn program(shelf: &Shelf, script: &str) -> PathBuf {
+    shelf.write(
+        "ffmpeg.sh",
+        format!("#!/bin/sh\nhere={:?}\n{script}\n", shelf.path("")),
+    );
+    let path = shelf.path("ffmpeg.sh");
+    std::fs::set_permissions(&path, PermissionsExt::from_mode(0o755)).unwrap();
+    path
+}
+
+/// The real one, which notes when it starts and ends.
+const NOTED: &str =
+    "echo start >> \"$here/runs\"\nffmpeg \"$@\"\ncode=$?\necho end >> \"$here/runs\"\nexit $code";
+
+fn runs(shelf: &Shelf) -> Vec<String> {
+    let runs = std::fs::read_to_string(shelf.path("runs")).unwrap_or_default();
+    runs.lines().map(str::to_owned).collect()
+}
+
+fn with(ffmpeg: PathBuf) -> metadata::Options {
+    metadata::Options {
+        artwork: artwork::Options {
+            ffmpeg,
+            minute: Duration::from_millis(100),
+            ..artwork::Options::default()
+        },
+        ..no_pictures()
+    }
+}
+
+fn real() -> Options {
+    Options {
+        ffprobe: "ffprobe".into(),
+        ..quick()
+    }
+}
+
+/// The width, the height and the colour in the middle of a JPEG.
+fn seen(reply: &Reply) -> (u32, u32, [u8; 3]) {
+    assert_eq!(
+        (reply.status, reply.header("content-type")),
+        (StatusCode::OK, "image/jpeg")
+    );
+    let picture = image::load_from_memory_with_format(&reply.body, image::ImageFormat::Jpeg);
+    let picture = picture.unwrap().into_rgb8();
+    let (width, height) = picture.dimensions();
+    (width, height, picture.get_pixel(width / 2, height / 2).0)
+}
+
+fn is_like(colour: [u8; 3], wanted: [u8; 3]) -> bool {
+    colour.iter().zip(wanted).all(|(a, b)| a.abs_diff(b) < 40)
+}
+
+#[tokio::test]
+async fn a_cover_or_a_frame_is_taken_once_and_comes_in_the_width_asked_for() {
+    let shelf = Shelf::new(&["Media"]);
+    shelf.write("Media/Alien.1979.mkv", squeezed(&shelf));
+    shelf.write("Media/Brazil.1985.mkv", &samples().full);
+    let site = Site::open(&shelf, real(), with(program(&shelf, NOTED))).await;
+    let have_art = |tiles: &Vec<Tile>| {
+        tiles.len() == 2
+            && tiles
+                .iter()
+                .all(|t| t.art.poster.is_some() && t.art.wide.is_some())
+    };
+    let tiles = site.until("/api/films", have_art).await;
+
+    // A frame from a fifth into the film, in its true shape, that stands in for the poster as well.
+    let film = &tiles[0];
+    assert_eq!(film.art.poster, film.art.wide);
+    let version = film.art.wide.as_ref().unwrap().version.clone();
+    assert!(!film.art.wide.as_ref().unwrap().is_tall);
+    let address = format!("/api/art/{}/wide", film.id);
+    for (query, width) in [
+        ("?w=1", 320),
+        ("?w=320", 320),
+        ("?w=321", 640),
+        ("?w=5000", 720),
+        ("", 720),
+    ] {
+        let (w, h, colour) = seen(&site.server.get(&format!("{address}{query}"), &[]).await);
+        assert_eq!((w, h), (width, width / 2), "{query}");
+        assert!(is_like(colour, [0, 0, 254]), "{colour:?}");
+    }
+
+    // A browser keeps the picture of that version for good, and asks again after one without.
+    let named = site
+        .server
+        .get(&format!("{address}?w=320&v={version}"), &[])
+        .await;
+    assert!(named.header("cache-control").contains("immutable"));
+    for query in ["?w=320", "?w=320&v=another"] {
+        let reply = site.server.get(&format!("{address}{query}"), &[]).await;
+        assert_eq!(reply.header("cache-control"), "no-cache");
+    }
+    let tag = [("if-none-match", named.header("etag"))];
+    let again = site.server.get(&format!("{address}?w=320"), &tag).await;
+    assert_eq!(
+        (again.status, again.body.len()),
+        (StatusCode::NOT_MODIFIED, 0)
+    );
+    let other = site.server.get(&format!("{address}?w=640"), &tag).await;
+    assert_eq!(other.status, StatusCode::OK);
+    for wrong in [
+        "/api/art/0123456789abcdef/wide",
+        &format!("/api/art/{}/round", film.id),
+    ] {
+        assert_eq!(
+            site.server.get(wrong, &[]).await.status,
+            StatusCode::NOT_FOUND
+        );
+    }
+
+    // The cover is wide, so there is no need for a frame. One ffmpeg ran after the other.
+    assert_eq!(runs(&shelf), ["start", "end", "start", "end"]);
+    site.close().await;
+    let site = Site::open(&shelf, real(), with(program(&shelf, NOTED))).await;
+    assert_eq!(site.json::<Vec<Tile>>("/api/films").await, tiles);
+    sleep(Duration::from_millis(500)).await;
+    assert_eq!(runs(&shelf).len(), 4);
+}
+
+#[tokio::test]
+async fn pictures_from_tmdb_come_before_a_frame() {
+    let mut shelf = Shelf::new(&["Media"]);
+    shelf.video("Media/Heat.1995.mkv", 170);
+    shelf.video("Media/Dark/Dark S01E01.mkv", 50);
+    let tmdb = Tmdb::new().await;
+    let film = json!({ "poster_path": "/poster-film.png", "backdrop_path": "/wide-film.png" });
+    tmdb.film(949, "Heat", 1995, 170, film);
+    tmdb.series(
+        7,
+        "Dark",
+        2017,
+        50,
+        &[1],
+        json!({ "poster_path": "/poster-series.png" }),
+    );
+    shelf.settings.tmdb_key = Some(Secret(KEY.to_owned()));
+    let options = metadata::Options {
+        tmdb: tmdb.address(),
+        ..with(program(&shelf, NOTED))
+    };
+    let library = Options {
+        remember: Duration::ZERO,
+        ..shelf.lengths()
+    };
+    let site = Site::open(&shelf, library, options).await;
+    let has_art = |tiles: &Vec<Tile>| {
+        tiles
+            .iter()
+            .any(|t| t.art.poster.as_ref().is_some_and(|p| p.is_tall) && t.art.wide.is_some())
+    };
+    let film = site.until("/api/films", has_art).await.remove(0);
+    let series = site.until("/api/series", has_art).await.remove(0);
+    let episode = site
+        .json::<Series>(&format!("/api/series/{}", series.id))
+        .await;
+    let episode = episode.seasons[0].episodes[0].file.id.clone();
+    for (id, shape, name, size) in [
+        (&film.id, "poster", "poster-film.png", (640, 960)),
+        (&film.id, "wide", "wide-film.png", (640, 360)),
+        (&series.id, "poster", "poster-series.png", (640, 960)),
+        // It has none of its own.
+        (&series.id, "wide", "still-7-1-1.png", (640, 360)),
+        (&episode, "poster", "still-7-1-1.png", (640, 360)),
+    ] {
+        let reply = site
+            .server
+            .get(&format!("/api/art/{id}/{shape}?w=640"), &[])
+            .await;
+        let (width, height, colour) = seen(&reply);
+        assert_eq!((width, height), size, "{name}");
+        let wanted = blake3::hash(name.as_bytes()).as_bytes()[..3]
+            .try_into()
+            .unwrap();
+        assert!(
+            is_like(colour, wanted),
+            "{name}: {colour:?}, not {wanted:?}"
+        );
+    }
+    assert!(runs(&shelf).is_empty(), "{:?}", runs(&shelf));
+
+    // Of a film that is gone for good no picture stays.
+    let kept = || {
+        std::fs::read_dir(shelf.path("data/artwork"))
+            .unwrap()
+            .count()
+    };
+    assert_eq!(kept(), 4 * WIDTHS.len());
+    shelf.remove("Media/Heat.1995.mkv");
+    site.shows("/api/films", &[]).await;
+    site.library.rescan().await;
+    // It goes with the next change.
+    shelf.write("Media/Unfinished.mkv", "not yet");
+    soon(|| kept() == 2 * WIDTHS.len()).await;
+}
+
+#[tokio::test]
+async fn while_a_video_streams_no_picture_is_taken_from_its_disk() {
+    let shelf = Shelf::new(&["Media", "More"]);
+    shelf.video("Media/Alien.1979.mkv", 117);
+    let mut options = with(program(
+        &shelf,
+        "echo \"$*\" >> \"$here/runs\"; cat \"$here/frame.png\"",
+    ));
+    options.artwork.beside_streams = Duration::from_secs(3600);
+    shelf.write("frame.png", crate::tmdb::picture("frame"));
+    let site = Site::open(&shelf, shelf.lengths(), options).await;
+    soon(|| runs(&shelf).len() == 1).await;
+    let link = shelf.link(&site.library, "Media/Alien.1979.mkv");
+    let link = link.strip_prefix("https://media.example").unwrap();
+    assert_eq!(site.server.get(link, &[]).await.status, StatusCode::OK);
+
+    shelf.video("Media/Brazil.1985.mkv", 143);
+    site.shows("/api/films", &["Alien", "Brazil"]).await;
+    // The other disk is at rest.
+    shelf.video("More/Casablanca.1942.mkv", 102);
+    soon(|| runs(&shelf).len() == 2).await;
+    sleep(Duration::from_millis(500)).await;
+    assert!(runs(&shelf)[1].contains("Casablanca"), "{:?}", runs(&shelf));
+    assert_eq!(runs(&shelf).len(), 2);
+}
+
+#[tokio::test]
+async fn a_frame_that_cannot_be_taken_is_tried_again_and_holds_up_no_other() {
+    let shelf = Shelf::new(&["Media"]);
+    shelf.video("Media/Alien.1979.mkv", 117);
+    shelf.video("Media/Brazil.1985.mkv", 143);
+    let picture = crate::tmdb::picture("frame");
+    shelf.write("frame.png", picture);
+    // The one can't be read before the file `ready` is there.
+    let script = "echo \"$*\" >> \"$here/runs\"\n\
+        case \"$*\" in *Alien*) [ -e \"$here/ready\" ] || exit 1 ;; esac\n\
+        cat \"$here/frame.png\"";
+    let site = Site::open(&shelf, shelf.lengths(), with(program(&shelf, script))).await;
+    let have_art = |wanted: [bool; 2]| {
+        move |tiles: &Vec<Tile>| tiles.iter().map(|t| t.art.wide.is_some()).eq(wanted)
+    };
+    site.until("/api/films", have_art([false, true])).await;
+    shelf.write("ready", "");
+    site.until("/api/films", have_art([true, true])).await;
+    let of_the_good = runs(&shelf)
+        .iter()
+        .filter(|run| run.contains("Brazil"))
+        .count();
+    assert_eq!(of_the_good, 1);
+}

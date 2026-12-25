@@ -30,7 +30,8 @@ const SCHEDULE: [(u32, u32); 6] = [
 /// Later on.
 const LAST: u32 = 24 * 60;
 
-fn wait(failing: Duration, minute: Duration) -> Duration {
+/// How long to wait for the next try of what has been failing for a time.
+pub fn wait(failing: Duration, minute: Duration) -> Duration {
     let step = SCHEDULE.iter().find(|(until, _)| failing < *until * minute);
     step.map_or(LAST, |(_, wait)| *wait) * minute
 }
@@ -141,7 +142,11 @@ impl Queue {
 }
 
 /// Reads one video after the other. `work` tells when there may be more of them.
-pub async fn keep_reading(inner: Arc<Inner>, options: Arc<Options>, mut work: watch::Receiver<()>) {
+pub(super) async fn keep_reading(
+    inner: Arc<Inner>,
+    options: Arc<Options>,
+    mut work: watch::Receiver<()>,
+) {
     loop {
         work.borrow_and_update();
         let due = match inner.queue.next(&inner) {

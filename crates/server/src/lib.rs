@@ -1,8 +1,11 @@
 //! Serves the files of a media library to external players, each under a permanent link.
 
+pub mod api;
+pub mod artwork;
 mod disk;
 pub mod library;
 pub mod link;
+pub mod metadata;
 pub mod serve;
 pub mod settings;
 mod store;

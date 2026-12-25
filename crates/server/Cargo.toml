@@ -8,13 +8,16 @@ publish.workspace = true
 
 [dependencies]
 anyhow = "1.0"
-axum = { version = "0.8", default-features = false }
+axum = { version = "0.8", default-features = false, features = ["json", "query"] }
 blake3 = "1.8"
 bytes = "1.12"
 http-body = "1.1"
 hyper = { version = "1.13", features = ["http1", "server"] }
 hyper-util = { version = "0.1", features = ["service", "tokio"] }
 ignore = "0.4"
+image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp"] }
+media-browser-api = { path = "../api" }
+media-browser-metadata = { path = "../metadata" }
 media-browser-names = { path = "../names" }
 natord = "1.0"
 notify = "9.0"

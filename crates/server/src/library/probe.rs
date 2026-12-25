@@ -82,7 +82,7 @@ pub async fn probe(options: &Options, disk: &Disk, item: &Item, limit: Duration)
 }
 
 /// Why the file can't be judged now: it can't be opened, is another version, or its disk hangs.
-async fn trouble(disk: &Disk, item: &Item) -> Option<Outcome> {
+pub async fn trouble(disk: &Disk, item: &Item) -> Option<Outcome> {
     let (path, version) = (item.path.clone(), item.version);
     let looked = disk.run(path.clone(), move || {
         let mut file = File::open(path)?;

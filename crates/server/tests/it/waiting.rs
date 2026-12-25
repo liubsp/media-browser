@@ -19,7 +19,7 @@ use crate::support::{pattern, serve_library};
 /// Long enough for whatever doesn't wait for a disk.
 const SOON: Duration = Duration::from_secs(5);
 
-async fn soon(holds: impl Fn() -> bool) {
+pub async fn soon(holds: impl Fn() -> bool) {
     let waited = timeout(SOON, async {
         while !holds() {
             sleep(Duration::from_millis(5)).await;
@@ -30,14 +30,14 @@ async fn soon(holds: impl Fn() -> bool) {
 
 /// A disk that says nothing until it is freed, at the latest when the test ends.
 #[derive(Clone, Default)]
-struct Silence(Arc<(Mutex<bool>, Condvar, AtomicUsize)>);
+pub struct Silence(Arc<(Mutex<bool>, Condvar, AtomicUsize)>);
 
 impl Silence {
-    fn begin(&self) {
+    pub fn begin(&self) {
         *self.0.0.lock().unwrap() = true;
     }
 
-    fn end(&self) {
+    pub fn end(&self) {
         *self.0.0.lock().unwrap() = false;
         self.0.1.notify_all();
     }
@@ -50,12 +50,12 @@ impl Silence {
     }
 
     /// How many threads wait for the disk.
-    fn waiting(&self) -> usize {
+    pub fn waiting(&self) -> usize {
         self.0.2.load(Ordering::Relaxed)
     }
 
     /// Of everything under `root`.
-    fn options(&self, root: &Path) -> Options {
+    pub fn options(&self, root: &Path) -> Options {
         let (scan, request) = (self.clone(), self.clone());
         let (scanned, requested) = (root.to_owned(), root.to_owned());
         Options {
@@ -76,7 +76,7 @@ impl Silence {
     }
 }
 
-struct Freed(Silence);
+pub struct Freed(pub Silence);
 
 impl Drop for Freed {
     fn drop(&mut self) {
@@ -268,7 +268,7 @@ async fn the_time_of_a_file_does_not_make_it_complete() {
 }
 
 /// Counts how often the root was listed.
-fn counting(shelf: &Shelf, looks: &Arc<AtomicUsize>) -> Options {
+pub fn counting(shelf: &Shelf, looks: &Arc<AtomicUsize>) -> Options {
     let (looks, root) = (Arc::clone(looks), shelf.path("Media"));
     Options {
         // Nobody but the test asks.

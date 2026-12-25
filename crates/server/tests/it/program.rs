@@ -131,6 +131,10 @@ fn a_link_outlives_restarts_and_the_data_folder() {
         program.request(&link).read_to_end(&mut answer).unwrap();
         assert!(answer.starts_with(b"HTTP/1.1 200 OK\r\n"));
         assert!(answer.ends_with(&content));
+        let mut page = String::new();
+        let mut asked = program.request("/api/folders?path=Media");
+        asked.read_to_string(&mut page).unwrap();
+        assert!(page.contains(r#""name":"Alien (1979)""#), "{page}");
         let took = program.stop(signal);
         assert!(took < Duration::from_secs(2), "stopping took {took:?}");
     }

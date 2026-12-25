@@ -5,6 +5,7 @@ use std::process::Command;
 use std::sync::Arc;
 use std::time::Duration;
 
+use axum::Router;
 use axum::http::{HeaderMap, Method, Request, StatusCode};
 use bytes::Bytes;
 use http_body_util::{BodyExt, Empty};
@@ -63,10 +64,13 @@ impl Media {
 }
 
 pub async fn serve_library(library: Library, tls: Option<Certificates>) -> Server {
+    let files = Arc::new(library);
+    serve_router(router(AppState { files }), tls).await
+}
+
+pub async fn serve_router(router: Router, tls: Option<Certificates>) -> Server {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
-    let files = Arc::new(library);
-    let router = router(AppState { files });
     tokio::spawn(serve::serve(listener, tls, router, std::future::pending()));
     Server { address }
 }
@@ -120,6 +124,11 @@ impl Server {
     pub async fn get(&self, path: &str, headers: &[(&str, &str)]) -> Reply {
         let mut connection = self.connect().await;
         collect(send(&mut connection, Method::GET, path, headers).await).await
+    }
+
+    pub async fn post(&self, path: &str) -> Reply {
+        let mut connection = self.connect().await;
+        collect(send(&mut connection, Method::POST, path, &[]).await).await
     }
 
     pub async fn connect(&self) -> SendRequest<Empty<Bytes>> {

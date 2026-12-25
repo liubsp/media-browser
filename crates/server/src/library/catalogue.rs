@@ -9,7 +9,7 @@ use std::str::FromStr;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use media_browser_names::{Recognised, recognise};
+use media_browser_names::{Recognised, other_reading, recognise};
 use unicode_normalization::UnicodeNormalization;
 use unicode_normalization::char::is_combining_mark;
 use url::Url;
@@ -74,6 +74,8 @@ pub struct Item {
     pub(super) other_links: Vec<(MediaId, String)>,
     /// The film, or the episode with its series' name, season and numbers.
     pub recognised: Recognised,
+    /// What its name says if it is read in the other of two ways.
+    pub other: Option<Recognised>,
     /// The series an episode belongs to.
     pub series: Option<SeriesId>,
     pub version: Version,
@@ -93,7 +95,9 @@ pub struct Item {
     pub(super) stray: Option<u64>,
     pub(super) root_index: usize,
     /// The words it is found by.
-    search: String,
+    pub(super) search: String,
+    /// The words an episode's series is found by.
+    pub(super) series_search: Arc<str>,
 }
 
 impl Item {
@@ -116,9 +120,14 @@ impl Item {
         } = record;
         let file_name = file_name(&inside);
         // One name the recogniser stumbles over must not take the whole root out of the library.
-        let recognised = catch_unwind(|| recognise(&inside)).unwrap_or_else(|_| {
+        let read = catch_unwind(|| {
+            let recognised = recognise(&inside);
+            let other = other_reading(&inside, &recognised);
+            (recognised, other)
+        });
+        let (recognised, other) = read.unwrap_or_else(|_| {
             let title = stem(&file_name).to_owned();
-            Recognised::Unknown { title }
+            (Recognised::Unknown { title }, None)
         });
         let series = match &recognised {
             Recognised::Episode { series, year, .. } => Some(SeriesId::new(series, *year)),
@@ -133,6 +142,7 @@ impl Item {
             link_name,
             other_links,
             recognised,
+            other,
             series,
             version,
             node,
@@ -146,11 +156,15 @@ impl Item {
             failing,
             root_index,
             search: String::new(),
+            series_search: "".into(),
         };
-        item.search = match &item.recognised {
-            Recognised::Episode { series, .. } => fold(&format!("{series} {}", item.title())),
-            _ => fold(&format!("{} {}", item.title(), item.file_name)),
-        };
+        if let Recognised::Episode { series, year, .. } = &item.recognised {
+            let year = year.map(|year| year.to_string()).unwrap_or_default();
+            item.series_search = fold(&format!("{series} {year}")).into();
+            item.search = fold(&format!("{series} {}", item.title()));
+        } else {
+            item.search = fold(&format!("{} {}", item.title(), item.file_name));
+        }
         item
     }
 
@@ -237,7 +251,9 @@ impl Item {
 }
 
 /// Names a series by its name and year alone, so its id outlives a lost database.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
 pub struct SeriesId(MediaId);
 
 impl SeriesId {
@@ -307,6 +323,8 @@ pub struct Subfolder {
     pub path: String,
     pub name: String,
     pub available: bool,
+    /// How many folders and videos opening it shows.
+    pub entries: usize,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -383,11 +401,22 @@ impl Catalogue {
     pub fn folder(&self, path: &str) -> Option<Folder> {
         let (root_name, inside) = path.split_once('/').unwrap_or((path, ""));
         if root_name.is_empty() {
-            let folders = self.roots.iter().map(|root| Subfolder {
-                path: root.name.clone(),
-                name: root.name.clone(),
-                available: root.available,
-            });
+            let entries = |root| {
+                let names = self
+                    .in_root(root)
+                    .filter_map(|item| item.inside.iter().next());
+                names.collect::<HashSet<_>>().len()
+            };
+            let folders = self
+                .roots
+                .iter()
+                .enumerate()
+                .map(|(index, root)| Subfolder {
+                    path: root.name.clone(),
+                    name: root.name.clone(),
+                    available: root.available,
+                    entries: entries(index),
+                });
             return Some(Folder {
                 path: String::new(),
                 name: String::new(),
@@ -399,7 +428,7 @@ impl Catalogue {
         let root = self.roots.iter().position(|root| root.name == root_name)?;
         let wanted: Vec<&str> = inside.split('/').filter(|name| !name.is_empty()).collect();
 
-        let mut folders = BTreeMap::new();
+        let mut folders: BTreeMap<String, (bool, HashSet<_>)> = BTreeMap::new();
         let mut files = Vec::new();
         for item in self.in_root(root) {
             let mut names = item.inside.iter().map(|name| name.to_string_lossy());
@@ -407,8 +436,10 @@ impl Catalogue {
                 continue;
             }
             match (names.next(), names.next()) {
-                (Some(folder), Some(_)) => {
-                    *folders.entry(folder.into_owned()).or_insert(false) |= item.available;
+                (Some(folder), Some(entry)) => {
+                    let folder = folders.entry(folder.into_owned()).or_default();
+                    folder.0 |= item.available;
+                    folder.1.insert(entry);
                 }
                 (Some(_), None) => files.push(Arc::clone(item)),
                 (None, _) => {}
@@ -421,10 +452,11 @@ impl Catalogue {
         let path = [&[root_name], &wanted[..]].concat().join("/");
         let mut folders: Vec<_> = folders
             .into_iter()
-            .map(|(name, available)| Subfolder {
+            .map(|(name, (available, entries))| Subfolder {
                 path: format!("{path}/{name}"),
                 name,
                 available,
+                entries: entries.len(),
             })
             .collect();
         folders.sort_by(|a, b| natord::compare_ignore_case(&a.name, &b.name));
@@ -479,7 +511,9 @@ pub(super) fn series(items: &[Arc<Item>], only: Option<SeriesId>) -> Vec<Series>
         .filter_map(|(id, episodes)| one_series(id, episodes))
         .collect();
     series.sort_by(|a, b| {
-        natord::compare_ignore_case(&a.name, &b.name).then_with(|| a.year.cmp(&b.year))
+        natord::compare_ignore_case(&a.name, &b.name)
+            .then_with(|| a.year.cmp(&b.year))
+            .then_with(|| a.id.cmp(&b.id))
     });
     series
 }
@@ -531,6 +565,7 @@ pub(super) fn recently_added(items: &[Arc<Item>], limit: usize) -> Vec<Arc<Item>
             .cmp(&a.added)
             .then_with(|| b.number().cmp(&a.number()))
             .then_with(|| a.inside.cmp(&b.inside))
+            .then_with(|| a.root_index.cmp(&b.root_index))
     });
     let mut series = HashSet::new();
     items
@@ -557,19 +592,22 @@ pub(super) fn search(items: &[Arc<Item>], text: &str) -> Found {
         ..Found::default()
     };
     for series in series(items, None) {
-        let year = series.year.map(|y| y.to_string()).unwrap_or_default();
-        if holds(&fold(&format!("{} {year}", series.name))) {
+        let episodes = series.seasons.iter().flat_map(|season| &season.episodes);
+        if episodes
+            .clone()
+            .any(|episode| holds(&episode.series_search))
+        {
             found.series.push(series);
         } else {
-            let episodes = series.seasons.into_iter().flat_map(|s| s.episodes);
-            found.episodes.extend(episodes.filter(|e| holds(&e.search)));
+            let found = &mut found.episodes;
+            found.extend(episodes.filter(|e| holds(&e.search)).cloned());
         }
     }
     found
 }
 
 /// Without case and accents, so that `pokemon` finds `Pokémon`.
-fn fold(text: &str) -> String {
+pub(super) fn fold(text: &str) -> String {
     text.nfkd()
         .filter(|c| !is_combining_mark(*c))
         .collect::<String>()

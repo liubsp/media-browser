@@ -4,7 +4,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, bail};
+use media_browser_server::api::Api;
 use media_browser_server::library::{Library, Options};
+use media_browser_server::metadata::{self, Metadata};
 use media_browser_server::settings::Settings;
 use media_browser_server::tls::Certificates;
 use media_browser_server::{AppState, router, serve};
@@ -58,6 +60,12 @@ async fn run(settings: Settings) -> anyhow::Result<()> {
         .with_context(|| format!("cannot listen on {}", settings.listen))?;
 
     let library = Library::open(&settings, Options::default()).await?;
+    let metadata = Metadata::open(&settings, library.clone(), metadata::Options::default()).await?;
+    let api = Api::new(
+        library.clone(),
+        metadata.clone(),
+        settings.public_url.clone(),
+    );
     let files = Arc::new(library.clone());
     let mut terminate = signal(SignalKind::terminate())?;
     let mut interrupt = signal(SignalKind::interrupt())?;
@@ -70,7 +78,9 @@ async fn run(settings: Settings) -> anyhow::Result<()> {
     };
 
     tracing::info!("listening on {}", listener.local_addr()?);
-    serve::serve(listener, tls, router(AppState { files }), stop).await;
+    let router = router(AppState { files }).merge(api.router());
+    serve::serve(listener, tls, router, stop).await;
+    metadata.close().await;
     library.close().await;
     Ok(())
 }
