@@ -321,11 +321,7 @@ async fn a_picture_is_fetched_once_and_a_missing_one_tried_again_later() {
     let library = Library::new(|_| None).await;
     let address = library.stub.address.clone();
     library.stub.now(move |path| match path {
-        "/pictures/w780/there.jpg" => Some(Reply {
-            status: 200,
-            headers: Vec::new(),
-            body: b"a picture".to_vec(),
-        }),
+        "/pictures/w780/there.jpg" => Some(Reply::picture(b"\xff\xd8\xff a picture")),
         path if path.starts_with("/configuration") => Some(Reply::json(&json!({ "images": {
             "secure_base_url": format!("{address}/pictures/"),
             "poster_sizes": ["w500", "w780"], "backdrop_sizes": [], "still_sizes": [],
@@ -342,7 +338,7 @@ async fn a_picture_is_fetched_once_and_a_missing_one_tried_again_later() {
     let mut outcomes = library.jobs.take_outcomes();
     outcomes.sort_by_key(|(id, _)| *id);
     let expected = [
-        (there, Outcome::Picture(b"a picture".to_vec())),
+        (there, Outcome::Picture(b"\xff\xd8\xff a picture".to_vec())),
         (gone, Outcome::NotFound),
     ];
     assert_eq!(outcomes, expected);

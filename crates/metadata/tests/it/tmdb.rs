@@ -16,6 +16,18 @@ fn tmdb(stub: &Stub) -> Tmdb {
     Tmdb::new(KEY, "en", &format!("{}/3", stub.address)).unwrap()
 }
 
+const JPEG: &[u8] = b"\xff\xd8\xff a picture";
+const PNG: &[u8] = b"\x89PNG\r\n\x1a\n another";
+
+fn configuration(address: &str) -> Value {
+    json!({ "images": {
+        "base_url": "http://unused.invalid/", "secure_base_url": format!("{address}/t/p/"),
+        "poster_sizes": ["w92", "w154", "w185", "w342", "w500", "w780", "original"],
+        "backdrop_sizes": ["w300", "w780", "w1280", "original"],
+        "still_sizes": ["w92", "w185", "w300", "original"],
+    } })
+}
+
 fn answer(body: Value) -> impl Fn(&str) -> Option<Reply> + Send + Sync + 'static {
     move |_| Some(Reply::json(&body))
 }
@@ -215,27 +227,13 @@ async fn an_imdb_id_leads_to_a_film_a_series_or_the_series_of_an_episode() {
 #[tokio::test]
 async fn a_picture_comes_from_the_configured_address_in_a_fitting_size_and_without_the_key() {
     let pictures = Stub::new(|path| match path {
-        "/t/p/w780/poster.jpg" => Some(Reply {
-            status: 200,
-            headers: vec![("content-type", "image/jpeg".to_owned())],
-            body: b"poster".to_vec(),
-        }),
-        "/t/p/original/still.jpg" => Some(Reply {
-            status: 200,
-            headers: Vec::new(),
-            body: b"still".to_vec(),
-        }),
+        "/t/p/w780/poster.jpg" => Some(Reply::picture(JPEG)),
+        "/t/p/original/still.jpg" => Some(Reply::picture(PNG)),
         "/t/p/w1280/locked.jpg" => Some(Reply::failure(403)),
         _ => Some(Reply::failure(404)),
     })
     .await;
-    let api = Stub::new(answer(json!({ "images": {
-        "base_url": "http://unused.invalid/", "secure_base_url": format!("{}/t/p/", pictures.address),
-        "poster_sizes": ["w92", "w154", "w185", "w342", "w500", "w780", "original"],
-        "backdrop_sizes": ["w300", "w780", "w1280", "original"],
-        "still_sizes": ["w92", "w185", "w300", "original"],
-    } })))
-    .await;
+    let api = Stub::new(answer(configuration(&pictures.address))).await;
     let tmdb = tmdb(&api);
     let picture = |id: &str, used_as| {
         let id = PictureId(id.to_owned());
@@ -251,11 +249,11 @@ async fn a_picture_comes_from_the_configured_address_in_a_fitting_size_and_witho
     );
     assert_eq!(
         picture("/poster.jpg", PictureUse::Poster).await.as_deref(),
-        Some(&b"poster"[..])
+        Some(JPEG)
     );
     assert_eq!(
         picture("/still.jpg", PictureUse::Still).await.as_deref(),
-        Some(&b"still"[..])
+        Some(PNG)
     );
     assert_eq!(picture("/gone.jpg", PictureUse::Wide).await, None);
     assert_eq!(
@@ -277,6 +275,7 @@ async fn failures_tell_whether_and_when_to_ask_again() {
         status: 200,
         headers: vec![("content-type", "text/html".to_owned())],
         body: b"<html>Please sign in to this network</html>".to_vec(),
+        tells_length: true,
     };
     let cases = [
         (None, Unavailable, None),
@@ -310,6 +309,8 @@ async fn failures_tell_whether_and_when_to_ask_again() {
         (Some(html), Unavailable, None),
         (Some(Reply::failure(401)), KeyRefused, None),
         (Some(Reply::failure(403)), KeyRefused, None),
+        // The search itself is always there, so something else answers in its place.
+        (Some(Reply::failure(404)), Unavailable, None),
         (Some(Reply::failure(400)), Rejected, None),
         (Some(Reply::failure(422)), Rejected, None),
     ];
@@ -417,5 +418,133 @@ async fn the_key_stays_out_of_logs_and_errors() {
             "{}",
             told.lines().find(|line| line.contains(secret)).unwrap()
         );
+    }
+}
+
+#[tokio::test]
+async fn what_an_answer_sets_to_null_is_missing() {
+    let page = json!({
+        "id": 11, "title": "The Silent Harbour", "original_title": null, "release_date": null, "runtime": null,
+        "genres": [{ "id": 18, "name": null }, { "id": 35, "name": "Comedy" }], "origin_country": null,
+        "production_countries": null, "vote_count": null, "episode_run_time": null, "seasons": null,
+        "alternative_titles": { "titles": [{ "title": null }, { "title": "Harbour" }] },
+        "translations": { "translations": [{ "iso_639_1": "de", "data": null }, null] },
+    });
+    let stub = Stub::new(answer(page)).await;
+    let film = tmdb(&stub).film(11).await.unwrap().unwrap();
+    assert_eq!(film.title, "The Silent Harbour");
+    assert_eq!(
+        (film.genres, film.countries),
+        (vec!["Comedy".to_owned()], vec![])
+    );
+    assert_eq!(
+        (film.other_titles, film.votes),
+        (vec!["Harbour".to_owned()], 0)
+    );
+    let series = tmdb(&stub).series(11).await.unwrap().unwrap();
+    assert!(series.seasons.is_empty());
+
+    let nothing =
+        json!({ "id": 11, "alternative_titles": null, "translations": null, "genres": null });
+    let stub = Stub::new(answer(nothing)).await;
+    assert!(tmdb(&stub).film(11).await.unwrap().is_some());
+}
+
+#[tokio::test]
+async fn one_odd_result_does_not_hide_the_others() {
+    let results = json!([
+        { "id": 1, "title": "Odd", "vote_count": -1 },
+        null,
+        { "title": "Without an id" },
+        { "id": 2, "title": "Good" },
+    ]);
+    let stub = Stub::new(answer(json!({ "results": results }))).await;
+    let query = query("Any", None, EntryKind::Film);
+    let found = tmdb(&stub).search(&query).await.unwrap();
+    let titles: Vec<_> = found.iter().map(|found| found.title.as_str()).collect();
+    assert_eq!(titles, ["Good"]);
+}
+
+#[tokio::test]
+async fn a_strange_answer_is_the_fault_of_one_request_and_none_at_all_that_of_the_provider() {
+    let query = query("Any", None, EntryKind::Film);
+    for body in [
+        json!([]),
+        json!({ "results": null }),
+        json!({ "results": [{ "title": "Without an id" }] }),
+        json!({ "status_message": "Fine" }),
+    ] {
+        let stub = Stub::new(answer(body.clone())).await;
+        let error = tmdb(&stub).search(&query).await.expect_err("strange");
+        assert_eq!(error.kind, ErrorKind::Rejected, "{body}");
+    }
+    let stub = Stub::new(|_| {
+        Some(Reply {
+            body: b"{ \"results\": [".to_vec(),
+            ..Reply::json(&json!(null))
+        })
+    })
+    .await;
+    let error = tmdb(&stub).search(&query).await.expect_err("cut off");
+    assert_eq!(error.kind, ErrorKind::Unavailable);
+}
+
+/// What comes of a picture that is answered like this.
+async fn picture(reply: Reply) -> Result<Option<Vec<u8>>, ErrorKind> {
+    let pictures = Stub::new(move |_| Some(reply.clone())).await;
+    let api = Stub::new(answer(configuration(&pictures.address))).await;
+    let id = PictureId("/poster.jpg".to_owned());
+    let picture = tmdb(&api).picture(&id, PictureUse::Poster).await;
+    picture.map_err(|error| error.kind)
+}
+
+#[tokio::test]
+async fn only_a_picture_is_taken_for_one() {
+    for body in [JPEG, PNG, b"RIFF\x20\x00\x00\x00WEBPVP8 "] {
+        assert_eq!(picture(Reply::picture(body)).await, Ok(Some(body.to_vec())));
+    }
+    for body in [
+        &b""[..],
+        b"<html><script>alert(1)</script>",
+        b"RIFF\x20\x00\x00\x00WAVE",
+    ] {
+        assert_eq!(
+            picture(Reply::picture(body)).await,
+            Err(ErrorKind::Rejected)
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_picture_far_too_large_counts_as_missing() {
+    let of = |length: usize| [JPEG, &vec![0; length - JPEG.len()]].concat();
+    let fits = picture(Reply::picture(of(10 << 20))).await;
+    assert_eq!(fits.unwrap().unwrap().len(), 10 << 20);
+    for tells_length in [true, false] {
+        let reply = Reply {
+            tells_length,
+            ..Reply::picture(of((10 << 20) + 1))
+        };
+        assert_eq!(picture(reply).await, Ok(None));
+    }
+}
+
+#[tokio::test]
+async fn pictures_come_only_from_the_providers_own_server() {
+    // None of them exists, should one be asked after all.
+    for address in [
+        "http://nobody.invalid.tmdb.org",
+        "https://image.tmdb.org.invalid",
+        "https://nobody.invalid-nottmdb.org",
+        "http://192.0.2.1",
+        "https://127.0.0.1.invalid",
+    ] {
+        let api = Stub::new(answer(configuration(address))).await;
+        let id = PictureId("/poster.jpg".to_owned());
+        let error = tmdb(&api)
+            .picture(&id, PictureUse::Poster)
+            .await
+            .unwrap_err();
+        assert!(error.reason.contains("address"), "{address}: {error}");
     }
 }

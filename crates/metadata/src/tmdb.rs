@@ -8,9 +8,11 @@ use std::time::{Duration, SystemTime};
 use reqwest::header::{AUTHORIZATION, DATE, HeaderMap, HeaderValue, RETRY_AFTER};
 use reqwest::redirect::Policy;
 use reqwest::{Client, StatusCode, Url};
-use serde::Deserialize;
 use serde::de::DeserializeOwned;
+use serde::{Deserialize, Deserializer};
+use serde_json::Value;
 use tokio::sync::OnceCell;
+use tracing::{debug, warn};
 
 use crate::{
     Candidate, EntryId, EntryKind, Episode, ErrorKind, Film, PictureId, PictureUse, Provider,
@@ -27,6 +29,10 @@ const TIMEOUT: Duration = Duration::from_secs(180);
 
 /// More than any answer holds, so that a faulty one can't fill the memory.
 const LARGEST_ANSWER: usize = 64 << 20;
+const LARGEST_PICTURE: usize = 10 << 20;
+
+/// Where TMDB keeps its pictures: here or on a server below.
+const PICTURE_HOST: &str = "tmdb.org";
 
 /// TMDB takes at most this many additions to one request.
 const ADDITIONS: usize = 20;
@@ -124,54 +130,95 @@ impl Tmdb {
             }
             Access::Token(token) => self.client.get(url).header(AUTHORIZATION, token),
         };
-        let Some(body) = fetch(request).await? else {
-            return Ok(None);
+        let body = match fetch(request, LARGEST_ANSWER).await? {
+            Fetched::Body(body) => body,
+            Fetched::Nothing => return Ok(None),
+            Fetched::TooLarge => return Err(strange("is far too large")),
         };
-        // The error's own text may quote the answer, so only its place is told.
-        serde_json::from_slice(&body).map(Some).map_err(|error| {
-            let place = format!("line {} column {}", error.line(), error.column());
-            let reason = format!("TMDB's answer is not what it should be, at {place}");
-            ProviderError::new(ErrorKind::Unavailable, reason)
-        })
+        // The errors' own texts may quote the answer. What isn't JSON comes from something else than TMDB; strange JSON may
+        // be the fault of this one entry.
+        let answer: Value = serde_json::from_slice(&body)
+            .map_err(|_| ProviderError::new(ErrorKind::Unavailable, "TMDB's answer is no JSON"))?;
+        serde_json::from_value(answer)
+            .map(Some)
+            .map_err(|_| strange("lacks what it should hold"))
     }
 
     async fn pictures(&self) -> Result<&Pictures, ProviderError> {
         self.pictures
             .get_or_try_init(|| async {
                 let answer: Option<Configuration> = self.ask(&["configuration"], &[]).await?;
-                answer.map(|answer| answer.images).ok_or_else(|| {
-                    ProviderError::new(
-                        ErrorKind::Unavailable,
-                        "TMDB tells no address of its pictures",
-                    )
-                })
+                let pictures = answer.map(|answer| answer.images);
+                pictures
+                    .filter(|pictures| self.is_own(&pictures.secure_base_url))
+                    .ok_or_else(|| {
+                        ProviderError::new(
+                            ErrorKind::Unavailable,
+                            "TMDB tells no address of its pictures that can be trusted",
+                        )
+                    })
             })
             .await
     }
+
+    /// Whether pictures may be fetched from `address`: only TMDB's own server, and one on this machine if TMDB's place is
+    /// taken by one, as in tests.
+    fn is_own(&self, address: &str) -> bool {
+        let Ok(address) = Url::parse(address) else {
+            return false;
+        };
+        let host = address.host_str().unwrap_or_default();
+        let is_tmdb = host
+            .strip_suffix(PICTURE_HOST)
+            .is_some_and(|before| before.is_empty() || before.ends_with('.'));
+        address.scheme() == "https" && is_tmdb || is_local(&address) && is_local(&self.base)
+    }
 }
 
-/// Sends a request and reads the whole answer; `None` if there is nothing at its address.
-async fn fetch(request: reqwest::RequestBuilder) -> Result<Option<Vec<u8>>, ProviderError> {
+fn is_local(address: &Url) -> bool {
+    matches!(
+        address.host_str(),
+        Some("127.0.0.1" | "[::1]" | "localhost")
+    )
+}
+
+/// An answer that is wrong in itself, while the provider works.
+fn strange(what: &str) -> ProviderError {
+    ProviderError::new(ErrorKind::Rejected, format!("TMDB's answer {what}"))
+}
+
+enum Fetched {
+    Body(Vec<u8>),
+    /// There is nothing at the address.
+    Nothing,
+    TooLarge,
+}
+
+/// Sends a request and reads the whole answer, if it has at most `largest` bytes.
+async fn fetch(request: reqwest::RequestBuilder, largest: usize) -> Result<Fetched, ProviderError> {
     let unavailable = |error| ProviderError::new(ErrorKind::Unavailable, told(error));
     let mut answer = request.send().await.map_err(unavailable)?;
     let status = answer.status();
     if status == StatusCode::NOT_FOUND {
-        return Ok(None);
+        return Ok(Fetched::Nothing);
     }
     if status != StatusCode::OK {
         return Err(refused(status, answer.headers()));
     }
+    if answer
+        .content_length()
+        .is_some_and(|length| length > largest as u64)
+    {
+        return Ok(Fetched::TooLarge);
+    }
     let mut body = Vec::new();
     while let Some(part) = answer.chunk().await.map_err(unavailable)? {
-        if body.len() + part.len() > LARGEST_ANSWER {
-            return Err(ProviderError::new(
-                ErrorKind::Rejected,
-                "TMDB's answer is far too large",
-            ));
+        if body.len() + part.len() > largest {
+            return Ok(Fetched::TooLarge);
         }
         body.extend_from_slice(&part);
     }
-    Ok(Some(body))
+    Ok(Fetched::Body(body))
 }
 
 fn refused(status: StatusCode, headers: &HeaderMap) -> ProviderError {
@@ -229,7 +276,14 @@ impl Provider for Tmdb {
             EntryKind::Series => "tv",
         };
         let answer: Option<Found> = self.ask(&["search", what], &parameters).await?;
-        let found = answer.map(|answer| answer.results).unwrap_or_default();
+        // A search finds nothing, but it is never missing itself.
+        let results = answer
+            .ok_or_else(|| ProviderError::new(ErrorKind::Unavailable, "TMDB knows no search"))?
+            .results;
+        let (is_empty, found) = (results.is_empty(), readable::<Page>(results));
+        if found.is_empty() && !is_empty {
+            return Err(strange("holds no result that can be read"));
+        }
         Ok(found
             .into_iter()
             .map(|page| page.candidate(query.kind))
@@ -308,17 +362,15 @@ impl Provider for Tmdb {
                 .map(|number| format!("season/{number}"))
                 .collect();
             let additions = [("append_to_response", &*names.join(","))];
-            let answer: Option<HashMap<String, serde_json::Value>> =
+            let answer: Option<HashMap<String, Value>> =
                 self.ask(&["tv", &id.to_string()], &additions).await?;
             let mut answer = answer.unwrap_or_default();
             for name in &names {
                 let Some(season) = answer.remove(name) else {
                     continue;
                 };
-                let season: SeasonPage = serde_json::from_value(season).map_err(|_| {
-                    let reason = format!("TMDB's answer for {name} is not what it should be");
-                    ProviderError::new(ErrorKind::Unavailable, reason)
-                })?;
+                let season: SeasonPage = serde_json::from_value(season)
+                    .map_err(|_| strange(&format!("for {name} lacks what it should hold")))?;
                 seasons.push(season.into());
             }
         }
@@ -354,18 +406,34 @@ impl Provider for Tmdb {
             })?
             .pop_if_empty()
             .extend([size, id.0.trim_start_matches('/')]);
-        fetch(self.client.get(url))
-            .await
-            .map_err(|error| match error.kind {
-                // Nobody showed a key here, so it is about the picture.
-                ErrorKind::KeyRefused => ProviderError {
-                    kind: ErrorKind::Rejected,
-                    reason: "TMDB refuses the picture".to_owned(),
-                    ..error
-                },
-                _ => error,
-            })
+        let fetched = fetch(self.client.get(url), LARGEST_PICTURE).await;
+        let fetched = fetched.map_err(|error| match error.kind {
+            // Nobody showed a key here, so it is about the picture.
+            ErrorKind::KeyRefused => ProviderError {
+                kind: ErrorKind::Rejected,
+                reason: "TMDB refuses the picture".to_owned(),
+                ..error
+            },
+            _ => error,
+        })?;
+        match fetched {
+            Fetched::Body(body) if is_picture(&body) => Ok(Some(body)),
+            Fetched::Body(_) => Err(strange("is no picture")),
+            Fetched::Nothing => Ok(None),
+            Fetched::TooLarge => {
+                // Tried again as rarely as a missing one; it won't get smaller soon.
+                warn!("the picture {id:?} is far too large and left out");
+                Ok(None)
+            }
+        }
     }
+}
+
+/// Whether the bytes begin as those of a JPEG, PNG or WebP file do.
+fn is_picture(bytes: &[u8]) -> bool {
+    bytes.starts_with(b"\xff\xd8\xff")
+        || bytes.starts_with(b"\x89PNG\r\n\x1a\n")
+        || bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP")
 }
 
 /// Everything a page adds in the same request.
@@ -373,7 +441,34 @@ const TITLES: (&str, &str) = ("append_to_response", "alternative_titles,translat
 
 #[derive(Deserialize)]
 struct Found {
-    results: Vec<Page>,
+    results: Vec<Value>,
+}
+
+/// Those that can be read.
+fn readable<T: DeserializeOwned>(items: Vec<Value>) -> Vec<T> {
+    let all = items.len();
+    let items: Vec<T> = items
+        .into_iter()
+        .filter_map(|item| serde_json::from_value(item).ok())
+        .collect();
+    if items.len() < all {
+        debug!(
+            "{} of {all} parts of TMDB's answer can't be read",
+            all - items.len()
+        );
+    }
+    items
+}
+
+/// A list without the items that can't be read.
+fn list<'de, D: Deserializer<'de>, T: DeserializeOwned>(from: D) -> Result<Vec<T>, D::Error> {
+    or_nothing(from).map(readable)
+}
+
+fn or_nothing<'de, D: Deserializer<'de>, T: Default + Deserialize<'de>>(
+    from: D,
+) -> Result<T, D::Error> {
+    Option::deserialize(from).map(Option::unwrap_or_default)
 }
 
 /// A film or series, in a search's results or by itself. Whatever TMDB leaves out or sets to `null` is missing.
@@ -389,25 +484,25 @@ struct Page {
     date: Option<String>,
     last_air_date: Option<String>,
     runtime: Option<u64>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "list")]
     episode_run_time: Vec<u64>,
     last_episode_to_air: Option<LatestEpisode>,
     overview: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "list")]
     genres: Vec<Genre>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "list")]
     origin_country: Vec<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "list")]
     production_countries: Vec<Country>,
     poster_path: Option<String>,
     backdrop_path: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "or_nothing")]
     vote_count: u32,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "or_nothing")]
     alternative_titles: AlternativeTitles,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "or_nothing")]
     translations: Translations,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "list")]
     seasons: Vec<SeasonPage>,
 }
 
@@ -429,7 +524,7 @@ struct Country {
 #[derive(Default, Deserialize)]
 struct AlternativeTitles {
     /// `titles` of a film, `results` of a series.
-    #[serde(default, alias = "results")]
+    #[serde(default, alias = "results", deserialize_with = "list")]
     titles: Vec<AlternativeTitle>,
 }
 
@@ -440,7 +535,7 @@ struct AlternativeTitle {
 
 #[derive(Default, Deserialize)]
 struct Translations {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "list")]
     translations: Vec<Translation>,
 }
 
@@ -464,7 +559,7 @@ struct SeasonPage {
     overview: Option<String>,
     poster_path: Option<String>,
     episode_count: Option<u16>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "list")]
     episodes: Vec<EpisodePage>,
 }
 
@@ -480,11 +575,11 @@ struct EpisodePage {
 
 #[derive(Default, Deserialize)]
 struct ById {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "list")]
     movie_results: Vec<Item>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "list")]
     tv_results: Vec<Item>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "list")]
     tv_episode_results: Vec<Item>,
 }
 

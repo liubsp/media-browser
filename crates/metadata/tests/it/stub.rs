@@ -12,6 +12,8 @@ pub struct Reply {
     pub status: u16,
     pub headers: Vec<(&'static str, String)>,
     pub body: Vec<u8>,
+    /// Else the body ends where the connection does.
+    pub tells_length: bool,
 }
 
 impl Reply {
@@ -20,6 +22,16 @@ impl Reply {
             status: 200,
             headers: vec![("content-type", "application/json;charset=utf-8".to_owned())],
             body: body.to_string().into_bytes(),
+            tells_length: true,
+        }
+    }
+
+    pub fn picture(body: impl Into<Vec<u8>>) -> Self {
+        Self {
+            status: 200,
+            headers: vec![("content-type", "image/jpeg".to_owned())],
+            body: body.into(),
+            tells_length: true,
         }
     }
 
@@ -103,11 +115,10 @@ async fn serve(
     });
     let reply = answers.lock().unwrap()(&path);
     let Some(reply) = reply else { return };
-    let mut head = format!(
-        "HTTP/1.1 {} -\r\ncontent-length: {}\r\nconnection: close\r\n",
-        reply.status,
-        reply.body.len()
-    );
+    let mut head = format!("HTTP/1.1 {} -\r\nconnection: close\r\n", reply.status);
+    if reply.tells_length {
+        head.push_str(&format!("content-length: {}\r\n", reply.body.len()));
+    }
     for (name, value) in &reply.headers {
         head.push_str(&format!("{name}: {value}\r\n"));
     }
