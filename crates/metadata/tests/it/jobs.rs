@@ -455,7 +455,6 @@ impl Provider for Memory {
             running_time: None,
             seasons: None,
             countries: Vec::new(),
-            votes: 0,
         });
         let found = self.answer(found.into_iter().collect()).await?;
         assert!(query.title != "Broken", "a fault in the program");

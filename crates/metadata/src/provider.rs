@@ -98,8 +98,6 @@ pub struct Candidate {
     pub seasons: Option<Vec<(u16, u16)>>,
     /// Two-letter codes (ISO 3166-1).
     pub countries: Vec<String>,
-    /// How many people rated it: a measure of how well known it is that hardly changes from day to day.
-    pub votes: u32,
 }
 
 /// The provider's own name for a picture.
@@ -130,6 +128,7 @@ pub struct Film {
     pub countries: Vec<String>,
     pub poster: Option<PictureId>,
     pub wide: Option<PictureId>,
+    /// How many people rated it.
     pub votes: u32,
 }
 
@@ -148,6 +147,7 @@ pub struct Series {
     pub countries: Vec<String>,
     pub poster: Option<PictureId>,
     pub wide: Option<PictureId>,
+    /// How many people rated it.
     pub votes: u32,
     pub seasons: Vec<Season>,
 }
@@ -215,7 +215,6 @@ impl Entry {
                 running_time: film.running_time,
                 seasons: None,
                 countries: film.countries.clone(),
-                votes: film.votes,
             },
             Self::Series(series) => Candidate {
                 id: self.id(),
@@ -233,7 +232,6 @@ impl Entry {
                         .collect(),
                 ),
                 countries: series.countries.clone(),
-                votes: series.votes,
             },
         }
     }

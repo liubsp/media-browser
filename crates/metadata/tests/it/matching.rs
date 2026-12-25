@@ -161,18 +161,6 @@ async fn nothing_is_taken_when_only_a_guess_would_choose() {
 }
 
 #[tokio::test]
-async fn an_unknown_film_of_the_same_name_does_not_hide_a_famous_one() {
-    let entries = [
-        film("The Long Road", 1974, 100).votes(9000),
-        film("The Long Road", 2012, 124).votes(3),
-    ];
-    assert_eq!(
-        found(entries, &clues(&["The Long Road"])).await,
-        is("The Long Road", 1974)
-    );
-}
-
-#[tokio::test]
 async fn a_title_and_year_are_enough_for_a_faster_or_extended_version() {
     for length in [96, 100, 135] {
         let clues = Clues {

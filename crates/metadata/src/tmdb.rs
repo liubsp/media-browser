@@ -618,7 +618,6 @@ impl Page {
             last_year: None,
             running_time: None,
             seasons: None,
-            votes: self.vote_count,
         }
     }
 

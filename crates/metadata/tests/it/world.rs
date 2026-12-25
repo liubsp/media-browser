@@ -42,11 +42,6 @@ impl Known {
         self
     }
 
-    pub fn votes(mut self, votes: u32) -> Self {
-        self.v = votes;
-        self
-    }
-
     pub fn seasons(mut self, seasons: &[(u16, u16)]) -> Self {
         self.s = seasons.to_vec();
         self
@@ -96,19 +91,12 @@ impl World {
         Self::new(entries)
     }
 
-    pub fn without(self, title: &str, year: u16) -> Self {
-        let before = self.entries.len();
-        let left = Self::new(
-            self.entries
-                .into_iter()
-                .filter(|entry| (entry.t.as_str(), entry.y) != (title, year)),
-        );
-        assert_eq!(
-            left.entries.len(),
-            before - 1,
-            "{title} ({year}) is in entries.ron once"
-        );
-        left
+    /// As if the provider didn't know the first entry with this title and year.
+    pub fn without(mut self, title: &str, year: u16) -> Self {
+        let is_it = |entry: &Known| (entry.t.as_str(), entry.y) == (title, year);
+        let at = self.entries.iter().position(is_it);
+        self.entries.remove(at.expect(title));
+        self
     }
 
     /// Every request so far.
@@ -172,7 +160,6 @@ impl Provider for World {
                 running_time: None,
                 seasons: None,
                 countries: entry.c.clone(),
-                votes: entry.v,
             })
             .collect())
     }

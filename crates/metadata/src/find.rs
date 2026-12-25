@@ -10,9 +10,6 @@ use crate::{Candidate, Clues, Entry, EntryId, ExternalId, Kind, Provider, Provid
 
 /// Two entries closer than this are nearly equal.
 const CLEARLY: i32 = 13;
-/// Of two nearly equal entries one wins if this many times more people know it, and at least [`KNOWN`].
-const FAR_BETTER_KNOWN: u32 = 100;
-const KNOWN: u32 = 100;
 /// How many entries are looked at closely for one video: about what two searches give.
 const MAX_PAGES: usize = 40;
 /// How many seasons are fetched at once.
@@ -81,14 +78,6 @@ struct Seen {
     is_gone: bool,
     /// The most points it may have once its page is known.
     promise: i32,
-}
-
-impl Seen {
-    /// Whether it is so much better known than `rival` that a name both share means this one.
-    fn outshines(&self, rival: &Self) -> bool {
-        let (votes, of_rival) = (self.candidate.votes, rival.candidate.votes);
-        votes >= KNOWN && of_rival.saturating_mul(FAR_BETTER_KNOWN) <= votes
-    }
 }
 
 enum Verdict {
@@ -202,11 +191,8 @@ impl<P: Provider> Hunt<'_, P> {
             return false;
         }
         let Some(best) = self.best() else { return true };
-        let lead = best.score.points() - seen.promise;
-        // With one name only, both would be called by the same.
-        let is_outshone = self.has_one_name() && best.outshines(seen) && lead > -CLEARLY;
         // Of two ways to read the name, each may lead to an entry of its own.
-        (lead < CLEARLY || self.views.len() > 1) && !is_outshone
+        best.score.points() - seen.promise < CLEARLY || self.views.len() > 1
     }
 
     fn has_one_name(&self) -> bool {
@@ -239,24 +225,14 @@ impl<P: Provider> Hunt<'_, P> {
         if self.seen.iter().any(|seen| self.may_matter(seen)) {
             return Verdict::Open;
         }
+        // Two nearly equal ones are most often of the same name, and nothing tells which is meant.
         let points = best.score.points();
-        let near = || {
-            self.seen.iter().enumerate().filter(move |(_, seen)| {
-                seen.entry.is_some() && points - seen.score.points() < CLEARLY
-            })
-        };
-        let known = near()
-            .filter(|(_, seen)| seen.score.is_enough())
-            .max_by_key(|(_, seen)| seen.candidate.votes);
-        match known {
-            Some((at, known))
-                if near().all(|(other, rival)| {
-                    other == at
-                        || rival.score.by_title == known.score.by_title && known.outshines(rival)
-                }) =>
-            {
-                Verdict::Clear(at)
-            }
+        let mut near = (0..self.seen.len()).filter(|&at| {
+            let seen = &self.seen[at];
+            seen.entry.is_some() && points - seen.score.points() < CLEARLY
+        });
+        match (near.next(), near.next()) {
+            (Some(only), None) => Verdict::Clear(only),
             _ => Verdict::Open,
         }
     }

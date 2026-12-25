@@ -94,7 +94,7 @@ async fn the_ninth_of_nine_namesakes_is_found_by_its_length() {
     let entries = lengths
         .iter()
         .zip(1990..)
-        .map(|(length, year)| film("The Long Road", year, *length).votes(500));
+        .map(|(length, year)| film("The Long Road", year, *length));
     let found = found(entries, &timed("The Long Road", 97)).await;
     // 99 minutes fit nearly as well.
     assert_eq!(found, None);
@@ -102,7 +102,7 @@ async fn the_ninth_of_nine_namesakes_is_found_by_its_length() {
     let entries = [70, 75, 60, 90, 120, 130, 140, 150, 97]
         .iter()
         .zip(1990..)
-        .map(|(length, year)| film("The Long Road", year, *length).votes(500));
+        .map(|(length, year)| film("The Long Road", year, *length));
     let found = crate::matching::found(entries, &timed("The Long Road", 97)).await;
     assert_eq!(found, is("The Long Road", 1998));
 }

@@ -62,7 +62,7 @@ async fn a_search_asks_for_title_year_and_language() {
         (found[0].title.as_str(), found[0].original_title.as_str()),
         ("The Silent Harbour", "Тихая гавань")
     );
-    assert_eq!((found[0].year, found[0].votes), (Some(1988), 321));
+    assert_eq!(found[0].year, Some(1988));
     assert_eq!(found[1].year, None);
 
     let asked = &stub.take_asked()[0].path;
