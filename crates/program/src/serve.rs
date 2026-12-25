@@ -1,11 +1,15 @@
-//! Accepts the players' connections.
+//! Accepts the clients' connections.
 
+use std::convert::Infallible;
+use std::error::Error;
 use std::future::Future;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use axum::Router;
+use http::{Request, Response};
+use http_body::Body;
+use hyper::body::Incoming;
 use hyper::server::conn::http1;
 use hyper_util::rt::TokioIo;
 use hyper_util::service::TowerToHyperService;
@@ -15,6 +19,7 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::watch;
 use tokio::task::JoinSet;
 use tokio::time::{sleep, timeout};
+use tower_service::Service;
 
 use crate::tls::Certificates;
 
@@ -24,12 +29,33 @@ const STOP_GRACE: Duration = Duration::from_secs(3);
 /// How long a client may take to set up TLS, which happens before any video is asked for.
 const HANDSHAKE_LIMIT: Duration = Duration::from_secs(30);
 
+/// Answers requests. An axum router does, and so does a function by `tower::service_fn`.
+pub trait Answers:
+    Service<Request<Incoming>, Response = Response<Self::Content>, Error = Infallible, Future: Send>
+    + Clone
+    + Send
+    + 'static
+{
+    type Content: Body<Data: Send, Error: Into<Box<dyn Error + Send + Sync>>> + Send + 'static;
+}
+
+impl<S, B> Answers for S
+where
+    S: Service<Request<Incoming>, Response = Response<B>, Error = Infallible, Future: Send>
+        + Clone
+        + Send
+        + 'static,
+    B: Body<Data: Send, Error: Into<Box<dyn Error + Send + Sync>>> + Send + 'static,
+{
+    type Content = B;
+}
+
 /// Serves until `stop` completes. A connection is never ended for being idle, nor a stream for being paused: only TCP
 /// ends them, once it finds the client gone.
 pub async fn serve(
     listener: TcpListener,
     tls: Option<Certificates>,
-    router: Router,
+    service: impl Answers,
     stop: impl Future<Output = ()>,
 ) {
     let tls = tls.map(Arc::new);
@@ -49,8 +75,8 @@ pub async fn serve(
         };
         match accepted {
             Ok((stream, client)) => {
-                let (tls, router, stopped) = (tls.clone(), router.clone(), stopped.clone());
-                connections.spawn(connection(stream, client, tls, router, stopped));
+                let (tls, service, stopped) = (tls.clone(), service.clone(), stopped.clone());
+                connections.spawn(connection(stream, client, tls, service, stopped));
             }
             Err(error) => {
                 // Often too many open files, which lasts: without a pause this loop would spin.
@@ -71,17 +97,17 @@ async fn connection(
     stream: TcpStream,
     client: SocketAddr,
     tls: Option<Arc<Certificates>>,
-    router: Router,
+    service: impl Answers,
     stopped: watch::Receiver<()>,
 ) {
     if let Err(error) = keep_alive(&stream) {
         tracing::debug!("{client}: cannot set up the connection: {error}");
     }
     let Some(tls) = tls else {
-        return http(stream, client, router, stopped).await;
+        return http(stream, client, service, stopped).await;
     };
     match timeout(HANDSHAKE_LIMIT, tls.acceptor().accept(stream)).await {
-        Ok(Ok(stream)) => http(stream, client, router, stopped).await,
+        Ok(Ok(stream)) => http(stream, client, service, stopped).await,
         Ok(Err(error)) => tracing::debug!("{client}: no TLS connection: {error}"),
         Err(_) => tracing::debug!("{client}: no TLS connection in time"),
     }
@@ -101,11 +127,11 @@ fn keep_alive(stream: &TcpStream) -> std::io::Result<()> {
 async fn http(
     stream: impl AsyncRead + AsyncWrite + Unpin + Send + 'static,
     client: SocketAddr,
-    router: Router,
+    service: impl Answers,
     mut stopped: watch::Receiver<()>,
 ) {
     // Without a timer hyper has no timeouts of its own.
-    let service = TowerToHyperService::new(router);
+    let service = TowerToHyperService::new(service);
     let connection = http1::Builder::new().serve_connection(TokioIo::new(stream), service);
     let mut connection = std::pin::pin!(connection);
     let result = tokio::select! {

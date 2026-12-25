@@ -1275,6 +1275,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "media-browser-program"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "http",
+ "http-body",
+ "hyper",
+ "hyper-util",
+ "ron",
+ "serde",
+ "socket2",
+ "tokio",
+ "tokio-rustls",
+ "tower-service",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "media-browser-server"
 version = "0.1.0"
 dependencies = [
@@ -1291,15 +1310,14 @@ dependencies = [
  "media-browser-api",
  "media-browser-metadata",
  "media-browser-names",
+ "media-browser-program",
  "natord",
  "notify",
  "percent-encoding",
  "rcgen",
- "ron",
  "rustix",
  "serde",
  "serde_json",
- "socket2",
  "tempfile",
  "toasty",
  "toasty-driver-sqlite",

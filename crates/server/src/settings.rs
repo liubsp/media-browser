@@ -5,7 +5,9 @@ use std::fmt;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, ensure};
+use anyhow::ensure;
+use media_browser_program::start::read_settings;
+pub use media_browser_program::tls::Tls;
 use serde::Deserialize;
 use url::Url;
 
@@ -49,23 +51,9 @@ pub struct Root {
     pub path: PathBuf,
 }
 
-#[derive(Clone, Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Tls {
-    pub certificate: PathBuf,
-    pub key: PathBuf,
-}
-
 impl Settings {
     pub fn load(file: &Path) -> anyhow::Result<Self> {
-        let text = std::fs::read_to_string(file)
-            .with_context(|| format!("cannot read the settings file {}", file.display()))?;
-        let settings: Self = ron::from_str(&text)
-            .with_context(|| format!("the settings file {} is not valid", file.display()))?;
-        settings
-            .check()
-            .with_context(|| format!("the settings file {} is not valid", file.display()))?;
-        Ok(settings)
+        read_settings(file, Self::check)
     }
 
     fn check(&self) -> anyhow::Result<()> {

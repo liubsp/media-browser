@@ -12,36 +12,34 @@ axum = { version = "0.8", default-features = false, features = ["json", "query"]
 blake3 = "1.8"
 bytes = "1.12"
 http-body = "1.1"
-hyper = { version = "1.13", features = ["http1", "server"] }
-hyper-util = { version = "0.1", features = ["service", "tokio"] }
 ignore = "0.4"
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp"] }
 media-browser-api = { path = "../api" }
+media-browser-program = { path = "../program" }
 media-browser-metadata = { path = "../metadata" }
 media-browser-names = { path = "../names" }
 natord = "1.0"
 notify = "9.0"
 percent-encoding = "2.3"
-ron = "0.12"
 rustix = { version = "1.1", features = ["fs"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
-socket2 = { version = "0.6", features = ["all"] }
 toasty = { version = "0.12", default-features = false, features = ["sqlite"] }
 toasty-driver-sqlite = "0.12"
-tokio = { version = "1.55", features = ["io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
-tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs", "tls12"] }
+tokio = { version = "1.55", features = ["io-util", "macros", "net", "process", "rt-multi-thread", "sync", "time"] }
 tracing = "0.1"
-tracing-subscriber = "0.3"
 unicode-normalization = "0.1"
 url = { version = "2.5", features = ["serde"] }
 
 [dev-dependencies]
 http-body-util = "0.1"
-hyper = { version = "1.13", features = ["client"] }
+hyper = { version = "1.13", features = ["client", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "pem"] }
 tempfile = "3.27"
 tokio = { version = "1.55", features = ["test-util"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs", "tls12"] }
+tracing-subscriber = "0.3"
 
 [[bench]]
 name = "throughput"

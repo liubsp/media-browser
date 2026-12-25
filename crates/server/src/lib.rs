@@ -6,17 +6,16 @@ mod disk;
 pub mod library;
 pub mod link;
 pub mod metadata;
-pub mod serve;
 pub mod settings;
 mod store;
 pub mod stream;
-pub mod tls;
 
 use std::sync::Arc;
 
 use axum::Router;
 use axum::http::StatusCode;
 use axum::routing::get;
+pub use media_browser_program::{serve, tls};
 
 use crate::stream::MediaFiles;
 

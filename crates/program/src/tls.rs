@@ -1,11 +1,12 @@
 //! HTTPS certificates from files, read again when the files change.
 
 use std::os::unix::fs::MetadataExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use anyhow::Context;
+use serde::Deserialize;
 use tokio::task::spawn_blocking;
 use tokio::time::{sleep, timeout};
 use tokio_rustls::TlsAcceptor;
@@ -14,12 +15,18 @@ use tokio_rustls::rustls::crypto::aws_lc_rs;
 use tokio_rustls::rustls::pki_types::pem::PemObject;
 use tokio_rustls::rustls::pki_types::{CertificateDer, PrivateKeyDer};
 
-use crate::settings::Tls;
-
 const LOOK_EVERY: Duration = Duration::from_secs(1);
 
 /// After this long the log tells of a look that isn't done.
 const SLOW: Duration = Duration::from_secs(30);
+
+/// Where a certificate with its whole chain and its key are.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Tls {
+    pub certificate: PathBuf,
+    pub key: PathBuf,
+}
 
 pub struct Certificates {
     files: Tls,
