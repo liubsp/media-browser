@@ -80,7 +80,9 @@ pub struct Options {
     pub ffprobe: PathBuf,
     /// A minute of the schedule by which files are tried again that can't be read.
     pub minute: Duration,
-    /// How long ffprobe may take for one file.
+    /// How long ffprobe may take for a file at its first try, so that files on which it hangs hold up others shortly.
+    pub first_probe_limit: Duration,
+    /// The same later.
     pub probe_limit: Duration,
     /// The least time between two scans because somebody opens the library.
     pub between_visits: Duration,
@@ -108,6 +110,7 @@ impl Default for Options {
             gather: Duration::from_secs(1),
             ffprobe: "ffprobe".into(),
             minute: Duration::from_secs(60),
+            first_probe_limit: Duration::from_secs(10),
             probe_limit: Duration::from_secs(60),
             between_visits: Duration::from_secs(60),
             between_rules: Duration::from_secs(10),

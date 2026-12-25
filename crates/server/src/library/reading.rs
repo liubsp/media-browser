@@ -99,10 +99,10 @@ impl Queue {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// The newest video that is due, which counts as running from here, else when the next one will be. Those that
+    /// The newest video that is due, which counts as running from here, and whether it failed before, else when the next one will be. Those that
     /// never failed come first, and only one that did is tried at a time: however many of them there are, and however
     /// long each takes, a new one finds a place.
-    fn next(&self, inner: &Inner) -> Result<Arc<Item>, Option<Instant>> {
+    fn next(&self, inner: &Inner) -> Result<(Arc<Item>, bool), Option<Instant>> {
         let mut held = self.held();
         let now = Instant::now();
         let mut later: Option<Instant> = None;
@@ -136,7 +136,7 @@ impl Queue {
             is_wanted_again: false,
         };
         held.running.insert(item.id, run);
-        Ok(item)
+        Ok((item, is_retry))
     }
 }
 
@@ -145,8 +145,14 @@ pub async fn keep_reading(inner: Arc<Inner>, options: Arc<Options>, mut work: wa
     loop {
         work.borrow_and_update();
         let due = match inner.queue.next(&inner) {
-            Ok(item) => {
-                let outcome = probe(&options, &inner.disks[item.root_index], &item).await;
+            Ok((item, is_retry)) => {
+                let limit = if is_retry {
+                    options.probe_limit
+                } else {
+                    options.first_probe_limit
+                };
+                let disk = &inner.disks[item.root_index];
+                let outcome = probe(&options, disk, &item, limit).await;
                 settle(&inner, &item, outcome, options.minute);
                 continue;
             }

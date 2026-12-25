@@ -27,6 +27,7 @@ case $word in
 good) echo "{\"streams\": [{$video}], \"format\": {\"duration\": \"7.0\"}}" ;;
 short) echo "{\"streams\": [{$video}], \"format\": {}}" ;;
 sound) echo '{"streams": [{"codec_type": "audio"}], "format": {"duration": "7.0"}}' ;;
+slow) sleep 1; echo "{\"streams\": [{$video}], \"format\": {\"duration\": \"7.0\"}}" ;;
 hangs) exec sleep 600 ;;
 *) echo "Invalid data found" >&2; exit 1 ;;
 esac"#;
@@ -234,6 +235,37 @@ async fn broken_files_hold_up_no_good_one() {
     let after = names.lines().skip(before);
     let first = after.take_while(|name| !FILM.ends_with(name)).count();
     assert!(first <= 2, "{first} others came first");
+}
+
+/// Such as a season that is being downloaded, all of whose files were never tried.
+#[tokio::test]
+async fn new_files_that_hang_hold_up_a_good_one_only_shortly() {
+    let shelf = Shelf::new(&["Media"]);
+    shelf.write(FILM, "good file");
+    shelf.set_modified(FILM, SystemTime::UNIX_EPOCH);
+    for n in 1..=4 {
+        shelf.write(&format!("Media/{n}.mkv"), format!("hangs {n}"));
+    }
+    let options = Options {
+        first_probe_limit: Duration::from_millis(300),
+        probe_limit: NEVER,
+        ..reading(&shelf, NEVER)
+    };
+    let library = shelf.open_with(options).await;
+    until(&library, |library| !library.films().is_empty()).await;
+}
+
+#[tokio::test]
+async fn a_file_that_takes_long_gets_more_time_at_its_second_try() {
+    let shelf = Shelf::new(&["Media"]);
+    shelf.write(FILM, "slow file");
+    let options = Options {
+        first_probe_limit: Duration::from_millis(300),
+        ..reading(&shelf, Duration::from_millis(1))
+    };
+    let library = shelf.open_with(options).await;
+    failed(&library, FILM).await;
+    until(&library, |library| item(library, FILM).was_readable()).await;
 }
 
 #[tokio::test]

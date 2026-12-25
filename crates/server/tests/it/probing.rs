@@ -300,7 +300,7 @@ async fn an_ffprobe_that_hangs_is_ended_in_time_and_with_the_server() {
         + VIDEO;
     let options = |probe_limit| Options {
         ffprobe: stand_in(&shelf, &script),
-        probe_limit,
+        first_probe_limit: probe_limit,
         ..quick()
     };
     let processes = || std::fs::read_to_string(shelf.path("count")).unwrap_or_default();
@@ -371,6 +371,7 @@ async fn a_read_that_did_not_finish_is_tried_again() {
         );
         let options = Options {
             ffprobe: stand_in(&shelf, &script),
+            first_probe_limit: Duration::from_millis(500),
             probe_limit: Duration::from_millis(500),
             minute: Duration::from_millis(20),
             ..quick()

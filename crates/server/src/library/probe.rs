@@ -64,17 +64,18 @@ pub enum Outcome {
     NoFfprobe(io::Error),
 }
 
-pub async fn probe(options: &Options, disk: &Disk, item: &Item) -> Outcome {
+/// `limit` is how long ffprobe may take.
+pub async fn probe(options: &Options, disk: &Disk, item: &Item, limit: Duration) -> Outcome {
     if let Some(outcome) = trouble(disk, item).await {
         return outcome;
     }
-    let read = timeout(options.probe_limit, read(&options.ffprobe, &item.path)).await;
+    let read = timeout(limit, read(&options.ffprobe, &item.path)).await;
     let failed = match read {
         Ok(Ok(technical)) => return Outcome::Read(technical),
         Ok(Err(Failure::NotStarted(error))) => return Outcome::NoFfprobe(error),
         Ok(Err(Failure::Failed(reason))) => Outcome::Unreadable(reason),
         Ok(Err(Failure::Killed(status))) => Outcome::Unreadable(status.to_string()),
-        Err(_) => Outcome::Unreadable(format!("no result within {:?}", options.probe_limit)),
+        Err(_) => Outcome::Unreadable(format!("no result within {limit:?}")),
     };
     // It may be the disk that failed, and then this video is fine.
     trouble(disk, item).await.unwrap_or(failed)
