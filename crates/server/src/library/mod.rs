@@ -6,6 +6,7 @@ mod identity;
 mod ignored;
 mod probe;
 mod reading;
+mod replaced;
 mod scan;
 mod scans;
 mod store;

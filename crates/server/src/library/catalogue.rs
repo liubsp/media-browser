@@ -14,9 +14,10 @@ use unicode_normalization::UnicodeNormalization;
 use unicode_normalization::char::is_combining_mark;
 use url::Url;
 
-use super::identity::{Gone, Loose, Record};
+use super::identity::{Gone, Record};
 use super::ignored::Rules;
 use super::probe::Technical;
+use super::replaced::Loose;
 use crate::link::{InvalidMediaId, MediaId, media_url};
 use crate::settings::Root;
 
