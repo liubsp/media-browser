@@ -51,8 +51,10 @@ enum Elsewhere {
     No,
     /// These roots have to be looked at first.
     Ask(BTreeSet<usize>),
-    /// On a disk that went away meanwhile, or where nobody could look.
+    /// On a disk that went away meanwhile.
     Perhaps,
+    /// Where the server can't look.
+    Unread,
 }
 
 impl Catalogue {
@@ -128,22 +130,29 @@ impl Catalogue {
         let (files, lost) = (&mut seen.files, &mut seen.lost);
         let mut replaced = Vec::new();
         let mut waiting = Vec::new();
+        let mut is_unread = false;
         for old in former {
-            let (id, path) = (old.id, old.file.path);
-            let Some(file) = files.get(&path) else {
+            let Some(file) = files.get(&old.file.path) else {
                 continue;
             };
-            if twins.contains(&path) || self.roots[root].doubtful.contains(&path) {
+            if twins.contains(&old.file.path) || self.roots[root].doubtful.contains(&old.file.path)
+            {
                 continue;
             }
-            match self.elsewhere(root, old.seen, file.since) {
+            let elsewhere = self.elsewhere(root, &old, file);
+            let (id, path) = (old.id, old.file.path);
+            match elsewhere {
                 Elsewhere::No => replaced.push((id, path)),
                 Elsewhere::Ask(roots) => {
                     done.ask.extend(roots);
                     waiting.push((id, path));
                 }
                 Elsewhere::Perhaps => {}
+                Elsewhere::Unread => is_unread = true,
             }
+        }
+        if is_unread {
+            self.blame(root, done);
         }
 
         for (id, path) in waiting {
@@ -185,18 +194,39 @@ impl Catalogue {
         })
     }
 
-    /// Whether a video that isn't where it was in `root` may be in another root. `seen` is the last scan that found it,
-    /// `since` when another file was first at its place.
-    fn elsewhere(&self, root: usize, seen: Option<Instant>, since: Instant) -> Elsewhere {
-        if self.roots.iter().any(|root| root.is_blind) {
-            return Elsewhere::Perhaps;
+    /// Notes the folders for which a link in `root` ended, each once.
+    fn blame(&mut self, root: usize, done: &mut Finished) {
+        for (index, state) in self.roots.iter_mut().enumerate() {
+            if index != root && !state.available {
+                continue;
+            }
+            for (folder, is_named) in &mut state.unread {
+                if !std::mem::replace(is_named, true) {
+                    done.blamed.push((index, folder.clone()));
+                }
+            }
         }
+    }
+
+    /// Whether a video that isn't the file at its place in `root` any more may be somewhere the scans don't see.
+    fn elsewhere(&self, root: usize, old: &Former, new: &File) -> Elsewhere {
+        // While a video exists on a disk, no other file there gets its inode. So this is the video itself, unless it
+        // was moved to another disk.
+        let is_itself = old.file.is_edit_of(new.version.size, new.node);
+        // It may have been moved or copied to any root, not only within its own.
+        let mut roots = self.roots.iter().enumerate();
+        let is_unread = roots
+            .any(|(index, state)| (index == root || state.available) && !state.unread.is_empty());
+        if is_unread && !is_itself {
+            return Elsewhere::Unread;
+        }
+        let (seen, since) = (old.seen, new.since);
         let mut ask = BTreeSet::new();
         for (index, other) in self.roots.iter().enumerate() {
             if index == root {
                 continue;
             }
-            if !other.available && (seen.is_none() || other.off_since >= seen) {
+            if !other.available && !is_itself && (seen.is_none() || other.off_since >= seen) {
                 // It may have gone with that disk.
                 return Elsewhere::Perhaps;
             }

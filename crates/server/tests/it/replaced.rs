@@ -2,13 +2,16 @@
 
 use std::collections::{BTreeSet, HashMap};
 use std::fs::{File, Metadata};
-use std::os::unix::fs::MetadataExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
+use axum::http::StatusCode;
 use media_browser_server::library::Options;
 
+use crate::ignored::log;
 use crate::shelf::{Shelf, quick};
+use crate::support::serve_library;
 
 const FILM: &str = "Media/Brazil.1985.mkv";
 const MIB: u64 = 1 << 20;
@@ -61,9 +64,9 @@ struct Disk {
 }
 
 impl Disk {
-    fn new() -> Self {
+    fn new(roots: &[&str]) -> Self {
         let disk = Self {
-            shelf: Shelf::new(&["Media"]),
+            shelf: Shelf::new(roots),
             inodes: Inodes::default(),
         };
         disk.put(FILM, 90 * MIB);
@@ -76,8 +79,8 @@ impl Disk {
     /// As programs do that copy: under another name first.
     fn put(&self, path: &str, size: u64) {
         let path = self.shelf.path(path);
-        let unfinished = self.shelf.path("Media/.unfinished");
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let unfinished = path.with_file_name(".unfinished");
         File::create(&unfinished).unwrap().set_len(size).unwrap();
         self.inodes.give(&unfinished);
         let old = path.metadata();
@@ -104,7 +107,7 @@ fn better(n: u64) -> u64 {
 #[tokio::test]
 async fn a_season_replaced_by_better_versions_keeps_its_links() {
     for are_deleted_first in [false, true] {
-        let disk = Disk::new();
+        let disk = Disk::new(&["Media"]);
         let library = disk.shelf.open_with(disk.inodes.options()).await;
         let links = || (1..=8).map(|n| disk.shelf.link(&library, &episode(n)));
         let before: Vec<String> = links().collect();
@@ -122,7 +125,7 @@ async fn a_season_replaced_by_better_versions_keeps_its_links() {
 
 #[tokio::test]
 async fn a_new_film_with_the_inode_of_a_replaced_one_takes_nothing_from_it() {
-    let disk = Disk::new();
+    let disk = Disk::new(&["Media"]);
     let library = disk.shelf.open_with(disk.inodes.options()).await;
     let before = disk.shelf.link(&library, FILM);
     disk.put(FILM, better(1));
@@ -130,4 +133,70 @@ async fn a_new_film_with_the_inode_of_a_replaced_one_takes_nothing_from_it() {
     library.rescan().await;
     library.rescan().await;
     assert_eq!(disk.shelf.link(&library, FILM), before);
+}
+
+/// The film was copied to a disk that is away since, and the new one has its place and its inode.
+#[tokio::test]
+async fn the_inode_of_a_film_that_went_to_another_disk_does_not_pass_on_its_link() {
+    let disk = Disk::new(&["Media", "More"]);
+    disk.put("More/Dune.2021.mkv", 70 * MIB);
+    let library = disk.shelf.open_with(disk.inodes.options()).await;
+    let before = disk.shelf.link(&library, FILM);
+    disk.put("More/Brazil.1985.mkv", 90 * MIB);
+    disk.remove(FILM);
+    disk.shelf.rename("More", "away");
+    disk.put(FILM, better(1));
+    library.rescan().await;
+    library.rescan().await;
+    assert_ne!(disk.shelf.link(&library, FILM), before);
+}
+
+/// In the same root and in another one.
+#[tokio::test]
+async fn an_edit_in_place_keeps_the_link_whatever_cannot_be_read() {
+    let log = log();
+    for private in ["Media/private", "More/private"] {
+        let shelf = Shelf::new(&["Media", "More"]);
+        for path in [FILM, "Media/Dune.2021.mkv", "Media/Gattaca.1997.mkv"] {
+            shelf.add(path);
+        }
+        shelf.add(&format!("{private}/notes.mkv"));
+        let allow = |mode| {
+            let permissions = PermissionsExt::from_mode(mode);
+            std::fs::set_permissions(shelf.path(private), permissions).unwrap();
+        };
+        allow(0o000);
+        if shelf.path(private).read_dir().is_ok() {
+            return; // Root may read anything.
+        }
+        let library = shelf.open().await;
+        let link = |path| shelf.link(&library, path);
+        let edited = link(FILM);
+        std::fs::write(shelf.path(FILM), "with other tags").unwrap();
+        library.rescan().await;
+        library.rescan().await;
+        assert_eq!(link(FILM), edited);
+        let folder = shelf.path(private);
+        let said = || {
+            let mut said = log.lines(folder.to_str().unwrap());
+            said.retain(|line| line.contains(".mediaignore"));
+            said
+        };
+        assert_eq!(said(), Vec::<String>::new());
+
+        // These may be somewhere in there.
+        let server = serve_library(library.clone(), None).await;
+        for path in ["Media/Dune.2021.mkv", "Media/Gattaca.1997.mkv"] {
+            let replaced = link(path);
+            shelf.write(path, format!("{path} in a better version"));
+            library.rescan().await;
+            library.rescan().await;
+            assert_ne!(link(path), replaced);
+            let place = replaced.strip_prefix("https://media.example").unwrap();
+            let status = server.get(place, &[]).await.status;
+            assert_eq!(status, StatusCode::NOT_FOUND);
+        }
+        assert_eq!(said().len(), 1, "{:?}", said());
+        allow(0o755);
+    }
 }

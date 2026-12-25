@@ -349,8 +349,9 @@ pub(super) struct RootState {
     pub paths: HashMap<PathBuf, MediaId>,
     /// When the last whole scan began that found it available.
     pub looked: Option<Instant>,
-    /// Whether that scan couldn't look everywhere.
-    pub is_blind: bool,
+    /// The folders and files that scan couldn't read, where a video may lie, and whether the log named each as the
+    /// reason why a link ended.
+    pub unread: BTreeMap<PathBuf, bool>,
     /// The files that scan couldn't explain by a known video.
     pub loose: Vec<Loose>,
     /// The places of new files that can't be the next version of the video that was there.

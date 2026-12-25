@@ -14,7 +14,7 @@ mod tables;
 mod walk;
 mod watch;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::Metadata;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -576,6 +576,16 @@ impl Inner {
     /// Stores what was done and tells everyone. The catalogue is still locked while it is stored, so that changes are
     /// written in the order they were made.
     fn settle(&self, catalogue: RwLockWriteGuard<'_, Catalogue>, done: Finished) {
+        for (root, inside) in &done.blamed {
+            let path = Path::new(&catalogue.roots[*root].path).join(inside);
+            tracing::warn!(
+                "a video was replaced, and the new one got a link of its own, since the old one may lie in {}, which can't \
+                 be read. So it goes with every video that is replaced, until the server has the right to read that, or \
+                 a line in the `.mediaignore` of the root {:?} leaves it out",
+                path.display(),
+                catalogue.roots[*root].name
+            );
+        }
         let has_new = !done.touched.is_empty();
         if has_new {
             let mut links = links::Change::default();
@@ -635,7 +645,7 @@ fn restore(
             device: row.map(|row| row.device as u64),
             paths: HashMap::new(),
             looked: None,
-            is_blind: false,
+            unread: BTreeMap::new(),
             loose: Vec::new(),
             doubtful: HashSet::new(),
             off_since: None,

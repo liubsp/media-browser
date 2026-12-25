@@ -65,10 +65,8 @@ pub struct Sight {
     pub began: Instant,
     pub folder: FolderId,
     pub files: HashMap<PathBuf, File>,
-    /// Folders and files that couldn't be read.
-    pub unreadable: HashSet<PathBuf>,
-    /// Whether a video may lie where it couldn't look.
-    pub is_blind: bool,
+    /// Folders and files that couldn't be read, and whether a video may lie there.
+    pub unreadable: HashMap<PathBuf, bool>,
 }
 
 /// The same beside what was known.
@@ -104,6 +102,8 @@ pub struct Finished {
     pub changed: bool,
     /// Roots to scan now, since they decide about videos of others.
     pub ask: BTreeSet<usize>,
+    /// Folders for which a link ended, by their roots, that the log hasn't named yet.
+    pub blamed: Vec<(usize, PathBuf)>,
 }
 
 /// A video that may be one of the files.
@@ -157,7 +157,13 @@ impl Catalogue {
         let now = SystemTime::now();
         let mut done = Finished::default();
         let state = &mut self.roots[root];
-        (state.device, state.is_blind) = (Some(sight.folder.0), sight.is_blind);
+        state.device = Some(sight.folder.0);
+        let named = std::mem::take(&mut state.unread);
+        let unread = sight.unreadable.iter().filter(|(_, may_hold)| **may_hold);
+        let is_named = |path: &PathBuf| named.get(path).copied().unwrap_or_default();
+        state.unread = unread
+            .map(|(path, _)| (path.clone(), is_named(path)))
+            .collect();
         let seen = self.compare(root, sight);
         self.roots[root].loose = seen.files.iter().map(Loose::new).collect();
         if self.is_disk(root, &seen) {
@@ -190,7 +196,7 @@ impl Catalogue {
                 continue;
             }
             let mut folders = item.inside.ancestors();
-            if !sight.unreadable.is_empty() && folders.any(|f| sight.unreadable.contains(f)) {
+            if !sight.unreadable.is_empty() && folders.any(|f| sight.unreadable.contains_key(f)) {
                 seen.hidden.insert(id);
             }
             seen.lost.push(id);
