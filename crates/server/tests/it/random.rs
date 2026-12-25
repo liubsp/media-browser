@@ -11,7 +11,8 @@ use std::time::{Duration, Instant};
 use media_browser_server::library::Options;
 use tokio::task::JoinSet;
 
-use self::world::{Video, World, bytes, root_of};
+use self::world::{Disks, Video, World, fill, root_of};
+use crate::replaced::Inodes;
 use crate::shelf::quick;
 use crate::support::serve_library;
 
@@ -89,8 +90,9 @@ impl World {
                 self.move_by_copy(&from, &to).await;
             }
             (68..76, Some(path)) => {
-                let in_place = self.random.one_in(2);
-                self.replace(&path, in_place);
+                let is_edit = self.random.one_in(3);
+                let in_place = is_edit || self.random.one_in(3);
+                self.replace(&path, in_place, is_edit);
             }
             (76..79, Some(from)) => {
                 let Some(to) = self.some_video() else { return };
@@ -127,7 +129,7 @@ impl World {
                     self.name_a_root_anew();
                 }
                 self.shift += self.random.next() % 2;
-                let options = (self.options)(self.shift);
+                let options = options(&self.disks, self.shift);
                 self.library = self.shelf.open_with(options).await;
                 self.server = serve_library(self.library.clone(), None).await;
                 self.is_limited = false;
@@ -138,7 +140,7 @@ impl World {
                     return;
                 }
                 self.say(format!("edit {from}, rename it {to}, put another there"));
-                self.replace(&from, true);
+                self.replace(&from, true, true);
                 self.moves(&from, &to);
                 self.rename(&from, &to);
                 self.add(from);
@@ -168,10 +170,14 @@ impl World {
         self.videos.insert(path, Video::new(content, modified));
     }
 
-    fn replace(&mut self, path: &str, in_place: bool) {
+    fn replace(&mut self, path: &str, in_place: bool, is_edit: bool) {
         self.say(format!("replace {path}, in place: {in_place}"));
         let had = self.videos[path].content;
-        let (content, modified) = self.written(path);
+        let (content, modified) = if is_edit {
+            self.edited(path)
+        } else {
+            self.written(path)
+        };
         let is_moved = self.is_moved(path);
         let copies = self.videos.values().filter(|video| video.content == had);
         let has_copies = copies.count() > 1 || self.upset.contains_key(&had);
@@ -184,7 +190,7 @@ impl World {
         video.is_same_file &= in_place;
         video.had.insert(content);
         if in_place {
-            std::fs::write(self.shelf.path(path), bytes(content)).unwrap();
+            fill(&self.shelf.path(path), content);
             self.shelf.set_modified(path, modified);
         } else {
             self.write(path, content, modified);
@@ -227,7 +233,7 @@ impl World {
             }
         }
         std::fs::remove_dir_all(self.shelf.path(&old)).unwrap();
-        let options = (self.options)(self.shift);
+        let options = options(&self.disks, self.shift);
         self.library = self.shelf.open_with(options).await;
         self.server = serve_library(self.library.clone(), None).await;
         self.settle().await;
@@ -424,9 +430,9 @@ impl World {
 }
 
 /// Stops after the steps or the time.
-async fn run(seed: u64, options: fn(u64) -> Options, steps: usize, time: Duration) -> usize {
+async fn run(seed: u64, disks: Disks, steps: usize, time: Duration) -> usize {
     let started = Instant::now();
-    let mut world = World::new(seed, options).await;
+    let mut world = World::new(seed, disks).await;
     for step in 0..steps {
         if started.elapsed() > time {
             return step;
@@ -444,20 +450,21 @@ async fn run(seed: u64, options: fn(u64) -> Options, steps: usize, time: Duratio
     steps
 }
 
-fn with_inodes(shift: u64) -> Options {
+fn options(disks: &Disks, shift: u64) -> Options {
+    let disks = disks.clone();
     Options {
         // Nothing counts before it was seen twice.
         settle: Duration::from_millis(3),
-        node: Box::new(move |file| Some((file.dev() + shift, file.ino()))),
+        node: Box::new(move |file| {
+            let inode = match &disks {
+                Disks::Lasting => file.ino(),
+                Disks::Reusing(inodes) => inodes.of(file),
+                Disks::Without => return None,
+            };
+            Some((file.dev() + shift, inode))
+        }),
         gather: Duration::from_millis(5),
         ..quick()
-    }
-}
-
-fn without_inodes(shift: u64) -> Options {
-    Options {
-        node: Box::new(|_| None),
-        ..with_inodes(shift)
     }
 }
 
@@ -465,8 +472,9 @@ fn without_inodes(shift: u64) -> Options {
 async fn no_ordinary_action_breaks_a_link() {
     let time = Duration::from_secs(20);
     tokio::join!(
-        run(1, with_inodes, 150, time),
-        run(2, without_inodes, 150, time)
+        run(1, Disks::Lasting, 150, time),
+        run(2, Disks::Without, 150, time),
+        run(3, Disks::Reusing(Inodes::default()), 150, time)
     );
 }
 
@@ -474,6 +482,21 @@ async fn no_ordinary_action_breaks_a_link() {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "takes as long as it is told to"]
 async fn no_ordinary_action_breaks_a_link_for_long() {
+    run_for_long(|seed| match seed % 2 {
+        0 => Disks::Lasting,
+        _ => Disks::Without,
+    })
+    .await;
+}
+
+/// The same on the usual disks of Linux.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "takes as long as it is told to"]
+async fn no_ordinary_action_breaks_a_link_where_inodes_are_used_again() {
+    run_for_long(|_| Disks::Reusing(Inodes::default())).await;
+}
+
+async fn run_for_long(disks: fn(u64) -> Disks) {
     let number = |name: &str, default: u64| {
         std::env::var(name).map_or(default, |value| value.parse().unwrap())
     };
@@ -484,13 +507,8 @@ async fn no_ordinary_action_breaks_a_link_for_long() {
     while started.elapsed() < time {
         let left = time.saturating_sub(started.elapsed());
         let mut runs = JoinSet::new();
-        for (seed, options) in (seed..).zip([
-            with_inodes as fn(u64) -> Options,
-            without_inodes,
-            with_inodes,
-            without_inodes,
-        ]) {
-            runs.spawn(run(seed, options, 400, left));
+        for seed in seed..seed + 4 {
+            runs.spawn(run(seed, disks(seed), 400, left));
         }
         while let Some(done) = runs.join_next().await {
             steps += done.unwrap();

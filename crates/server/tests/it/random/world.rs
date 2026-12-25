@@ -1,16 +1,19 @@
 //! The test's own book of what lies where, and the comparison with the library.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::fs::File;
+use std::io::{self, Read, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use axum::http::StatusCode;
-use media_browser_server::library::{Library, Options};
+use media_browser_server::library::Library;
 use media_browser_server::link::MediaId;
 use media_browser_server::stream::MediaFiles;
 
-use super::{ROOTS, STRAY};
+use super::{ROOTS, STRAY, options};
+use crate::replaced::Inodes;
 use crate::shelf::{Shelf, at};
 use crate::support::{Server, serve_library};
 
@@ -51,6 +54,8 @@ pub struct Video {
     pub is_replaced: bool,
     /// The link it was listed under last, whatever happened to it since.
     pub known: Option<String>,
+    /// Where that was.
+    pub place: Option<String>,
     /// What it held since then.
     pub had: BTreeSet<Content>,
     /// Whether it is the same file on the disk as then.
@@ -65,6 +70,7 @@ impl Video {
             first: None,
             is_replaced: false,
             known: None,
+            place: None,
             had: BTreeSet::from([content]),
             is_same_file: true,
         }
@@ -75,17 +81,32 @@ impl Video {
 #[derive(Default)]
 pub struct Given {
     pub contents: BTreeSet<Content>,
+    /// What it gave at the last settling.
+    pub last: Option<Content>,
     /// Where its video was since it was last known.
     pub places: BTreeSet<String>,
+}
+
+/// What the disks do with inodes.
+#[derive(Clone)]
+pub enum Disks {
+    /// No number is given twice.
+    Lasting,
+    /// A freed one goes to the next new file.
+    Reusing(Inodes),
+    /// They have none for good.
+    Without,
 }
 
 pub struct World {
     pub seed: u64,
     pub random: Random,
     pub shelf: Shelf,
-    /// Makes the options for disks with these numbers.
-    pub options: fn(u64) -> Options,
+    pub disks: Disks,
+    /// Added to the numbers of the disks.
     pub shift: u64,
+    /// The contents that had each inode since the last settling, where they are given again.
+    pub held: HashMap<u64, BTreeSet<Content>>,
     pub library: Library,
     pub server: Server,
     pub videos: BTreeMap<String, Video>,
@@ -123,28 +144,62 @@ pub fn root_of(path: &str) -> &'static str {
     ROOTS.into_iter().find(|root| *root == name).unwrap()
 }
 
-fn size(content: Content) -> usize {
-    40 + content % 37
+/// Sizes repeat, as they do now and then. Others are as near as an edit leaves them, most are further apart.
+fn size(content: Content) -> u64 {
+    let n = content as u64 % 37;
+    TEXT as u64 + n % 2 + n / 2 * (2 << 20)
 }
 
-/// Of a file with this content: sizes repeat, as they do now and then.
-pub fn bytes(content: Content) -> String {
+fn is_near(one: Content, other: Content) -> bool {
+    size(one).abs_diff(size(other)) <= 1 << 20
+}
+
+/// How much of a file says what it is. The rest is a hole.
+const TEXT: usize = 40;
+
+fn text(content: Content) -> String {
     let text = format!("video {content} ");
-    let size = size(content);
-    text.chars().cycle().take(size).collect()
+    text.chars().cycle().take(TEXT).collect()
+}
+
+/// What a file with this content holds.
+fn whole(content: Content) -> String {
+    format!("{} of {}", text(content), size(content))
+}
+
+/// What the file holds.
+fn read(path: &Path) -> io::Result<String> {
+    let mut file = File::open(path)?;
+    let mut text = [0; TEXT];
+    file.read_exact(&mut text)?;
+    let size = file.metadata()?.len();
+    Ok(format!("{} of {size}", String::from_utf8_lossy(&text)))
+}
+
+/// Into the file itself, if there is one.
+pub fn fill(path: &Path, content: Content) {
+    let file = File::options()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(path);
+    let mut file = file.unwrap();
+    file.set_len(size(content)).unwrap();
+    file.write_all(text(content).as_bytes()).unwrap();
 }
 
 impl World {
-    pub async fn new(seed: u64, options: fn(u64) -> Options) -> Self {
+    pub async fn new(seed: u64, disks: Disks) -> Self {
         let shelf = Shelf::new(&ROOTS);
-        let library = shelf.open_with(options(0)).await;
+        let library = shelf.open_with(options(&disks, 0)).await;
         let server = serve_library(library.clone(), None).await;
         Self {
             seed,
             random: Random(seed),
             shelf,
-            options,
+            disks,
             shift: 0,
+            held: HashMap::new(),
             library,
             server,
             videos: BTreeMap::new(),
@@ -175,13 +230,17 @@ impl World {
         let path = self.shelf.path(&path.replace(STRAY, ""));
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         let unfinished = path.with_file_name(".unfinished");
-        std::fs::write(&unfinished, bytes(content)).unwrap();
-        let file = std::fs::File::options()
-            .write(true)
-            .open(&unfinished)
-            .unwrap();
+        fill(&unfinished, content);
+        let file = File::options().write(true).open(&unfinished).unwrap();
         file.set_modified(modified).unwrap();
+        let old = path.metadata();
+        if let Disks::Reusing(inodes) = &self.disks {
+            inodes.give(&unfinished);
+        }
         std::fs::rename(unfinished, path).unwrap();
+        if let (Disks::Reusing(inodes), Ok(old)) = (&self.disks, old) {
+            inodes.free(&old);
+        }
     }
 
     pub fn some_time(&mut self) -> SystemTime {
@@ -222,6 +281,15 @@ impl World {
         self.random.pick(&there)
     }
 
+    /// What an edit makes of it.
+    pub fn edited(&mut self, path: &str) -> (Content, SystemTime) {
+        let had = self.videos[path].content;
+        while !is_near(self.contents + 1, had) {
+            self.contents += 1;
+        }
+        self.written(path)
+    }
+
     /// A new file, which counts as another version of what was at its place.
     pub fn written(&mut self, path: &str) -> (Content, SystemTime) {
         self.contents += 1;
@@ -235,6 +303,7 @@ impl World {
         let stray = path.replacen('/', &format!("{STRAY}/"), 1);
         let has_inodes = self.has_inodes();
         for (link, given) in &mut self.links {
+            let is_elsewhere = is_elsewhere(&self.videos, (link, given.last), path, has_inodes);
             if given.places.contains(path)
                 || given.places.contains(&stray)
                 || !given.contents.is_disjoint(&lain)
@@ -244,7 +313,7 @@ impl World {
                 let is_its_own = self.videos.get(path).is_some_and(|video| {
                     video.known.as_ref() == Some(link) || !video.had.is_disjoint(&given.contents)
                 });
-                if !is_its_own && is_elsewhere(&self.videos, link, path, has_inodes) {
+                if !is_its_own && is_elsewhere {
                     let new = (link.clone(), path.to_owned(), content);
                     self.withheld.push(new);
                 } else {
@@ -257,11 +326,12 @@ impl World {
     /// Once a link's own video is gone too, the new file may have been taken for its next version.
     pub fn release(&mut self) {
         let has_inodes = self.has_inodes();
-        let videos = &self.videos;
+        let (videos, links) = (&self.videos, &self.links);
         let is_free = |(link, path, _): &mut (String, String, Content)| {
-            !is_elsewhere(videos, link, path, has_inodes)
+            !is_elsewhere(videos, (link, links[link].last), path, has_inodes)
         };
-        for (link, _, content) in self.withheld.extract_if(.., is_free) {
+        let free: Vec<_> = self.withheld.extract_if(.., is_free).collect();
+        for (link, _, content) in free {
             self.links.get_mut(&link).unwrap().contents.insert(content);
         }
     }
@@ -273,8 +343,28 @@ impl World {
     }
 
     pub fn has_inodes(&self) -> bool {
-        let there = std::fs::metadata(self.shelf.path("")).unwrap();
-        ((self.options)(0).node)(&there).is_some()
+        !matches!(self.disks, Disks::Without)
+    }
+
+    /// Notes which inodes the files have, as far as they can be seen.
+    fn note_inodes(&mut self) {
+        let Disks::Reusing(inodes) = &self.disks else {
+            return;
+        };
+        for (path, video) in &self.videos {
+            let root = root_of(path);
+            let place = if path.contains(STRAY) {
+                path.replace(STRAY, "")
+            } else if self.off.contains(root) {
+                path.replacen(root, &format!("{root}.away"), 1)
+            } else {
+                path.clone()
+            };
+            if let Ok(file) = self.shelf.path(&place).metadata() {
+                let held = self.held.entry(inodes.of(&file)).or_default();
+                held.insert(video.content);
+            }
+        }
     }
 
     pub fn upset(&mut self, content: Content) {
@@ -330,7 +420,11 @@ impl World {
     }
 
     pub fn remove(&self, path: &str) {
-        self.shelf.remove(&path.replace(STRAY, ""));
+        let path = path.replace(STRAY, "");
+        if let Disks::Reusing(inodes) = &self.disks {
+            inodes.free(&self.shelf.path(&path).metadata().unwrap());
+        }
+        self.shelf.remove(&path);
     }
 
     pub fn copies(&self) -> HashMap<Content, usize> {
@@ -343,6 +437,7 @@ impl World {
 
     /// Notes what lies where.
     pub fn note(&mut self) {
+        self.note_inodes();
         self.several.extend(
             self.copies()
                 .iter()
@@ -374,11 +469,15 @@ impl World {
         };
         self.release();
         let path = link.strip_prefix("https://media.example").unwrap();
-        let reply = self.server.get(path, &[]).await;
-        if reply.status == StatusCode::OK {
-            let is_right = |content: &Content| bytes(*content).as_bytes() == reply.body;
+        let range = format!("bytes=0-{}", TEXT - 1);
+        let reply = self.server.get(path, &[("range", &range)]).await;
+        assert_ne!(reply.status, StatusCode::OK);
+        if reply.status == StatusCode::PARTIAL_CONTENT {
+            let range = reply.headers["content-range"].to_str().unwrap();
+            let size = range.rsplit_once('/').unwrap().1;
+            let body = format!("{} of {size}", String::from_utf8_lossy(&reply.body));
+            let is_right = |content: &Content| whole(*content) == body;
             let given = &self.links[&link];
-            let body = String::from_utf8_lossy(&reply.body);
             assert!(
                 given.contents.iter().any(is_right),
                 "{link} plays {body}, not {:?}",
@@ -415,7 +514,13 @@ impl World {
             let is_like = |other: &Content| {
                 !video.had.contains(other) && video.had.iter().any(|had| size(*had) == size(*other))
             };
-            let is_doubtful = self.was_off || self.around.iter().any(is_like);
+            // So may one that had its inode.
+            let has_shared = self.held.values().any(|held| {
+                let had = held.intersection(&video.had);
+                let mut pairs = had.flat_map(|had| held.iter().map(move |other| (*had, *other)));
+                pairs.any(|(had, other)| !video.had.contains(&other) && is_near(had, other))
+            });
+            let is_doubtful = self.was_off || self.around.iter().any(is_like) || has_shared;
             let is_stray = path.contains(STRAY);
             let is_off = self.off.contains(root) && !is_stray;
             let upset = self.upset.get(&video.content).copied().unwrap_or_default();
@@ -429,6 +534,8 @@ impl World {
                 let file = match file {
                     // One that is left out goes on playing.
                     None if is_closed(path) && !is_ignored(path) => continue,
+                    // It came there just before the disk went, and nobody knows yet.
+                    None if is_off && video.place.as_ref() != Some(path) => continue,
                     file => file.unwrap_or_else(|| panic!("{path} isn't found under {first}")),
                 };
                 // Another copy of the video may answer for it, or may have, on a disk that is away.
@@ -442,12 +549,8 @@ impl World {
                 );
                 assert!(file.is_available || is_away, "{path} {first}");
                 if file.is_available {
-                    let body = std::fs::read(&file.path).unwrap();
-                    assert_eq!(
-                        String::from_utf8(body).unwrap(),
-                        bytes(video.content),
-                        "{path} {first}"
-                    );
+                    let body = read(&file.path).unwrap();
+                    assert_eq!(body, whole(video.content), "{path} {first}");
                 }
             }
             if is_off || is_closed(path) {
@@ -470,6 +573,7 @@ impl World {
             given.contents.insert(video.content);
             self.listed.insert(video.content);
             video.known = Some(link.clone());
+            video.place = Some(path.clone());
             video.first.get_or_insert(link);
             (video.is_replaced, video.is_same_file) = (false, true);
             video.had = BTreeSet::from([video.content]);
@@ -481,12 +585,12 @@ impl World {
             };
             let mut path = place(&self.shelf, &file.path);
             if file.is_available {
-                let body = std::fs::read(&file.path);
+                let body = read(&file.path);
                 let body = body.unwrap_or_else(|error| panic!("{link}, {path}: {error}"));
-                let body = String::from_utf8(body).unwrap();
-                let is_right = given.contents.iter().any(|content| bytes(*content) == body);
+                let is_it = |content: &&Content| whole(**content) == body;
+                given.last = given.contents.iter().find(is_it).copied();
                 assert!(
-                    is_right,
+                    given.last.is_some(),
                     "{link} plays {body} at {path}, not {:?}",
                     given.contents
                 );
@@ -499,7 +603,8 @@ impl World {
             if url.as_ref() == Some(link) {
                 given.places.clear();
             } else {
-                // A copy answers for one that was deleted, and what comes to its old place is its next version.
+                // A copy answers for one that was deleted. Once no copy is left, what comes to its old place is its next
+                // version.
                 let videos = &self.videos;
                 given.places.retain(|old| !videos.contains_key(old));
             }
@@ -520,6 +625,9 @@ impl World {
         self.withheld
             .retain(|(_, path, _)| off.contains(root_of(path)) || is_closed(path));
         self.around.clear();
+        for held in self.held.values_mut() {
+            held.retain(|content| copies.contains_key(content));
+        }
         self.closed = closed;
         self.was_off = !self.off.is_empty() || !self.closed.is_empty();
     }
@@ -535,18 +643,22 @@ fn place(shelf: &Shelf, path: &Path) -> String {
     inside.to_str().unwrap().to_owned()
 }
 
-/// Whether the video that was listed under the link is at another path, and shows that it may be it.
+/// Whether the video that was listed under the link is at another path, and shows that it may be it; or a listed one
+/// that holds the same as the link gave last.
 fn is_elsewhere(
     videos: &BTreeMap<String, Video>,
-    link: &str,
+    (link, last): (&str, Option<Content>),
     path: &str,
     has_inodes: bool,
 ) -> bool {
     videos.iter().any(|(there, video)| {
         let is_unchanged = video.had.len() == 1;
-        there != path
-            && video.known.as_deref() == Some(link)
-            && (is_unchanged || has_inodes && video.is_same_file)
+        // With another size the same inode proves nothing.
+        let is_edited = video.had.iter().all(|had| is_near(*had, video.content));
+        let is_its_own = video.known.as_deref() == Some(link)
+            && (is_unchanged || has_inodes && video.is_same_file && is_edited);
+        let is_copy = video.known.is_some() && is_unchanged && last == Some(video.content);
+        there != path && (is_its_own || is_copy)
     })
 }
 
