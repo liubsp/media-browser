@@ -16,6 +16,7 @@ pub fn clues(titles: &[&str]) -> Clues {
         episodes: Vec::new(),
         country: None,
         ids: Vec::new(),
+        other: None,
     }
 }
 

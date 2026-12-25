@@ -35,6 +35,20 @@ pub struct Clues {
     /// A country that tells versions of a series apart, as in `The Office (US)`.
     pub country: Option<String>,
     pub ids: Vec<ExternalId>,
+    pub other: Option<OtherReading>,
+}
+
+/// What the same name says if it is read differently, neither being likelier. A folder `Babylon 5` holds the first season
+/// of `Babylon 5`, as the clues themselves tell, or the fifth of `Babylon`: this then has the title `Babylon` and the same
+/// episodes in season 5. `Space 1999` is that title without a year, or here `Space` of 1999.
+///
+/// Give both here, never as two titles of one reading, whose year and episodes hold for each of its titles. If both
+/// readings lead to entries, none is taken.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OtherReading {
+    pub titles: Vec<String>,
+    pub year: Option<u16>,
+    pub episodes: Vec<(u16, u16)>,
 }
 
 impl ExternalId {

@@ -16,7 +16,7 @@ mod searches;
 mod text;
 mod tmdb;
 
-pub use clues::{Clues, ExternalId, Kind};
+pub use clues::{Clues, ExternalId, Kind, OtherReading};
 pub use find::{Match, find};
 pub use jobs::{
     Clock, Job, JobId, JobStore, Lookups, NextTry, Outcome, Settled, Source, SystemClock, Work,

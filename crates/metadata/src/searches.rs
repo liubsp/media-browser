@@ -10,8 +10,25 @@ pub const MAX_SEARCHES: usize = 12;
 /// How many of them are kept for shortened titles.
 const SHORTENED: usize = 4;
 
+/// The clues for each way to read the name they come from, with the titles' readings.
+pub(crate) fn views(clues: &Clues) -> Vec<(Clues, Vec<(usize, Name)>)> {
+    let other = clues.other.as_ref().map(|other| Clues {
+        titles: other.titles.clone(),
+        year: other.year,
+        episodes: other.episodes.clone(),
+        ..clues.clone()
+    });
+    let views = [Some(clues.clone()), other].into_iter().flatten();
+    views
+        .map(|clues| {
+            let names = names(&clues);
+            (clues, names)
+        })
+        .collect()
+}
+
 /// The clues' titles with their readings. The second value is the title's place in the clues.
-pub(crate) fn names(clues: &Clues) -> Vec<(usize, Name)> {
+fn names(clues: &Clues) -> Vec<(usize, Name)> {
     let mut seasons = clues.episodes.iter().map(|(season, _)| *season);
     let season = seasons
         .next()
@@ -27,15 +44,36 @@ pub(crate) fn names(clues: &Clues) -> Vec<(usize, Name)> {
 
 /// At most [`MAX_SEARCHES`] different searches for what `clues` describe.
 pub fn searches(clues: &Clues) -> impl Iterator<Item = Query> + use<> {
-    let names = names(clues);
+    let mut lists: Vec<_> = views(clues)
+        .iter()
+        .map(|(clues, names)| searches_of(clues, names).into_iter())
+        .collect();
+    // In turn, so that each way to read the name gets its likeliest ones.
+    let mut all: Vec<Query> = Vec::new();
+    while let turn @ [_, ..] = &lists
+        .iter_mut()
+        .filter_map(Iterator::next)
+        .collect::<Vec<_>>()[..]
+    {
+        for query in turn {
+            if !all.contains(query) {
+                all.push(query.clone());
+            }
+        }
+    }
+    all.truncate(MAX_SEARCHES);
+    all.into_iter()
+}
+
+fn searches_of(clues: &Clues, names: &[(usize, Name)]) -> Vec<Query> {
     let mut whole = List::new(clues.kind);
 
     // Every title as it is, with its year, and the first also without.
-    for (_, name) in &names {
+    for (_, name) in names {
         let best = &name.readings[0];
         whole.add(&best.text, clues.year.or(best.year));
     }
-    for (_, name) in &names {
+    for (_, name) in names {
         whole.add(&name.readings[0].text, None);
         if let Some(year) = clues.year {
             // The year may be part of the title: `2001: A Space Odyssey`, `Blade Runner 2049`.
@@ -51,14 +89,14 @@ pub fn searches(clues: &Clues) -> impl Iterator<Item = Query> + use<> {
             whole.add(&reading.text, clues.year.or(reading.year));
         }
     }
-    for (_, name) in &names {
+    for (_, name) in names {
         for text in other_spellings(&name.readings[0].text) {
             whole.add(&text, None);
         }
     }
 
     let mut shortened = List::new(clues.kind);
-    for (_, name) in &names {
+    for (_, name) in names {
         let year = clues.year.or(name.readings[0].year);
         for text in shorter(&name.readings[0].text) {
             shortened.add(&text, year);
@@ -74,7 +112,7 @@ pub fn searches(clues: &Clues) -> impl Iterator<Item = Query> + use<> {
     all.truncate(MAX_SEARCHES - SHORTENED.min(short.len()));
     all.extend(short);
     all.truncate(MAX_SEARCHES);
-    all.into_iter()
+    all
 }
 
 /// The title without its last word, its last two and so on, in turn with the same from the start.

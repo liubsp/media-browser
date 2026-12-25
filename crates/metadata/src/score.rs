@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use crate::clean::{Length, Name, Reading};
 use crate::fit::{Fit, Title, Titles, compare};
-use crate::searches::names;
+use crate::searches::views;
 use crate::text::{Word, words};
 use crate::{Candidate, Clues, EntryKind, Kind};
 
@@ -70,9 +70,24 @@ impl fmt::Display for Score {
     }
 }
 
-/// Weighs everything the clues tell against what is known of the entry.
+/// Weighs everything the clues tell against what is known of the entry. Of two ways to read the name, the one that fits
+/// better counts.
 pub fn score(clues: &Clues, candidate: &Candidate) -> Score {
-    score_names(clues, &names(clues), candidate)
+    score_views(&views(clues), candidate)
+}
+
+/// A way to read a name: what it tells, and the readings of the titles.
+pub(crate) type View = (Clues, Vec<(usize, Name)>);
+
+/// [`score`] with the views at hand.
+pub(crate) fn score_views(views: &[View], candidate: &Candidate) -> Score {
+    let scores = views
+        .iter()
+        .map(|(clues, names)| score_names(clues, names, candidate));
+    scores
+        .rev()
+        .max_by_key(|score| (score.is_enough(), score.points()))
+        .expect("the clues themselves are the first view")
 }
 
 /// Whether no title of the entry fits, and the year, the length, the episodes or the country speak against it as well.
@@ -127,8 +142,8 @@ pub(crate) fn best_case(clues: &Clues, names: &[(usize, Name)], candidate: &Cand
     score_names(clues, names, &page)
 }
 
-/// [`score`] with the readings of the clues' titles at hand.
-pub(crate) fn score_names(clues: &Clues, names: &[(usize, Name)], candidate: &Candidate) -> Score {
+/// [`score`] for one way to read the name.
+fn score_names(clues: &Clues, names: &[(usize, Name)], candidate: &Candidate) -> Score {
     let mut score = Score {
         evidence: Vec::new(),
         by_title: None,

@@ -41,6 +41,7 @@ impl Row {
             episodes: self.eps.clone(),
             country: (!self.country.is_empty()).then(|| self.country.clone()),
             ids: Vec::new(),
+            other: None,
         }
     }
 

@@ -40,6 +40,7 @@ fn find_film(title: &str) -> Work {
         episodes: Vec::new(),
         country: None,
         ids: Vec::new(),
+        other: None,
     })
 }
 

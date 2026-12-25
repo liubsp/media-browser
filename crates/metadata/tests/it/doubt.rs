@@ -221,3 +221,56 @@ async fn an_id_that_contradicts_everything_else_is_passed_over() {
         assert_eq!(found(entries(), &clues).await, right, "{kind:?}");
     }
 }
+
+/// A name ending in a number: `Babylon 5` in its first season, or `Babylon` in its fifth.
+fn babylon() -> Clues {
+    Clues {
+        other: Some(OtherReading {
+            titles: vec!["Babylon".to_owned()],
+            year: None,
+            episodes: vec![(5, 1), (5, 2)],
+        }),
+        ..episodes("Babylon 5", 44, &[(1, 1), (1, 2)])
+    }
+}
+
+#[tokio::test]
+async fn a_number_at_the_end_is_part_of_the_title_or_the_season_whichever_leads_to_an_entry() {
+    let with_number = || film("Babylon 5", 1994, 44).seasons(&[(1, 22), (2, 22)]);
+    let short = || film("Babylon", 2014, 45).seasons(&[(1, 6)]);
+    let long = || film("Babylon", 2001, 44).seasons(&[(1, 10), (2, 10), (3, 10), (4, 10), (5, 10)]);
+    for (entries, right) in [
+        (vec![with_number()], is("Babylon 5", 1994)),
+        (vec![with_number(), short()], is("Babylon 5", 1994)),
+        (vec![short(), long()], is("Babylon", 2001)),
+        (vec![short()], None),
+        (vec![with_number(), long()], None),
+    ] {
+        let titles: Vec<_> = entries
+            .iter()
+            .map(|entry| (entry.t.clone(), entry.y))
+            .collect();
+        assert_eq!(found(entries, &babylon()).await, right, "among {titles:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_year_at_the_end_is_part_of_the_title_or_the_year_whichever_leads_to_an_entry() {
+    let clues = Clues {
+        other: Some(OtherReading {
+            titles: vec!["Space".to_owned()],
+            year: Some(1999),
+            episodes: vec![(1, 3)],
+        }),
+        ..episodes("Space 1999", 50, &[(1, 3)])
+    };
+    let with_number = || film("Space: 1999", 1975, 50).seasons(&[(1, 24), (2, 24)]);
+    let without = || film("Space", 1999, 50).seasons(&[(1, 6)]);
+    for (entries, right) in [
+        (vec![with_number()], is("Space: 1999", 1975)),
+        (vec![without()], is("Space", 1999)),
+        (vec![with_number(), without()], None),
+    ] {
+        assert_eq!(found(entries, &clues).await, right);
+    }
+}

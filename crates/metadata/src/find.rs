@@ -4,9 +4,8 @@ use std::cmp::Reverse;
 
 use tracing::{debug, info};
 
-use crate::clean::Name;
-use crate::score::{ENOUGH, best_case, contradicts, score_names};
-use crate::searches::{names, searches};
+use crate::score::{ENOUGH, View, best_case, contradicts, score_views};
+use crate::searches::{searches, views};
 use crate::{Candidate, Clues, Entry, EntryId, ExternalId, Kind, Provider, ProviderError, Score};
 
 /// Two entries closer than this are nearly equal.
@@ -32,7 +31,7 @@ pub async fn find(provider: &impl Provider, clues: &Clues) -> Result<Option<Matc
     let mut hunt = Hunt {
         provider,
         clues,
-        names: names(clues),
+        views: views(clues),
         seen: Vec::new(),
         pages: 0,
     };
@@ -61,7 +60,8 @@ pub async fn find(provider: &impl Provider, clues: &Clues) -> Result<Option<Matc
 struct Hunt<'a, P> {
     provider: &'a P,
     clues: &'a Clues,
-    names: Vec<(usize, Name)>,
+    /// The ways to read the name.
+    views: Vec<View>,
     seen: Vec<Seen>,
     /// Entries looked at closely.
     pages: usize,
@@ -111,7 +111,9 @@ impl<P: Provider> Hunt<'_, P> {
                     let is_wrong = if is_vague {
                         !score.has_title()
                     } else {
-                        contradicts(self.clues, &self.names, &candidate)
+                        self.views
+                            .iter()
+                            .all(|(clues, names)| contradicts(clues, names, &candidate))
                     };
                     if is_wrong {
                         info!(
@@ -141,7 +143,7 @@ impl<P: Provider> Hunt<'_, P> {
     }
 
     fn score(&self, candidate: &Candidate) -> Score {
-        score_names(self.clues, &self.names, candidate)
+        score_views(&self.views, candidate)
     }
 
     fn add(&mut self, candidate: Candidate) {
@@ -151,7 +153,11 @@ impl<P: Provider> Hunt<'_, P> {
             .all(|seen| seen.candidate.id != candidate.id)
         {
             let score = self.score(&candidate);
-            let promise = best_case(self.clues, &self.names, &candidate).points();
+            let promises = self
+                .views
+                .iter()
+                .map(|(clues, names)| best_case(clues, names, &candidate).points());
+            let promise = promises.max().unwrap_or(0);
             self.seen.push(Seen {
                 promise,
                 candidate,
@@ -192,8 +198,13 @@ impl<P: Provider> Hunt<'_, P> {
         let Some(best) = self.best() else { return true };
         let lead = best.score.points() - seen.promise;
         // With one name only, both would be called by the same.
-        let is_outshone = self.names.len() == 1 && best.outshines(seen) && lead > -CLEARLY;
-        lead < CLEARLY && !is_outshone
+        let is_outshone = self.has_one_name() && best.outshines(seen) && lead > -CLEARLY;
+        // Of two ways to read the name, each may lead to an entry of its own.
+        (lead < CLEARLY || self.views.len() > 1) && !is_outshone
+    }
+
+    fn has_one_name(&self) -> bool {
+        matches!(&self.views[..], [(_, names)] if names.len() == 1)
     }
 
     /// The entry with the most points of those that may be taken.
@@ -209,8 +220,15 @@ impl<P: Provider> Hunt<'_, P> {
             return Verdict::Open;
         };
         // Another name that nothing explains yet may lead elsewhere.
-        if !is_last && !best.score.is_backed && self.names.len() > 1 {
+        if !is_last && !best.score.is_backed && !self.has_one_name() {
             return Verdict::Open;
+        }
+        // Of two ways to read the name, neither is likelier, so there may be only one entry for both.
+        if self.views.len() > 1 {
+            let opened = self.seen.iter().filter(|seen| seen.entry.is_some());
+            if !is_last || opened.filter(|seen| seen.score.is_enough()).count() > 1 {
+                return Verdict::Open;
+            }
         }
         if self.seen.iter().any(|seen| self.may_matter(seen)) {
             return Verdict::Open;

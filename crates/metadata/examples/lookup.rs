@@ -34,6 +34,7 @@ fn clues(line: &str) -> Clues {
         episodes,
         country: None,
         ids: ExternalId::in_name(name),
+        other: None,
     }
 }
 
