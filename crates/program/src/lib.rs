@@ -2,5 +2,6 @@
 //! stop, and the connections they accept.
 
 pub mod serve;
+pub mod settings;
 pub mod start;
 pub mod tls;

@@ -105,7 +105,9 @@ impl Certificates {
 
 fn versions(files: &Tls) -> anyhow::Result<[Version; 2]> {
     let version = |file: &Path| {
-        let metadata = file.metadata().with_context(|| cannot_read(file))?;
+        let metadata = file
+            .metadata()
+            .with_context(|| cannot_read("certificate or key", file))?;
         let changed = (metadata.mtime(), metadata.mtime_nsec());
         anyhow::Ok((metadata.ino(), metadata.len(), changed.0, changed.1))
     };
@@ -115,8 +117,8 @@ fn versions(files: &Tls) -> anyhow::Result<[Version; 2]> {
 fn read(Tls { certificate, key }: &Tls) -> anyhow::Result<Arc<ServerConfig>> {
     let chain: Vec<_> = CertificateDer::pem_file_iter(certificate)
         .and_then(Iterator::collect)
-        .with_context(|| cannot_read(certificate))?;
-    let private = PrivateKeyDer::from_pem_file(key).with_context(|| cannot_read(key))?;
+        .with_context(|| cannot_read("certificate", certificate))?;
+    let private = PrivateKeyDer::from_pem_file(key).with_context(|| cannot_read("key", key))?;
     // The provider is named, since rustls can't choose one by itself once another dependency brings a second.
     let mut config = ServerConfig::builder_with_provider(Arc::new(aws_lc_rs::default_provider()))
         .with_safe_default_protocol_versions()?
@@ -124,12 +126,15 @@ fn read(Tls { certificate, key }: &Tls) -> anyhow::Result<Arc<ServerConfig>> {
         .with_single_cert(chain, private)
         .with_context(|| {
             let (certificate, key) = (certificate.display(), key.display());
-            format!("the certificate {certificate} doesn't work with the key {key}")
+            format!("tls: the certificate {certificate} doesn't work with the key {key}")
         })?;
     config.alpn_protocols = vec![b"http/1.1".to_vec()];
     Ok(Arc::new(config))
 }
 
-fn cannot_read(file: &Path) -> String {
-    format!("cannot read the certificate file {}", file.display())
+fn cannot_read(kind: &str, file: &Path) -> String {
+    format!(
+        "tls: cannot read the {kind} file {}, which must be in PEM format",
+        file.display()
+    )
 }

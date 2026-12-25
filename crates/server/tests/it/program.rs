@@ -211,8 +211,9 @@ async fn a_plain_request_to_the_https_port_gets_no_film() {
     assert_eq!(collect(response).await.body, b"the film");
 }
 
+/// People read it in a container's log.
 #[test]
-fn a_start_that_cannot_work_ends_with_the_reason() {
+fn a_start_that_cannot_work_ends_with_the_reason_in_one_line() {
     let run = |arguments: &[&str]| {
         let output = Command::new(env!("CARGO_BIN_EXE_media-browser-server"))
             .args(arguments)
@@ -220,10 +221,53 @@ fn a_start_that_cannot_work_ends_with_the_reason() {
             .output()
             .unwrap();
         assert!(!output.status.success(), "{arguments:?} started");
-        String::from_utf8(output.stderr).unwrap()
+        let said = String::from_utf8(output.stderr).unwrap();
+        assert_eq!(said.lines().count(), 1, "{said}");
+        said
     };
     assert!(run(&[]).contains("--settings"));
     assert!(run(&["--settings"]).contains("--settings"));
     assert!(run(&["--setings", "a.ron"]).contains("--setings"));
     assert!(run(&["--settings", "missing.ron"]).contains("missing.ron"));
+
+    let media = Media::new();
+    let file = settings(&media, "data", "None");
+    let right = std::fs::read_to_string(&file).unwrap();
+    for (from, to, words) in [
+        ("listen:", "lissten:", &["lissten", "listen"][..]),
+        ("scan_interval_minutes: 15,", "", &["scan_interval_minutes"]),
+        (
+            "minutes: 15",
+            "minutes: \"15\"",
+            &["scan_interval_minutes", "integer"],
+        ),
+        (
+            "minutes: 15",
+            "minutes: 0",
+            &["scan_interval_minutes", "at least 1"],
+        ),
+        (
+            "127.0.0.1:0",
+            "localhost",
+            &["listen", "\"localhost\"", "0.0.0.0:8080"],
+        ),
+        (
+            "https://media",
+            "media",
+            &["public_url", "\"media.example\"", "https://"],
+        ),
+        ("name: \"Media\", ", "", &["roots", "name"]),
+        ("\"Unplugged\"", "\"Media\"", &["roots", "\"Media\""]),
+        (
+            "tls: None",
+            "language: \"German\"",
+            &["language", "\"en\"", "\"German\""],
+        ),
+    ] {
+        std::fs::write(&file, right.replacen(from, to, 1)).unwrap();
+        let said = run(&["--settings", file.to_str().unwrap()]);
+        for word in words {
+            assert!(said.contains(word), "{word} isn't in: {said}");
+        }
+    }
 }

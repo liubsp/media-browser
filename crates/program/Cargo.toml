@@ -14,9 +14,11 @@ hyper = { version = "1.13", features = ["http1", "server"] }
 hyper-util = { version = "0.1", features = ["service", "tokio"] }
 ron = "0.12"
 serde = { version = "1.0", features = ["derive"] }
+serde_path_to_error = "0.1"
 socket2 = { version = "0.6", features = ["all"] }
 tokio = { version = "1.55", features = ["macros", "net", "rt", "signal", "sync", "time"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs", "tls12"] }
 tower-service = "0.3"
 tracing = "0.1"
 tracing-subscriber = "0.3"
+url = "2.5"

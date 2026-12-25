@@ -1,3 +1,4 @@
+use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -11,8 +12,12 @@ use media_browser_server::tls::Certificates;
 use media_browser_server::{AppState, router, serve};
 use tokio::net::TcpListener;
 
-fn main() -> anyhow::Result<()> {
+fn main() -> ExitCode {
     start::log();
+    start::ended(from_settings())
+}
+
+fn from_settings() -> anyhow::Result<()> {
     let settings = Settings::load(&start::settings_file("media-browser-server")?)?;
     let runtime = tokio::runtime::Runtime::new()?;
     let result = runtime.block_on(run(settings));
@@ -28,7 +33,7 @@ async fn run(settings: Settings) -> anyhow::Result<()> {
     let tls = settings.tls.clone().map(Certificates::load).transpose()?;
     let listener = TcpListener::bind(settings.listen)
         .await
-        .with_context(|| format!("cannot listen on {}", settings.listen))?;
+        .with_context(|| format!("listen: cannot listen on {}", settings.listen))?;
 
     let library = Library::open(&settings, Options::default()).await?;
     let metadata = Metadata::open(&settings, library.clone(), metadata::Options::default()).await?;

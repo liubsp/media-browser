@@ -3,9 +3,9 @@
 use std::ffi::OsString;
 use std::io::{IsTerminal, stderr};
 use std::path::{Path, PathBuf};
+use std::process::ExitCode;
 
 use anyhow::{Context, bail};
-use serde::de::DeserializeOwned;
 use tokio::signal::unix::{SignalKind, signal};
 use tracing_subscriber::filter::{LevelFilter, Targets};
 use tracing_subscriber::prelude::*;
@@ -29,33 +29,33 @@ pub fn log() {
 /// The file after `--settings`, else the one the environment names.
 pub fn settings_file(program: &str) -> anyhow::Result<PathBuf> {
     let usage = format!(
-        "usage: {program} --settings <file>
-Without --settings, the environment variable {VARIABLE} names the file."
+        "start it with {program} --settings <file>, or name the file in the environment variable {VARIABLE}"
     );
     let shown = |argument: &OsString| Path::new(argument).display().to_string();
     let mut arguments = std::env::args_os().skip(1);
     let file = match arguments.next() {
-        None => std::env::var_os(VARIABLE),
+        None => {
+            return std::env::var_os(VARIABLE)
+                .map(PathBuf::from)
+                .with_context(|| format!("no settings file is named: {usage}"));
+        }
         Some(flag) if flag == "--settings" => arguments.next(),
-        Some(other) => bail!("unknown argument {}\n{usage}", shown(&other)),
+        Some(other) => bail!("unknown argument {}: {usage}", shown(&other)),
     };
     if let Some(more) = arguments.next() {
-        bail!("unknown argument {}\n{usage}", shown(&more));
+        bail!("unknown argument {}: {usage}", shown(&more));
     }
-    file.map(PathBuf::from).context(usage)
+    file.map(PathBuf::from)
+        .with_context(|| format!("no file follows --settings: {usage}"))
 }
 
-/// Reads settings that also have to pass `check`.
-pub fn read_settings<T: DeserializeOwned>(
-    file: &Path,
-    check: impl FnOnce(&T) -> anyhow::Result<()>,
-) -> anyhow::Result<T> {
-    let text = std::fs::read_to_string(file)
-        .with_context(|| format!("cannot read the settings file {}", file.display()))?;
-    let not_valid = || format!("the settings file {} is not valid", file.display());
-    let settings: T = ron::from_str(&text).with_context(not_valid)?;
-    check(&settings).with_context(not_valid)?;
-    Ok(settings)
+/// Logs why the program ends, if not because it was told to: in one line, as people read it in a container's log.
+pub fn ended(result: anyhow::Result<()>) -> ExitCode {
+    let Err(error) = result else {
+        return ExitCode::SUCCESS;
+    };
+    tracing::error!("{}", format!("{error:#}").replace('\n', " "));
+    ExitCode::FAILURE
 }
 
 /// Completes when the system or somebody at the terminal wants the program to end.

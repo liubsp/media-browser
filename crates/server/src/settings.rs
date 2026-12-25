@@ -6,7 +6,7 @@ use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 
 use anyhow::ensure;
-use media_browser_program::start::read_settings;
+use media_browser_program::settings;
 pub use media_browser_program::tls::Tls;
 use serde::Deserialize;
 use url::Url;
@@ -14,8 +14,10 @@ use url::Url;
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Settings {
+    #[serde(deserialize_with = "settings::listen")]
     pub listen: SocketAddr,
     /// The address players reach this server by; every link starts with it.
+    #[serde(deserialize_with = "settings::web_address")]
     pub public_url: Url,
     pub data_dir: PathBuf,
     pub roots: Vec<Root>,
@@ -53,20 +55,11 @@ pub struct Root {
 
 impl Settings {
     pub fn load(file: &Path) -> anyhow::Result<Self> {
-        read_settings(file, Self::check)
+        settings::read(file, Self::check)
     }
 
     fn check(&self) -> anyhow::Result<()> {
         let url = &self.public_url;
-        ensure!(
-            matches!(url.scheme(), "https" | "http"),
-            "public_url must start with https:// or http://, not {url}"
-        );
-        ensure!(
-            url.query().is_none() && url.fragment().is_none(),
-            "public_url must not contain ? or #: {url}"
-        );
-
         ensure!(
             self.tls.is_none() || url.path() == "/",
             "public_url must have no path while tls is set: {url} works only behind a proxy that takes the path off"
@@ -97,10 +90,20 @@ impl Settings {
 
         let mut names = HashSet::new();
         for Root { name, path } in &self.roots {
-            ensure!(!name.is_empty(), "the root {} has no name", path.display());
+            ensure!(
+                !name.is_empty(),
+                "roots: the one with the path {} needs a name, such as \"Media\"",
+                path.display()
+            );
             // "a/b" + "c" and "a" + "b/c" would make the same link.
-            ensure!(!name.contains('/'), "the root name {name:?} contains /");
-            ensure!(names.insert(name), "two roots are named {name:?}");
+            ensure!(
+                !name.contains('/'),
+                "roots: the name {name:?} must not contain /"
+            );
+            ensure!(
+                names.insert(name),
+                "roots: two are named {name:?}, and each needs a name of its own"
+            );
         }
         Ok(())
     }
