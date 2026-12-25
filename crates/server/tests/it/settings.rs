@@ -31,6 +31,20 @@ fn the_example_file_loads() {
 }
 
 #[test]
+fn the_file_for_docker_loads_once_the_address_is_filled_in() {
+    let file = "../../docker/media-machine/server.example.ron";
+    let text = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(file)).unwrap();
+    assert!(load(&text).unwrap_err().contains("public_url"));
+    let settings = load(&text.replace(
+        r#"public_url: """#,
+        r#"public_url: "https://media.example""#,
+    ))
+    .unwrap();
+    assert_eq!(settings.data_dir, Path::new("/data"));
+    assert_eq!(settings.roots[0].path, Path::new("/media"));
+}
+
+#[test]
 fn tls_and_the_metadata_key_may_be_left_out() {
     let settings = with(|text| text).unwrap();
     assert!(settings.tls.is_none() && settings.tmdb_key.is_none());

@@ -1,0 +1,14 @@
+// Settings of media-browser-web in its container. settings/web.example.ron explains every one of them.
+(
+    // Inside the container, where Traefik and the container's health check ask. Leave it as it is.
+    listen: "0.0.0.0:8080",
+
+    // The server beside it in compose.yaml. Leave it as it is.
+    server_url: "http://media-browser-server:8090",
+
+    // The TV app looks only in its own network, which it can't leave from here. There its address is typed.
+    announce: None,
+
+    // Traefik does the HTTPS.
+    tls: None,
+)

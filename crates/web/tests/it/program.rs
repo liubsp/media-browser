@@ -1,5 +1,6 @@
 //! The program itself, from its settings file on.
 
+use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
 
@@ -217,6 +218,35 @@ fn the_example_settings_are_valid() {
     );
     let settings = Settings::load(example.as_ref()).unwrap();
     assert!(settings.announce.is_some());
+}
+
+#[test]
+fn the_file_for_docker_beside_the_server_is_valid() {
+    let file = "../../docker/media-machine/web.ron";
+    let settings = Settings::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join(file)).unwrap();
+    // It wouldn't leave the container's own network.
+    assert!(settings.announce.is_none());
+}
+
+#[test]
+fn the_file_for_docker_at_home_loads_once_both_addresses_are_filled_in() {
+    let example = "../../docker/web-only/web.example.ron";
+    let empty =
+        std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(example)).unwrap();
+    let folder = TempDir::new().unwrap();
+    let file = folder.path().join("web.ron");
+    let load = |text: &str| {
+        std::fs::write(&file, text).unwrap();
+        Settings::load(&file).map_err(|error| format!("{error:#}"))
+    };
+    assert!(load(&empty).unwrap_err().contains("server_url"));
+    let half = empty.replace(
+        r#"server_url: """#,
+        r#"server_url: "https://media.example""#,
+    );
+    assert!(load(&half).unwrap_err().contains("announce.url"));
+    let filled = half.replace(r#" url: """#, r#" url: "http://192.168.1.20:8080""#);
+    assert!(load(&filled).unwrap().announce.is_some());
 }
 
 #[test]

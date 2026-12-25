@@ -1,0 +1,31 @@
+// Settings of media-browser-server in its container. Copy this file as server.ron and fill in public_url:
+// cp server.example.ron server.ron. Git ignores the copy. settings/server.example.ron explains every setting.
+// After a change: docker compose restart
+(
+    // Inside the container, where Traefik and the container's health check ask. Leave it as it is.
+    listen: "0.0.0.0:8090",
+
+    // FILL IN https:// and PUBLIC_NAME of .env, such as "https://media.example". Every video's link starts with it, and
+    // players remember by the link where a video stopped, so choose a name to stay with.
+    public_url: "",
+
+    // The volume `data` of compose.yaml. Leave it as it is.
+    data_dir: "/data",
+
+    // The folder that compose.yaml mounts. The name shows on the pages and is part of the links: choose it once.
+    roots: [
+        (name: "Media", path: "/media"),
+    ],
+
+    // Traefik does the HTTPS.
+    tls: None,
+
+    // How often the folder is looked through. Refresh library on the pages looks at once.
+    scan_interval_minutes: 15,
+
+    // For descriptions and posters: Some("your key"), from a free account at themoviedb.org.
+    tmdb_key: None,
+
+    // Of titles and descriptions, such as "en", "de" or "pt-BR".
+    language: "en",
+)

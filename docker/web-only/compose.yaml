@@ -1,0 +1,24 @@
+# The web program on a second machine, reached over plain HTTP from there only. docs/setup.md leads through it.
+# Nothing is changed here: your values go into web.ron, which is copied from the example beside this file, and additions
+# into compose.override.yaml. Git ignores both.
+name: media-browser-web
+
+services:
+  web:
+    # Built from this checkout.
+    image: media-browser-web
+    pull_policy: build
+    build:
+      context: ../..
+      dockerfile: docker/web.Dockerfile
+    restart: unless-stopped
+    # The computer's own network: the TV app's search doesn't reach into a container's network.
+    network_mode: host
+    volumes:
+      - type: bind
+        source: ./web.ron
+        target: /config/web.ron
+        read_only: true
+        bind:
+          # Or Docker would make an empty folder of that name if the file is missing.
+          create_host_path: false

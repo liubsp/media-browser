@@ -9,3 +9,11 @@
 /android/build/
 /android/app/build/
 /android/local.properties
+
+# Your own files for Docker, with the key for TMDB
+/docker/*/.env
+/docker/*/compose.override.yaml
+/docker/media-machine/server.ron
+/docker/media-machine/media-browser-data.tar.gz
+/docker/web-only/web.ron
+/docker/web-only/ca.pem

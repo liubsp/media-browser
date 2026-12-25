@@ -1,0 +1,84 @@
+# The server and the web program on the machine that holds the media, behind a Traefik that already runs there.
+# docs/setup.md leads through it. Nothing is changed here: your values go into .env and server.ron, copied from the
+# examples beside this file, and additions into compose.override.yaml. Git ignores all three.
+name: media-browser
+
+services:
+  server:
+    # Built from this checkout.
+    image: media-browser-server
+    pull_policy: build
+    build:
+      context: ../..
+      dockerfile: docker/server.Dockerfile
+    user: "${MEDIA_OWNER:?it goes into .env}"
+    restart: unless-stopped
+    # By itself it takes up to 13 seconds to end while a disk hangs, more than Docker's 10.
+    stop_grace_period: 20s
+    volumes:
+      - type: bind
+        source: ./server.ron
+        target: /config/server.ron
+        read_only: true
+        bind:
+          # Or Docker would make an empty folder of that name if the file is missing.
+          create_host_path: false
+      # What the server knows, and its pictures. Videos that were renamed keep their links only as long as
+      # this is kept.
+      - data:/data
+      - type: bind
+        source: "${MEDIA_FOLDER:?it goes into .env}"
+        target: /media
+        read_only: ${MEDIA_READ_ONLY:-false}
+        bind:
+          # A network disk that is mounted there later shows in the container, too.
+          propagation: rslave
+          create_host_path: false
+    networks:
+      default:
+      proxy:
+        # A name of its own: other containers there may be called `server`, too.
+        aliases: [media-browser-server]
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: "${TRAEFIK_NETWORK:?it goes into .env}"
+      traefik.http.routers.media-browser-server.rule: >-
+        Host(`${PUBLIC_NAME:?it goes into .env}`) && (PathPrefix(`/media/`) || PathPrefix(`/api/`))
+      traefik.http.routers.media-browser-server.entrypoints: "${TRAEFIK_ENTRYPOINT:?it goes into .env}"
+      traefik.http.routers.media-browser-server.tls: "true"
+      # Empty is the same as none.
+      traefik.http.routers.media-browser-server.tls.certresolver: "${TRAEFIK_RESOLVER:-}"
+      traefik.http.routers.media-browser-server.service: media-browser-server
+      traefik.http.services.media-browser-server.loadbalancer.server.port: "8090"
+
+  web:
+    image: media-browser-web
+    pull_policy: build
+    build:
+      context: ../..
+      dockerfile: docker/web.Dockerfile
+    restart: unless-stopped
+    volumes:
+      - ./web.ron:/config/web.ron:ro
+    networks:
+      default:
+      proxy:
+        aliases: [media-browser-web]
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: "${TRAEFIK_NETWORK:?it goes into .env}"
+      # Everything the server's longer rule doesn't take.
+      traefik.http.routers.media-browser-web.rule: Host(`${PUBLIC_NAME:?it goes into .env}`)
+      traefik.http.routers.media-browser-web.entrypoints: "${TRAEFIK_ENTRYPOINT:?it goes into .env}"
+      traefik.http.routers.media-browser-web.tls: "true"
+      traefik.http.routers.media-browser-web.tls.certresolver: "${TRAEFIK_RESOLVER:-}"
+      traefik.http.routers.media-browser-web.service: media-browser-web
+      traefik.http.services.media-browser-web.loadbalancer.server.port: "8080"
+
+volumes:
+  data:
+
+networks:
+  proxy:
+    external: true
+    name: "${TRAEFIK_NETWORK:?it goes into .env}"

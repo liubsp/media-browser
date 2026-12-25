@@ -1,0 +1,8 @@
+# Only what the programs are built from.
+*
+!.cargo
+!Cargo.lock
+!Cargo.toml
+!LICENSE
+!crates
+!scripts
