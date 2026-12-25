@@ -26,7 +26,7 @@ fn with(change: impl Fn(String) -> String) -> Result<Settings, String> {
 fn the_example_file_loads() {
     let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../settings/server.example.ron");
     let settings = Settings::load(&example).unwrap();
-    assert_eq!(settings.roots[0].name, "Films");
+    assert_eq!(settings.roots[0].name, "Media");
     assert!(settings.tls.is_none());
 }
 

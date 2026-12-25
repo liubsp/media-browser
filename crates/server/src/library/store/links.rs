@@ -1,4 +1,4 @@
-//! What makes links last: which film has which ids, where it lies and how it is recognised.
+//! What makes links last: which video has which ids, where it lies and how it is recognised.
 
 use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
@@ -14,8 +14,8 @@ use crate::library::identity::Record;
 use crate::link::MediaId;
 
 #[derive(Clone, Debug, toasty::Model)]
-#[table = "films"]
-pub struct FilmRow {
+#[table = "videos"]
+pub struct VideoRow {
     /// The `MediaId` in the link it is shown with.
     #[key]
     pub id: String,
@@ -38,7 +38,7 @@ pub struct FilmRow {
     pub gone: Option<i64>,
 }
 
-impl FilmRow {
+impl VideoRow {
     pub fn new(record: &Record, gone: Option<SystemTime>) -> Self {
         let others = record.other_links.iter();
         let others: Vec<_> = others.map(|(id, name)| (id.to_string(), name)).collect();
@@ -63,7 +63,7 @@ impl FilmRow {
     pub fn record(&self) -> anyhow::Result<Record> {
         let id = |id: &str| match id.parse::<MediaId>() {
             Ok(id) => Ok(id),
-            Err(_) => bail!("{id:?} is no film's id"),
+            Err(_) => bail!("{id:?} is no video's id"),
         };
         let others: Vec<(String, String)> = serde_json::from_str(&self.other_links)?;
         let others = others
@@ -112,7 +112,7 @@ pub struct PublicUrlRow {
 
 #[derive(Default)]
 pub struct Stored {
-    pub films: Vec<FilmRow>,
+    pub videos: Vec<VideoRow>,
     pub roots: Vec<RootRow>,
     pub public_url: Option<String>,
 }
@@ -121,7 +121,7 @@ pub struct Stored {
 #[derive(Default)]
 pub struct Change {
     pub remove: Vec<MediaId>,
-    pub put: Vec<FilmRow>,
+    pub put: Vec<VideoRow>,
     pub root: Option<RootRow>,
     pub public_url: Option<String>,
 }
@@ -131,30 +131,30 @@ struct Links;
 impl Table for Links {
     const FILE: &str = "links.sqlite";
     const VERSION: i64 = 1;
-    const LOSS: &str = "Until then a restart may give renamed films new links";
+    const LOSS: &str = "Until then a restart may give renamed videos new links";
 
     type Stored = Stored;
     type Change = Change;
 
     fn models() -> toasty::schema::app::ModelSet {
-        toasty::models!(FilmRow, RootRow, PublicUrlRow)
+        toasty::models!(VideoRow, RootRow, PublicUrlRow)
     }
 
     async fn load(db: &mut Db) -> toasty::Result<Stored> {
         let urls = PublicUrlRow::all().exec(db).await?;
         Ok(Stored {
             public_url: urls.into_iter().next().map(|row| row.url),
-            films: FilmRow::all().exec(db).await?,
+            videos: VideoRow::all().exec(db).await?,
             roots: RootRow::all().exec(db).await?,
         })
     }
 
     async fn carry_out(db: &mut toasty::Transaction<'_>, change: &Change) -> toasty::Result<()> {
         for id in &change.remove {
-            FilmRow::delete_by_id(db, id.to_string()).await?;
+            VideoRow::delete_by_id(db, id.to_string()).await?;
         }
         for row in &change.put {
-            FilmRow::upsert_by_id(&row.id)
+            VideoRow::upsert_by_id(&row.id)
                 .link_name(&row.link_name)
                 .other_links(&row.other_links)
                 .root(&row.root)
@@ -188,7 +188,7 @@ impl Table for Links {
     }
 }
 
-/// Never begins anew in place of a file that is there: that would give every renamed film another link.
+/// Never begins anew in place of a file that is there: that would give every renamed video another link.
 pub async fn open_links(data_dir: &Path) -> anyhow::Result<(Stored, Writer<Change>)> {
     open::<Links>(data_dir).await.map_err(|error| {
         if !is_unusable(&error) {
@@ -196,9 +196,9 @@ pub async fn open_links(data_dir: &Path) -> anyhow::Result<(Stored, Writer<Chang
         }
         let file = data_dir.join(Links::FILE);
         error.context(format!(
-            "cannot use {}, which holds the permanent links of all films. Start the version of this server that \
+            "cannot use {}, which holds the permanent links of all videos. Start the version of this server that \
              wrote it, or put a backup of the file in its place. If the file is moved away, the server begins a new \
-             one, and players lose the places in all films that were ever renamed or moved",
+             one, and players lose the places in all videos that were ever renamed or moved",
             file.display()
         ))
     })

@@ -60,7 +60,7 @@ struct Known {
     is_first: bool,
     /// Whether new files are certain to lie on the root's disk.
     is_mounted: bool,
-    /// Where films that are gone were, in this root.
+    /// Where videos that are gone were, in this root.
     places: HashSet<PathBuf>,
 }
 
@@ -156,7 +156,7 @@ impl Scanner {
         tracing::debug!("the root {:?}: {videos} videos in {took:?}", self.root.name);
     }
 
-    /// Goes through all folders. Files that are certain to be new films are shown on the way.
+    /// Goes through all folders. Files that are certain to be new videos are shown on the way.
     fn walk(&mut self, folder: FolderId) -> Walk {
         let known = self.known(folder);
         let mut seen = Walk {
@@ -226,8 +226,8 @@ impl Scanner {
         }
     }
 
-    /// A new or changed file has to stay the same for long enough before it counts as complete. Its time says nothing: the
-    /// clock of a network disk may be minutes behind ours.
+    /// A new or changed file has to stay the same for long enough before it counts as complete. Its time says nothing:
+    /// the clock of a network disk may be minutes behind ours.
     fn look_at(&mut self, inside: &Path, metadata: &Metadata, known: &Known) -> File {
         let version = version(metadata);
         let node = (self.options.node)(metadata).map(|(device, inode)| {

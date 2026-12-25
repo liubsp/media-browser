@@ -24,12 +24,12 @@ use url::Url;
 
 use crate::shelf::quick;
 
-pub const ROOT: &str = "Films";
+pub const ROOT: &str = "Media";
 
-/// A folder of films, removed at the end of the test.
-pub struct Films(TempDir);
+/// A folder of media, removed at the end of the test.
+pub struct Media(TempDir);
 
-impl Films {
+impl Media {
     pub fn new() -> Self {
         Self(tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap())
     }
@@ -165,8 +165,8 @@ pub async fn collect(response: Response<Incoming>) -> Reply {
 }
 
 /// A named pipe: whoever opens it to read waits until someone opens it to write.
-pub fn make_pipe(films: &Films, inside: &str) -> PathBuf {
-    let path = films.path(inside);
+pub fn make_pipe(media: &Media, inside: &str) -> PathBuf {
+    let path = media.path(inside);
     let made = Command::new("mkfifo").arg(&path).status().unwrap();
     assert!(made.success());
     path

@@ -4,23 +4,23 @@
     // Address and port to listen on. 0.0.0.0 accepts connections from every network the machine is on.
     listen: "0.0.0.0:8090",
 
-    // The address the players reach this server by, here that of a reverse proxy which adds HTTPS. Every film's link
-    // starts with it, and players remember where a film stopped by its link: changing it loses those places.
-    // It may hold a path (https://media.example/films) only where the proxy takes that path off before it passes a
-    // request on. With http:// films cross the network unencrypted; the server then logs a warning.
+    // The address the players reach this server by, here that of a reverse proxy which adds HTTPS. Every video's link
+    // starts with it, and players remember where a video stopped by its link: changing it loses those places.
+    // It may hold a path (https://home.example/library) only where the proxy takes that path off before it passes a
+    // request on. With http:// videos cross the network unencrypted; the server then logs a warning.
     public_url: "https://media.example",
 
-    // Where the server keeps its own data. If it is lost, everything is read again, and films that were renamed or moved
-    // since they were first seen get new links.
+    // Where the server keeps its own data. If it is lost, everything is read again, and videos that were renamed or
+    // moved since they were first seen get new links.
     data_dir: "/var/lib/media-browser",
 
-    // The folders with films and series, in any layout. A root's name is part of the links of what is first seen in it,
-    // its path isn't: a folder may move to another disk under the same name. If the name changes, players lose the places
-    // where films stopped, unless the server still has its data and recognises the films.
-    // Give every disk that is mounted by itself its own root. While it is gone, its films stay listed as unavailable.
+    // The folders with films and series, in any layout: one folder for everything is fine, and other files in it are
+    // ignored. A root's name is part of the links of what is first seen in it, its path isn't: a folder may move to
+    // another disk under the same name. If the name changes, players lose the places where videos stopped, unless the
+    // server still has its data and recognises the videos.
+    // Give every disk that is mounted by itself its own root. While it is gone, its videos stay listed as unavailable.
     roots: [
-        (name: "Films", path: "/srv/media/films"),
-        (name: "Series", path: "/srv/media/series"),
+        (name: "Media", path: "/srv/media"),
     ],
 
     // `None` serves plain HTTP, for the proxy. Without one, the server can do HTTPS itself: give it a certificate with
@@ -32,7 +32,8 @@
     //     key: "/etc/letsencrypt/live/media.example/privkey.pem",
     // )),
 
-    // How often the folders are scanned for changes.
+    // How often the folders are scanned for changes. What this machine changes itself shows within seconds; what others
+    // change on a network disk shows at the next scan, or when someone opens the library or asks for a scan.
     scan_interval_minutes: 15,
 
     // Key for The Movie Database, for descriptions and artwork. `None` makes no request to any outside host.

@@ -14,7 +14,7 @@ use tokio_rustls::rustls::crypto::aws_lc_rs;
 use tokio_rustls::rustls::pki_types::CertificateDer;
 use tokio_rustls::rustls::{ClientConfig, RootCertStore};
 
-use crate::support::{Films, Server, collect, handshake, link_path, make_pipe, release_pipe, send};
+use crate::support::{Media, Server, collect, handshake, link_path, make_pipe, release_pipe, send};
 
 const FILM: &str = "Alien.mkv";
 
@@ -56,20 +56,20 @@ impl Certificate {
 
 /// A folder with a film, and with the certificate files.
 struct Setup {
-    films: Films,
+    media: Media,
     files: Tls,
 }
 
 impl Setup {
     fn new(certificate: &Certificate) -> Self {
-        let films = Films::new();
-        films.add(FILM, "the film");
-        let path = |name| -> PathBuf { films.path(name) };
+        let media = Media::new();
+        media.add(FILM, "the film");
+        let path = |name| -> PathBuf { media.path(name) };
         let files = Tls {
             certificate: path("cert.pem"),
             key: path("key.pem"),
         };
-        let setup = Self { films, files };
+        let setup = Self { media, files };
         setup.install_certificate(certificate);
         setup.install_key(certificate);
         setup
@@ -85,7 +85,7 @@ impl Setup {
 
     async fn serve(&self) -> Server {
         let certificates = Certificates::load(self.files.clone()).unwrap();
-        self.films.serve_with(Some(certificates)).await
+        self.media.serve_with(Some(certificates)).await
     }
 }
 
@@ -152,7 +152,7 @@ async fn a_disk_that_hangs_holds_up_no_connection() {
     let setup = Setup::new(&certificate);
     let server = setup.serve().await;
     std::fs::remove_file(&setup.files.certificate).unwrap();
-    let pipe = make_pipe(&setup.films, "cert.pem");
+    let pipe = make_pipe(&setup.media, "cert.pem");
     // From a thread, which goes on even where the server blocks this one.
     let release = std::thread::spawn(move || {
         std::thread::sleep(2 * NOTICED);

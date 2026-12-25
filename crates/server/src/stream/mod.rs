@@ -33,7 +33,7 @@ const OPEN_LIMIT: Duration = Duration::from_secs(20);
 pub trait MediaFiles: Send + Sync {
     fn file(&self, id: &MediaId) -> Option<MediaFile>;
 
-    /// Looks where a film went that isn't what `file` said, for a few seconds at most.
+    /// Looks where a video went that isn't what `file` said, for a few seconds at most.
     fn look_for<'a>(&'a self, id: &'a MediaId) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>>;
 }
 
@@ -41,7 +41,7 @@ pub struct MediaFile {
     pub path: PathBuf,
     /// The name in the link, which it keeps when the file is renamed.
     pub link_name: String,
-    /// A file at its path with another size or time may be another film.
+    /// A file at its path with another size or time may be another video.
     pub version: library::Version,
     /// `false` while its disk is gone.
     pub is_available: bool,
@@ -49,8 +49,8 @@ pub struct MediaFile {
     pub disk: Disk,
 }
 
-/// The content type of a film's file, or `None` where the name isn't a film's.
-pub fn film_type(name: &str) -> Option<&'static str> {
+/// The content type of a video's file, or `None` where the name isn't a video's.
+pub fn video_type(name: &str) -> Option<&'static str> {
     Some(match extension(name)?.as_str() {
         "mkv" => "video/x-matroska",
         "mp4" | "m4v" => "video/mp4",
@@ -75,8 +75,8 @@ fn extension(name: &str) -> Option<String> {
     Some(name.rsplit_once('.')?.1.to_ascii_lowercase())
 }
 
-/// `/media/{id}/{file name}`: the film with that id, or the subtitle file of that name beside it. The path is taken
-/// apart here because a name that isn't UTF-8 is no reason to refuse a film.
+/// `/media/{id}/{file name}`: the video with that id, or the subtitle file of that name beside it. The path is taken
+/// apart here because a name that isn't UTF-8 is no reason to refuse a video.
 pub async fn media(
     State(state): State<AppState>,
     method: Method,
@@ -113,11 +113,11 @@ async fn answer(state: &AppState, method: &Method, uri: &Uri, headers: &HeaderMa
 }
 
 enum Failure {
-    /// The film isn't where it was, or something else is.
+    /// The video isn't where it was, or something else is.
     Moved,
-    /// There is no such file, and no film is missing.
+    /// There is no such file, and no video is missing.
     Missing,
-    /// The film's disk is gone.
+    /// The video's disk is gone.
     Unavailable,
     Error(io::Error),
 }
@@ -133,13 +133,13 @@ impl From<io::Error> for Failure {
 
 async fn open(state: &AppState, id: &MediaId, name: &str) -> Result<Opened, Failure> {
     // One that went lately may turn up elsewhere.
-    let film = state.files.file(id).ok_or(Failure::Moved)?;
-    if !film.is_available {
+    let video = state.files.file(id).ok_or(Failure::Moved)?;
+    if !video.is_available {
         return Err(Failure::Unavailable);
     }
     let name = name.to_owned();
-    let (disk, path) = (film.disk.clone(), film.path.clone());
-    let opened = disk.run(path, move || Opened::new(film, &name));
+    let (disk, path) = (video.disk.clone(), video.path.clone());
+    let opened = disk.run(path, move || Opened::new(video, &name));
     match timeout(OPEN_LIMIT, opened).await {
         Ok(opened) => opened?,
         Err(_) => Err(Failure::Unavailable),
@@ -160,35 +160,35 @@ struct Opened {
 }
 
 impl Opened {
-    fn new(film: MediaFile, requested: &str) -> Result<Self, Failure> {
+    fn new(video: MediaFile, requested: &str) -> Result<Self, Failure> {
         if requested.contains('/') || matches!(requested, "." | "..") {
             return Err(Failure::Missing);
         }
-        let is_film = |metadata: &Metadata| {
-            if library::version(metadata) == film.version {
+        let is_video = |metadata: &Metadata| {
+            if library::version(metadata) == video.version {
                 Ok(())
             } else {
                 Err(Failure::Moved)
             }
         };
-        let there = std::fs::metadata(&film.path);
-        is_film(&there.map_err(|error| match Failure::from(error) {
+        let there = std::fs::metadata(&video.path);
+        is_video(&there.map_err(|error| match Failure::from(error) {
             Failure::Missing => Failure::Moved,
             failure => failure,
         })?)?;
         let Some(content_type) = subtitle_type(requested) else {
-            let content_type = film_type(&film.path.to_string_lossy());
+            let content_type = video_type(&video.path.to_string_lossy());
             let opened = Self::open(
-                film.path.clone(),
-                film.disk.clone(),
+                video.path.clone(),
+                video.disk.clone(),
                 content_type.unwrap_or("application/octet-stream"),
             )?;
             // It may be another file by now.
-            is_film(&opened.source.file.metadata()?)?;
+            is_video(&opened.source.file.metadata()?)?;
             return Ok(opened);
         };
-        let path = subtitles_beside(&film, requested)?;
-        Self::open(path, film.disk.clone(), content_type)
+        let path = subtitles_beside(&video, requested)?;
+        Self::open(path, video.disk.clone(), content_type)
     }
 
     fn open(path: PathBuf, disk: Disk, content_type: &'static str) -> Result<Self, Failure> {
@@ -248,11 +248,11 @@ impl Opened {
     }
 }
 
-/// What follows a film's name in the name of a file with subtitles for it, such as `.en.srt` in `Alien.en.srt`. It starts
-/// with neither a letter nor a digit: `Aliens.srt` belongs to another film.
-fn subtitle_suffix<'a>(film_name: &str, file_name: &'a str) -> Option<&'a str> {
+/// What follows a video's name in the name of a file with subtitles for it, such as `.en.srt` in `Alien.en.srt`. It
+/// starts with neither a letter nor a digit: `Aliens.srt` belongs to another video.
+fn subtitle_suffix<'a>(video_name: &str, file_name: &'a str) -> Option<&'a str> {
     subtitle_type(file_name)?;
-    let suffix = file_name.strip_prefix(stem(film_name))?;
+    let suffix = file_name.strip_prefix(stem(video_name))?;
     (!suffix.starts_with(char::is_alphanumeric)).then_some(suffix)
 }
 
@@ -260,21 +260,21 @@ fn stem(name: &str) -> &str {
     name.rsplit_once('.').map_or(name, |(stem, _)| stem)
 }
 
-/// Whether a file beside the film holds subtitles for it.
-pub fn is_subtitle_of(film: &Path, file_name: &str) -> bool {
-    let film = film.file_name().unwrap_or_default().to_string_lossy();
-    subtitle_suffix(&film, file_name).is_some()
+/// Whether a file beside the video holds subtitles for it.
+pub fn is_subtitle_of(video: &Path, file_name: &str) -> bool {
+    let video = video.file_name().unwrap_or_default().to_string_lossy();
+    subtitle_suffix(&video, file_name).is_some()
 }
 
-/// The film's subtitle file named `requested`. Players derive that name from the link, whose name the film may no longer
-/// have: `Old.en.srt` then means `New.en.srt`. The file is found by listing the folder, so the requested name is only
-/// ever compared.
-fn subtitles_beside(film: &MediaFile, requested: &str) -> io::Result<PathBuf> {
-    let present = film.path.file_name().unwrap_or_default().to_string_lossy();
-    let by_link = subtitle_suffix(&film.link_name, requested);
+/// The video's subtitle file named `requested`. Players derive that name from the link, whose name the video may no
+/// longer have: `Old.en.srt` then means `New.en.srt`. The file is found by listing the folder, so the requested name is
+/// only ever compared.
+fn subtitles_beside(video: &MediaFile, requested: &str) -> io::Result<PathBuf> {
+    let present = video.path.file_name().unwrap_or_default().to_string_lossy();
+    let by_link = subtitle_suffix(&video.link_name, requested);
     let by_link = by_link.map(|suffix| format!("{}{suffix}", stem(&present)));
-    let by_name = is_subtitle_of(&film.path, requested).then(|| requested.to_owned());
-    let folder = film.path.parent().ok_or(ErrorKind::NotFound)?;
+    let by_name = is_subtitle_of(&video.path, requested).then(|| requested.to_owned());
+    let folder = video.path.parent().ok_or(ErrorKind::NotFound)?;
     for wanted in [by_link, by_name].into_iter().flatten() {
         for entry in folder.read_dir()? {
             let entry = entry?;

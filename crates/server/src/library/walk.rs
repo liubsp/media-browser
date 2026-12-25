@@ -12,7 +12,7 @@ use rustix::fs::{Dir, FileType, Mode, OFlags};
 
 use super::Options;
 use super::scan::node;
-use crate::stream::{film_type, subtitle_type};
+use crate::stream::{subtitle_type, video_type};
 
 /// Where Windows and network storage keep deleted files.
 const TRASH: [&str; 2] = ["$RECYCLE.BIN", "#recycle"];
@@ -41,7 +41,7 @@ pub enum Kind {
 pub fn kind(name: &OsStr) -> Kind {
     let name = name.to_string_lossy();
     let ending = name.rsplit_once('.').map(|(_, ending)| ending);
-    if film_type(&name).is_some() {
+    if video_type(&name).is_some() {
         Kind::Video
     } else if subtitle_type(&name).is_some() {
         Kind::Subtitle

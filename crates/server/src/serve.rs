@@ -21,7 +21,7 @@ use crate::tls::Certificates;
 /// How long open streams may go on after the server is told to stop.
 const STOP_GRACE: Duration = Duration::from_secs(3);
 
-/// How long a client may take to set up TLS, which happens before any film is asked for.
+/// How long a client may take to set up TLS, which happens before any video is asked for.
 const HANDSHAKE_LIMIT: Duration = Duration::from_secs(30);
 
 /// Serves until `stop` completes. A connection is never ended for being idle, nor a stream for being paused: only TCP

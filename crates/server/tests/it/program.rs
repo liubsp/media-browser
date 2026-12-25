@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use axum::http::Method;
 
-use crate::support::{Films, Server, collect, handshake, link_path, pattern, send};
+use crate::support::{Media, Server, collect, handshake, link_path, pattern, send};
 use crate::tls::Certificate;
 
 const FILM: &str = "Alien (1979)/Alien (1979).mkv";
@@ -95,38 +95,38 @@ impl Drop for Program {
     }
 }
 
-fn settings(films: &Films, data_dir: &str, tls: &str) -> std::path::PathBuf {
+fn settings(media: &Media, data_dir: &str, tls: &str) -> std::path::PathBuf {
     let text = format!(
         r#"(
             listen: "127.0.0.1:0",
             public_url: "https://media.example",
             data_dir: {:?},
             roots: [
-                (name: "Films", path: {:?}),
+                (name: "Media", path: {:?}),
                 (name: "Unplugged", path: {:?}),
             ],
             scan_interval_minutes: 15,
             tls: {tls},
         )"#,
-        films.path(data_dir),
-        films.path(""),
-        films.path("no such folder"),
+        media.path(data_dir),
+        media.path(""),
+        media.path("no such folder"),
     );
-    films.add(&format!("{data_dir}.ron"), text)
+    media.add(&format!("{data_dir}.ron"), text)
 }
 
 #[test]
 fn a_link_outlives_restarts_and_the_data_folder() {
-    let films = Films::new();
+    let media = Media::new();
     let content = pattern(100_000);
-    films.add(FILM, &content);
+    media.add(FILM, &content);
     let link = link_path(FILM);
 
     for (data_dir, by, signal) in [
         ("first", By::Flag, "-TERM"),
         ("second", By::Environment, "-INT"),
     ] {
-        let program = Program::start(&settings(&films, data_dir, "None"), &by).scanned();
+        let program = Program::start(&settings(&media, data_dir, "None"), &by).scanned();
         let mut answer = Vec::new();
         program.request(&link).read_to_end(&mut answer).unwrap();
         assert!(answer.starts_with(b"HTTP/1.1 200 OK\r\n"));
@@ -138,9 +138,9 @@ fn a_link_outlives_restarts_and_the_data_folder() {
 
 #[test]
 fn a_paused_player_does_not_hold_up_a_stop() {
-    let films = Films::new();
-    films.add(FILM, pattern(64 * 1024 * 1024));
-    let program = Program::start(&settings(&films, "data", "None"), &By::Flag).scanned();
+    let media = Media::new();
+    media.add(FILM, pattern(64 * 1024 * 1024));
+    let program = Program::start(&settings(&media, "data", "None"), &By::Flag).scanned();
     let mut paused = program.request(&link_path(FILM));
     paused.read_exact(&mut [0; 1000]).unwrap();
     let took = program.stop("-TERM");
@@ -149,8 +149,8 @@ fn a_paused_player_does_not_hold_up_a_stop() {
 
 #[test]
 fn a_public_address_without_https_is_warned_about_once() {
-    let films = Films::new();
-    let file = settings(&films, "data", "None");
+    let media = Media::new();
+    let file = settings(&media, "data", "None");
     let warnings = || {
         let program = Program::start(&file, &By::Flag);
         program.start_log.matches("unencrypted").count()
@@ -164,8 +164,8 @@ fn a_public_address_without_https_is_warned_about_once() {
 /// Every link begins with it, so players lose the places where films stopped.
 #[test]
 fn another_public_address_is_warned_about_once() {
-    let films = Films::new();
-    let file = settings(&films, "data", "None");
+    let media = Media::new();
+    let file = settings(&media, "data", "None");
     let warnings = || {
         let program = Program::start(&file, &By::Flag);
         let count = program.start_log.matches("lose the places").count();
@@ -180,15 +180,15 @@ fn another_public_address_is_warned_about_once() {
 
 #[tokio::test]
 async fn a_plain_request_to_the_https_port_gets_no_film() {
-    let films = Films::new();
-    films.add(FILM, "the film");
+    let media = Media::new();
+    media.add(FILM, "the film");
     let certificate = Certificate::new();
     let tls = format!(
         "Some((certificate: {:?}, key: {:?}))",
-        films.add("cert.pem", &certificate.pem),
-        films.add("key.pem", &certificate.key),
+        media.add("cert.pem", &certificate.pem),
+        media.add("key.pem", &certificate.key),
     );
-    let program = Program::start(&settings(&films, "data", &tls), &By::Flag).scanned();
+    let program = Program::start(&settings(&media, "data", &tls), &By::Flag).scanned();
 
     let mut answer = Vec::new();
     // The server may also just cut the connection, which is an error here.

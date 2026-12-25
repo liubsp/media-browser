@@ -14,7 +14,7 @@ use crate::disk::Disk;
 /// A root that is gone is looked for this often, if the regular scans are rarer.
 const LOOK_FOR_GONE: Duration = Duration::from_secs(60);
 
-/// The least time between two looks for films that requests didn't find.
+/// The least time between two looks for videos that requests didn't find.
 const BETWEEN_LOOKS: Duration = Duration::from_secs(3);
 
 /// A disk isn't scanned again unasked before it had this many times as long a rest.
@@ -126,7 +126,7 @@ impl Scans {
         }
     }
 
-    /// Waits for a scan that serves everyone who looks for a film now.
+    /// Waits for a scan that serves everyone who looks for a video now.
     pub async fn look(&self) {
         loop {
             let pause = {
@@ -176,7 +176,8 @@ impl Open {
         self.0.iter().filter_map(|(_, due)| *due).min()
     }
 
-    /// The last scan that is settled once the disk was looked at from `began` on. Later scans saw what earlier ones did.
+    /// The last scan that is settled once the disk was looked at from `began` on. Later scans saw what earlier ones
+    /// did.
     fn settled(&mut self, began: Instant) -> Option<u64> {
         let over = self.0.iter();
         let over = over.filter(|(_, due)| due.is_none_or(|due| due <= began));

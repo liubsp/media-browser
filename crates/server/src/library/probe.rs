@@ -184,7 +184,7 @@ fn settle(inner: &Inner, item: &Item, outcome: Outcome) {
             held.paused.insert(item.root_index);
             if !std::mem::replace(&mut held.no_ffprobe, true) {
                 tracing::error!(
-                    "cannot run ffprobe, so films show no duration, resolution or languages: {error}. \
+                    "cannot run ffprobe, so videos show no duration, resolution or languages: {error}. \
                      Install ffmpeg, which brings it, where the server's PATH finds it"
                 );
             }
@@ -205,7 +205,7 @@ async fn probe(options: &Options, disk: &Disk, item: &Item) -> Outcome {
         Ok(Err(Failure::Killed(status))) => Outcome::Unfinished(status.to_string()),
         Err(_) => Outcome::Unfinished(format!("no result within {:?}", options.probe_limit)),
     };
-    // It may be the disk that failed, and then this film is fine.
+    // It may be the disk that failed, and then this video is fine.
     trouble(disk, item).await.unwrap_or(failed)
 }
 

@@ -1,4 +1,4 @@
-//! The permanent link of a film. Players remember where a film stopped by its link, so everything here, down to
+//! The permanent link of a video. Players remember where a video stopped by its link, so everything here, down to
 //! which characters are percent-encoded, may never change.
 
 use std::fmt;
@@ -8,8 +8,9 @@ use std::str::FromStr;
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use url::Url;
 
-/// Names a film for good. A new film gets the id of its root's name and its path inside that root, so that the same files
-/// have the same ids after a lost database or a move of the whole root. It keeps this id when it is moved or renamed.
+/// Names a video for good. A new video gets the id of its root's name and its path inside that root, so that the same
+/// files have the same ids after a lost database or a move of the whole root. It keeps this id when it is moved or
+/// renamed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct MediaId(u64);
 
@@ -22,7 +23,7 @@ impl MediaId {
         Self::nth(root, inside, 0)
     }
 
-    /// Another id of the same path for every `n`, for when a film that moved away still has the first.
+    /// Another id of the same path for every `n`, for when a video that moved away still has the first.
     pub fn nth(root: &str, inside: &Path, n: u32) -> Self {
         let mut hasher = blake3::Hasher::new();
         hasher.update(root.as_bytes());

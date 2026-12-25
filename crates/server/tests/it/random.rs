@@ -1,9 +1,9 @@
-//! Random ordinary actions on the files, with scans at any moment. Whatever happens, a film that is still there answers
-//! under the first link it ever had, and no link gives another film.
+//! Random ordinary actions on the files, with scans at any moment. Whatever happens, a video that is still there
+//! answers under the first link it ever had, and no link gives another video.
 //!
 //! The test keeps its own book of what lies where. Two things it lets the library do, since nothing on the disk tells
-//! better: a new file at a film's last place counts as that film in another version, and where several copies of one film
-//! are moved between disks or removed at once, they may get new links.
+//! better: a new file at a video's last place counts as that video in another version, and where several copies of one
+//! video are moved between disks or removed at once, they may get new links.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::os::unix::fs::PermissionsExt;
@@ -53,7 +53,7 @@ impl Random {
 type Content = usize;
 
 /// A file that is there.
-struct Film {
+struct Video {
     content: Content,
     modified: SystemTime,
     /// The link it has to answer under, once it was listed.
@@ -66,7 +66,7 @@ struct Film {
 #[derive(Default)]
 struct Given {
     contents: BTreeSet<Content>,
-    /// Where its film was since it was last known.
+    /// Where its video was since it was last known.
     places: BTreeSet<String>,
 }
 
@@ -77,7 +77,7 @@ struct World {
     options: fn() -> Options,
     library: Library,
     server: Server,
-    films: BTreeMap<String, Film>,
+    videos: BTreeMap<String, Video>,
     links: HashMap<String, Given>,
     /// The contents that lay at each place since it was last known, and the last one before.
     lain: HashMap<String, BTreeSet<Content>>,
@@ -106,7 +106,7 @@ fn root_of(path: &str) -> &'static str {
 
 /// Of a file with this content: sizes repeat, as they do now and then.
 fn bytes(content: Content) -> String {
-    let text = format!("film {content} ");
+    let text = format!("video {content} ");
     let size = 40 + content % 37;
     text.chars().cycle().take(size).collect()
 }
@@ -123,7 +123,7 @@ impl World {
             options,
             library,
             server,
-            films: BTreeMap::new(),
+            videos: BTreeMap::new(),
             links: HashMap::new(),
             lain: HashMap::new(),
             contents: 0,
@@ -180,14 +180,14 @@ impl World {
 
     /// Also on disks that ignore case.
     fn is_free(&self, path: &str) -> bool {
-        self.films
+        self.videos
             .keys()
             .all(|there| !there.eq_ignore_ascii_case(path))
     }
 
-    fn some_film(&mut self) -> Option<String> {
+    fn some_video(&mut self) -> Option<String> {
         let there = self
-            .films
+            .videos
             .keys()
             .filter(|path| !self.off.contains(root_of(path)));
         let there: Vec<String> = there.cloned().collect();
@@ -201,7 +201,7 @@ impl World {
         (self.contents, self.some_time())
     }
 
-    /// The film there may have been taken for any other copy of it, and so have that one's links.
+    /// The video there may have been taken for any other copy of it, and so have that one's links.
     fn may_replace(&mut self, path: &str, content: Content) {
         let lain = self.lain.get(path).cloned().unwrap_or_default();
         let stray = path.replacen('/', &format!("{STRAY}/"), 1);
@@ -224,11 +224,11 @@ impl World {
         *self.upset.entry(content).or_default() += 1;
     }
 
-    /// Notes that the film at `from` may be at `to` now.
+    /// Notes that the video at `from` may be at `to` now.
     fn moves(&mut self, from: &str, to: &str) {
         // Within a root, a scan sees both places, and the inode proves it.
         if !self.has_inodes() || root_of(from) != root_of(to) {
-            self.upset(self.films[from].content);
+            self.upset(self.videos[from].content);
         }
         for given in self.links.values_mut() {
             if given.places.contains(from) {
@@ -236,37 +236,37 @@ impl World {
             }
         }
         self.note();
-        let content = self.films[from].content;
+        let content = self.videos[from].content;
         if !self.listed.contains(&content) {
             // Nobody knows that it comes from elsewhere.
             self.may_replace(to, content);
         }
-        if let Some(mut film) = self.films.remove(from) {
-            if film.is_replaced {
-                film.first = None;
+        if let Some(mut video) = self.videos.remove(from) {
+            if video.is_replaced {
+                video.first = None;
             }
-            self.films.insert(to.to_owned(), film);
+            self.videos.insert(to.to_owned(), video);
         }
     }
 
     /// Copies a file, with its time as far as the disk keeps it.
     fn copy(&mut self, from: &str, to: &str) -> SystemTime {
-        let film = &self.films[from];
-        let mut time = film.modified;
+        let video = &self.videos[from];
+        let mut time = video.modified;
         if root_of(to) == "More" {
             let seconds = time.duration_since(UNIX_EPOCH).unwrap().as_secs();
             time = UNIX_EPOCH + Duration::from_secs(seconds / 2 * 2);
         }
-        let content = film.content;
+        let content = video.content;
         self.write(to, content, time);
         if !self.listed.contains(&content) {
             // Both copies are new, and this one may be another version of what lay there.
             self.may_replace(to, content);
         }
-        // A new version that also lies elsewhere may be another film.
-        let film = self.films.get_mut(from).unwrap();
-        if film.is_replaced {
-            film.first = None;
+        // A new version that also lies elsewhere may be another video.
+        let video = self.videos.get_mut(from).unwrap();
+        if video.is_replaced {
+            video.first = None;
         }
         time
     }
@@ -277,8 +277,8 @@ impl World {
 
     fn copies(&self) -> HashMap<Content, usize> {
         let mut copies = HashMap::new();
-        for film in self.films.values() {
-            *copies.entry(film.content).or_default() += 1;
+        for video in self.videos.values() {
+            *copies.entry(video.content).or_default() += 1;
         }
         copies
     }
@@ -291,11 +291,11 @@ impl World {
                 .filter(|(_, n)| **n > 1)
                 .map(|(c, _)| c),
         );
-        for (path, film) in &self.films {
+        for (path, video) in &self.videos {
             self.lain
                 .entry(path.clone())
                 .or_default()
-                .insert(film.content);
+                .insert(video.content);
         }
     }
 
@@ -310,21 +310,21 @@ impl World {
     async fn act(&mut self) {
         self.note();
         let action = self.random.below(100);
-        let film = self.some_film();
-        match (action, film) {
+        let video = self.some_video();
+        match (action, video) {
             (0..14, _) | (14..86, None) => {
                 let Some(path) = self.free_place() else {
                     return;
                 };
-                if self.films.len() > 15 {
+                if self.videos.len() > 15 {
                     return;
                 }
                 self.say(format!("add {path}"));
                 let (content, modified) = self.written(&path);
                 self.write(&path, content, modified);
-                self.films.insert(
+                self.videos.insert(
                     path,
-                    Film {
+                    Video {
                         content,
                         modified,
                         first: None,
@@ -351,7 +351,7 @@ impl World {
                     name.1.to_uppercase().replace(".MKV", ".mkv")
                 };
                 let to = format!("{}/{other}", name.0);
-                if to == from || self.films.contains_key(&to) {
+                if to == from || self.videos.contains_key(&to) {
                     return;
                 }
                 self.say(format!("rename {from} {to}"));
@@ -359,7 +359,7 @@ impl World {
                 self.rename(&from, &to);
             }
             (46..54, Some(one)) => {
-                let Some(two) = self.some_film() else { return };
+                let Some(two) = self.some_video() else { return };
                 if one == two || Self::crosses_disks(&one, &two) {
                     return;
                 }
@@ -374,10 +374,10 @@ impl World {
                 let Some(to) = self.free_place() else { return };
                 self.say(format!("copy {from} {to}"));
                 let modified = self.copy(&from, &to);
-                let content = self.films[&from].content;
-                self.films.insert(
+                let content = self.videos[&from].content;
+                self.videos.insert(
                     to,
-                    Film {
+                    Video {
                         content,
                         modified,
                         first: None,
@@ -392,23 +392,23 @@ impl World {
             }
             (68..76, Some(path)) => {
                 self.say(format!("replace {path}"));
-                let had = self.films[&path].content;
+                let had = self.videos[&path].content;
                 let (content, modified) = self.written(&path);
                 let is_moved = self.is_moved(&path);
                 let has_copies = self
-                    .films
+                    .videos
                     .values()
-                    .filter(|film| film.content == had)
+                    .filter(|video| video.content == had)
                     .count()
                     > 1
                     || self.upset.contains_key(&had);
                 self.upset(had);
-                let mut film = self.films.remove(&path).unwrap();
-                if is_moved || has_copies || film.is_replaced {
-                    film.first = None;
+                let mut video = self.videos.remove(&path).unwrap();
+                if is_moved || has_copies || video.is_replaced {
+                    video.first = None;
                 }
-                (film.content, film.modified, film.is_replaced) = (content, modified, true);
-                self.films.insert(path.clone(), film);
+                (video.content, video.modified, video.is_replaced) = (content, modified, true);
+                self.videos.insert(path.clone(), video);
                 if self.random.one_in(2) {
                     self.write(&path, content, modified);
                 } else {
@@ -419,17 +419,17 @@ impl World {
                 }
             }
             (76..79, Some(from)) => {
-                let Some(to) = self.some_film() else { return };
-                if self.films[&from].content == self.films[&to].content {
+                let Some(to) = self.some_video() else { return };
+                if self.videos[&from].content == self.videos[&to].content {
                     return;
                 }
                 self.say(format!("copy {from} over {to}"));
-                self.upset(self.films[&to].content);
+                self.upset(self.videos[&to].content);
                 let modified = self.copy(&from, &to);
-                let content = self.films[&from].content;
-                self.films.insert(
+                let content = self.videos[&from].content;
+                self.videos.insert(
                     to,
-                    Film {
+                    Video {
                         content,
                         modified,
                         first: None,
@@ -439,8 +439,8 @@ impl World {
             }
             (79..86, Some(path)) => {
                 self.say(format!("delete {path}"));
-                let film = self.films.remove(&path).unwrap();
-                self.upset(film.content);
+                let video = self.videos.remove(&path).unwrap();
+                self.upset(video.content);
                 self.remove(&path);
             }
             (86..92, _) => self.mount_or_unmount(),
@@ -478,24 +478,24 @@ impl World {
 
     /// Whether it was elsewhere since the last settling.
     fn is_moved(&self, path: &str) -> bool {
-        let first = self.films[path].first.as_ref();
+        let first = self.videos[path].first.as_ref();
         first.is_some_and(|link| self.links[link].places.len() > 1)
     }
 
     async fn move_by_copy(&mut self, from: &str, to: &str) {
         let modified = self.copy(from, to);
         // Both may be listed for a moment.
-        self.several.insert(self.films[from].content);
+        self.several.insert(self.videos[from].content);
         // Its time may change, and then it is copied from there.
         if self.random.one_in(2) {
             self.library.rescan().await;
         }
         // Another file now, which only its size and time prove.
         if self.has_inodes() && root_of(from) == root_of(to) {
-            self.upset(self.films[from].content);
+            self.upset(self.videos[from].content);
         }
         self.moves(from, to);
-        self.films.get_mut(to).unwrap().modified = modified;
+        self.videos.get_mut(to).unwrap().modified = modified;
         self.remove(from);
     }
 
@@ -511,34 +511,34 @@ impl World {
             }
             self.several.extend(several);
             self.rename(&away, root);
-            self.films
+            self.videos
                 .retain(|path, _| !path.starts_with(&format!("{root}{STRAY}/")));
             return;
         }
-        // A root without a known film can't be told from the folder it is mounted on.
-        let is_known = |(path, film): (&String, &Film)| {
-            root_of(path) == root && film.first.is_some() && !self.is_moved(path)
+        // A root without a known video can't be told from the folder it is mounted on.
+        let is_known = |(path, video): (&String, &Video)| {
+            root_of(path) == root && video.first.is_some() && !self.is_moved(path)
         };
-        if !self.films.iter().any(is_known) {
+        if !self.videos.iter().any(is_known) {
             return;
         }
         self.say(format!("unmount {root}"));
-        // Which films moved to or from it shows only when it is back.
+        // Which videos moved to or from it shows only when it is back.
         let moved: Vec<String> = self
-            .films
+            .videos
             .keys()
             .filter(|path| self.is_moved(path))
             .cloned()
             .collect();
         for path in moved {
-            let film = self.films.get_mut(&path).unwrap();
-            let link = film.first.as_ref().unwrap();
+            let video = self.videos.get_mut(&path).unwrap();
+            let link = video.first.as_ref().unwrap();
             if self.links[link]
                 .places
                 .iter()
                 .any(|place| root_of(place) == root)
             {
-                film.first = None;
+                video.first = None;
             }
         }
         self.rename(root, &away);
@@ -564,9 +564,9 @@ impl World {
                     }
                 }
                 self.write(&path, content, modified);
-                self.films.insert(
+                self.videos.insert(
                     path,
-                    Film {
+                    Video {
                         content,
                         modified,
                         first: None,
@@ -577,7 +577,7 @@ impl World {
         }
     }
 
-    /// Asks for a film at any moment, as a player does.
+    /// Asks for a video at any moment, as a player does.
     async fn play(&mut self) {
         let links: Vec<&String> = self.links.keys().collect();
         let Some(link) = self.random.pick(&links).cloned() else {
@@ -605,26 +605,26 @@ impl World {
 
         self.note();
         let copies = self.copies();
-        for (path, film) in &mut self.films {
+        for (path, video) in &mut self.videos {
             let root = root_of(path);
             let is_stray = path.contains(STRAY);
             let is_off = self.off.contains(root) && !is_stray;
-            let upset = self.upset.get(&film.content).copied().unwrap_or_default();
-            let excused = upset > 1 && self.several.contains(&film.content)
-                || film.is_replaced && self.was_off;
+            let upset = self.upset.get(&video.content).copied().unwrap_or_default();
+            let excused = upset > 1 && self.several.contains(&video.content)
+                || video.is_replaced && self.was_off;
             if excused {
-                film.first = None;
+                video.first = None;
             }
-            if let Some(first) = &film.first {
+            if let Some(first) = &video.first {
                 let file = self.library.file(&id(first));
                 let file = file.unwrap_or_else(|| panic!("{path} isn't found under {first}"));
-                // Another copy of the film may answer for it, or may have, on a disk that is away.
+                // Another copy of the video may answer for it, or may have, on a disk that is away.
                 let there = file.path.strip_prefix(self.shelf.path("")).unwrap();
                 let there = root_of(there.to_str().unwrap());
                 let is_itself = file.path == self.shelf.path(&path.replace(STRAY, ""));
                 let is_away = !file.is_available && self.off.contains(there);
                 assert!(
-                    is_itself || is_away || copies[&film.content] > 1,
+                    is_itself || is_away || copies[&video.content] > 1,
                     "{path} {first}"
                 );
                 assert!(file.is_available || is_away, "{path} {first}");
@@ -632,7 +632,7 @@ impl World {
                     let body = std::fs::read(&file.path).unwrap();
                     assert_eq!(
                         String::from_utf8(body).unwrap(),
-                        bytes(film.content),
+                        bytes(video.content),
                         "{path} {first}"
                     );
                 }
@@ -642,7 +642,7 @@ impl World {
             }
             let plain = path.replace(STRAY, "");
             let item = at(&self.library, &plain);
-            // One that lies where a film of the missing disk belongs isn't listed.
+            // One that lies where a video of the missing disk belongs isn't listed.
             let Some(item) = item.filter(|item| item.available) else {
                 assert!(is_stray, "{path} isn't listed");
                 continue;
@@ -652,10 +652,10 @@ impl World {
                 .entry(link.clone())
                 .or_default()
                 .contents
-                .insert(film.content);
-            self.listed.insert(film.content);
-            film.first.get_or_insert(link);
-            film.is_replaced = false;
+                .insert(video.content);
+            self.listed.insert(video.content);
+            video.first.get_or_insert(link);
+            video.is_replaced = false;
         }
 
         for (link, given) in &mut self.links {
@@ -686,8 +686,8 @@ impl World {
             given.places = BTreeSet::from([path]);
         }
         for (path, contents) in &mut self.lain {
-            if let Some(film) = self.films.get(path) {
-                *contents = BTreeSet::from([film.content]);
+            if let Some(video) = self.videos.get(path) {
+                *contents = BTreeSet::from([video.content]);
             } else {
                 // One that is elsewhere now went there.
                 contents.retain(|content| !copies.contains_key(content));

@@ -9,7 +9,7 @@ use hyper::body::Incoming;
 use tokio::time::{sleep, timeout};
 
 use crate::support::{
-    Films, Server, collect, link_path, make_pipe, path_named, pattern, release_pipe, send,
+    Media, Server, collect, link_path, make_pipe, path_named, pattern, release_pipe, send,
 };
 
 const FILM: &str = "Alien (1979)/Alien (1979).mkv";
@@ -17,16 +17,16 @@ const MIB: usize = 1024 * 1024;
 
 #[tokio::test]
 async fn the_server_says_it_is_up() {
-    let server = Films::new().serve().await;
+    let server = Media::new().serve().await;
     assert_eq!(server.get("/health", &[]).await.status, StatusCode::OK);
 }
 
 #[tokio::test]
 async fn a_film_arrives_whole() {
-    let films = Films::new();
+    let media = Media::new();
     let content = pattern(5 * MIB + 123);
-    films.add(FILM, &content);
-    let server = films.serve().await;
+    media.add(FILM, &content);
+    let server = media.serve().await;
 
     let reply = server.get(&link_path(FILM), &[]).await;
     assert_eq!(reply.status, StatusCode::OK);
@@ -42,19 +42,19 @@ async fn a_film_arrives_whole() {
 
 #[tokio::test]
 async fn an_empty_file_arrives_empty() {
-    let films = Films::new();
-    films.add(FILM, "");
-    let server = films.serve().await;
+    let media = Media::new();
+    media.add(FILM, "");
+    let server = media.serve().await;
     let reply = server.get(&link_path(FILM), &[]).await;
     assert_eq!((reply.status, reply.body.len()), (StatusCode::OK, 0));
 }
 
 #[tokio::test]
 async fn a_range_brings_that_part() {
-    let films = Films::new();
+    let media = Media::new();
     let content = pattern(3 * MIB);
-    films.add(FILM, &content);
-    let server = films.serve().await;
+    media.add(FILM, &content);
+    let server = media.serve().await;
     let len = content.len();
 
     for (range, from, to) in [
@@ -83,9 +83,9 @@ async fn a_range_brings_that_part() {
 
 #[tokio::test]
 async fn a_range_past_the_end_is_refused_with_the_length() {
-    let films = Films::new();
-    films.add(FILM, pattern(1000));
-    let server = films.serve().await;
+    let media = Media::new();
+    media.add(FILM, pattern(1000));
+    let server = media.serve().await;
     for range in [
         "bytes=1000-",
         "bytes=5000-6000",
@@ -100,9 +100,9 @@ async fn a_range_past_the_end_is_refused_with_the_length() {
 
 #[tokio::test]
 async fn an_empty_film_has_no_range() {
-    let films = Films::new();
-    films.add(FILM, "");
-    let server = films.serve().await;
+    let media = Media::new();
+    media.add(FILM, "");
+    let server = media.serve().await;
     for range in ["bytes=0-", "bytes=0-0", "bytes=-100"] {
         let reply = server.get(&link_path(FILM), &[("range", range)]).await;
         assert_eq!(reply.status, StatusCode::RANGE_NOT_SATISFIABLE, "{range}");
@@ -113,9 +113,9 @@ async fn an_empty_film_has_no_range() {
 /// Else nginx would write a film to its own disk first.
 #[tokio::test]
 async fn every_answer_asks_a_proxy_not_to_buffer_it() {
-    let films = Films::new();
-    films.add(FILM, "the film");
-    let server = films.serve().await;
+    let media = Media::new();
+    media.add(FILM, "the film");
+    let server = media.serve().await;
     let film = link_path(FILM);
     for (path, range, status) in [
         (film.as_str(), "", StatusCode::OK),
@@ -131,10 +131,10 @@ async fn every_answer_asks_a_proxy_not_to_buffer_it() {
 
 #[tokio::test]
 async fn several_or_senseless_ranges_bring_the_whole_film() {
-    let films = Films::new();
+    let media = Media::new();
     let content = pattern(1000);
-    films.add(FILM, &content);
-    let server = films.serve().await;
+    media.add(FILM, &content);
+    let server = media.serve().await;
     for range in [
         "bytes=0-99,200-299",
         "bytes=99-0",
@@ -151,9 +151,9 @@ async fn several_or_senseless_ranges_bring_the_whole_film() {
 
 #[tokio::test]
 async fn a_resumed_film_that_changed_starts_over() {
-    let films = Films::new();
-    let path = films.add(FILM, pattern(1000));
-    let server = films.serve().await;
+    let media = Media::new();
+    let path = media.add(FILM, pattern(1000));
+    let server = media.serve().await;
     let link = link_path(FILM);
     let etag = server.get(&link, &[]).await.header("etag").to_owned();
 
@@ -183,10 +183,10 @@ async fn a_resumed_film_that_changed_starts_over() {
 /// As players open an MKV: ask what the file is, read its start, then the index at its end, on one connection.
 #[tokio::test]
 async fn one_connection_serves_the_requests_that_open_a_film() {
-    let films = Films::new();
+    let media = Media::new();
     let content = pattern(3 * MIB);
-    films.add(FILM, &content);
-    let server = films.serve().await;
+    media.add(FILM, &content);
+    let server = media.serve().await;
     let link = link_path(FILM);
     let mut connection = server.connect().await;
 
@@ -220,11 +220,11 @@ async fn every_format_has_its_content_type() {
         ("m2ts", "video/mp2t"),
         ("MKV", "video/x-matroska"),
     ];
-    let films = Films::new();
+    let media = Media::new();
     for (index, (extension, _)) in formats.iter().enumerate() {
-        films.add(&format!("{index}/film.{extension}"), "film");
+        media.add(&format!("{index}/film.{extension}"), "film");
     }
-    let server = films.serve().await;
+    let server = media.serve().await;
     for (index, (extension, expected)) in formats.iter().enumerate() {
         let link = link_path(&format!("{index}/film.{extension}"));
         let reply = server.get(&link, &[]).await;
@@ -234,9 +234,9 @@ async fn every_format_has_its_content_type() {
 
 #[tokio::test]
 async fn only_the_id_chooses_the_film() {
-    let films = Films::new();
-    films.add(FILM, "the film");
-    let server = films.serve().await;
+    let media = Media::new();
+    media.add(FILM, "the film");
+    let server = media.serve().await;
 
     for name in ["Renamed.mkv", "x", "%FF%FE.mkv", "a%25b"] {
         let reply = server.get(&path_named(FILM, name), &[]).await;
@@ -254,9 +254,9 @@ async fn only_the_id_chooses_the_film() {
 
 #[tokio::test]
 async fn a_film_removed_from_the_disk_is_not_found() {
-    let films = Films::new();
-    let path = films.add(FILM, "the film");
-    let server = films.serve().await;
+    let media = Media::new();
+    let path = media.add(FILM, "the film");
+    let server = media.serve().await;
     assert_eq!(
         server.get(&link_path(FILM), &[]).await.status,
         StatusCode::OK
@@ -283,11 +283,11 @@ async fn any_file_name_plays_through_its_link() {
         "back\\slash.mkv",
         "Und dann....mkv",
     ];
-    let films = Films::new();
+    let media = Media::new();
     for name in names {
-        films.add(&format!("{name}.folder/{name}"), name);
+        media.add(&format!("{name}.folder/{name}"), name);
     }
-    let server = films.serve().await;
+    let server = media.serve().await;
     for name in names {
         let link = link_path(&format!("{name}.folder/{name}"));
         let reply = server.get(&link, &[]).await;
@@ -298,16 +298,16 @@ async fn any_file_name_plays_through_its_link() {
 
 #[tokio::test]
 async fn hidden_files_have_no_link_and_linked_folders_do() {
-    let elsewhere = Films::new();
+    let elsewhere = Media::new();
     elsewhere.add("Series/S01E01.mkv", "episode");
-    let films = Films::new();
-    films.add("._Alien.mkv", "resource fork");
-    films.add(".trash/Old.mkv", "deleted");
-    films.add("notes.txt", "text");
-    symlink(elsewhere.path("Series"), films.path("Linked")).unwrap();
+    let media = Media::new();
+    media.add("._Alien.mkv", "resource fork");
+    media.add(".trash/Old.mkv", "deleted");
+    media.add("notes.txt", "text");
+    symlink(elsewhere.path("Series"), media.path("Linked")).unwrap();
     // A link back to its own folder must not trap the walk.
-    symlink(films.path(""), films.path("Loop")).unwrap();
-    let server = films.serve().await;
+    symlink(media.path(""), media.path("Loop")).unwrap();
+    let server = media.serve().await;
 
     for inside in ["._Alien.mkv", ".trash/Old.mkv", "notes.txt"] {
         let reply = server.get(&link_path(inside), &[]).await;
@@ -319,8 +319,8 @@ async fn hidden_files_have_no_link_and_linked_folders_do() {
 
 #[tokio::test]
 async fn subtitles_beside_the_film_are_served_by_its_id() {
-    let films = Films::new();
-    films.add(FILM, "the film");
+    let media = Media::new();
+    media.add(FILM, "the film");
     let types = [
         (".srt", "application/x-subrip"),
         (".en.srt", "application/x-subrip"),
@@ -329,9 +329,9 @@ async fn subtitles_beside_the_film_are_served_by_its_id() {
         (" – русский.vtt", "text/vtt"),
     ];
     for (suffix, _) in types {
-        films.add(&format!("Alien (1979)/Alien (1979){suffix}"), suffix);
+        media.add(&format!("Alien (1979)/Alien (1979){suffix}"), suffix);
     }
-    let server = films.serve().await;
+    let server = media.serve().await;
     for (suffix, content_type) in types {
         let link = link_path(&format!("Alien (1979){suffix}"));
         let name = link.rsplit('/').next().unwrap();
@@ -345,16 +345,16 @@ async fn subtitles_beside_the_film_are_served_by_its_id() {
 
 #[tokio::test]
 async fn nothing_else_is_reached_through_a_film() {
-    let films = Films::new();
-    films.add(FILM, "the film");
-    films.add("Alien (1979)/Other.srt", "another film's");
-    films.add("Alien (1979)/Alien (1979)s.srt", "another film's");
-    films.add("Alien (1979)/Alien (1979)2.en.srt", "another film's");
-    films.add("Alien (1979)/Alien (1979)я.srt", "another film's");
-    films.add("Alien (1979)/Alien (1979)/deep.srt", "in a folder");
-    films.add("Alien (1979)/Alien (1979).dir.srt/file", "in a folder");
-    films.add("secret.srt", "outside the folder");
-    let server = films.serve().await;
+    let media = Media::new();
+    media.add(FILM, "the film");
+    media.add("Alien (1979)/Other.srt", "another film's");
+    media.add("Alien (1979)/Alien (1979)s.srt", "another film's");
+    media.add("Alien (1979)/Alien (1979)2.en.srt", "another film's");
+    media.add("Alien (1979)/Alien (1979)я.srt", "another film's");
+    media.add("Alien (1979)/Alien (1979)/deep.srt", "in a folder");
+    media.add("Alien (1979)/Alien (1979).dir.srt/file", "in a folder");
+    media.add("secret.srt", "outside the folder");
+    let server = media.serve().await;
     for name in [
         "Other.srt",
         "Alien%20(1979)s.srt",
@@ -383,10 +383,10 @@ async fn nothing_else_is_reached_through_a_film() {
 /// Opening a pipe waits for its other end, which never comes.
 #[tokio::test]
 async fn a_pipe_named_like_subtitles_is_not_opened() {
-    let films = Films::new();
-    films.add(FILM, "the film");
-    let pipe = make_pipe(&films, "Alien (1979)/Alien (1979).srt");
-    let server = films.serve().await;
+    let media = Media::new();
+    media.add(FILM, "the film");
+    let pipe = make_pipe(&media, "Alien (1979)/Alien (1979).srt");
+    let server = media.serve().await;
     let name = path_named(FILM, "Alien%20(1979).srt");
     let reply = timeout(Duration::from_secs(3), server.get(&name, &[])).await;
     release_pipe(&pipe);
@@ -395,8 +395,8 @@ async fn a_pipe_named_like_subtitles_is_not_opened() {
 
 #[tokio::test]
 async fn a_film_of_101_gib_plays_near_its_end() {
-    let films = Films::new();
-    let path = films.add(FILM, "");
+    let media = Media::new();
+    let path = media.add(FILM, "");
     let len = 101u64 << 30;
     let file = File::options().write(true).open(&path).unwrap();
     file.set_len(len).unwrap();
@@ -406,7 +406,7 @@ async fn a_film_of_101_gib_plays_near_its_end() {
     file.sync_all().unwrap();
     let on_disk = file.metadata().unwrap().blocks() * 512;
     assert!(on_disk < 1 << 30, "not sparse: {on_disk} bytes on disk");
-    let server = films.serve().await;
+    let server = media.serve().await;
 
     let range = format!("bytes={at}-{}", at + 4095);
     let reply = server.get(&link_path(FILM), &[("range", &range)]).await;
@@ -451,10 +451,10 @@ async fn go_on((mut received, mut body): (Vec<u8>, Incoming)) -> (Vec<u8>, bool)
 /// player gets afterwards shows how far ahead the server had read, which bounds the memory a paused stream holds.
 #[tokio::test]
 async fn a_paused_player_gets_the_rest_and_little_was_read_ahead() {
-    let films = Films::new();
+    let media = Media::new();
     let mut content = pattern(64 * MIB);
-    let path = films.add(FILM, &content);
-    let paused = pause(&films.serve().await).await;
+    let path = media.add(FILM, &content);
+    let paused = pause(&media.serve().await).await;
 
     // Beyond what the server may hold (4 MiB) and what the sockets hold (a few MiB more).
     let changed_from = 24 * MIB;
@@ -475,9 +475,9 @@ async fn a_film_that_changes_ends_its_streams_and_mixes_no_bytes() {
     let overwrite = |file: &File| file.write_all_at(&vec![7; old.len()], 0).unwrap();
     let cut_short = |file: &File| file.set_len(32 * MIB as u64).unwrap();
     for change in [&overwrite as &dyn Fn(&File), &cut_short] {
-        let films = Films::new();
-        let path = films.add(FILM, &old);
-        let paused = pause(&films.serve().await).await;
+        let media = Media::new();
+        let path = media.add(FILM, &old);
+        let paused = pause(&media.serve().await).await;
         change(&File::options().write(true).open(path).unwrap());
 
         let (received, complete) = go_on(paused).await;
@@ -488,9 +488,9 @@ async fn a_film_that_changes_ends_its_streams_and_mixes_no_bytes() {
 
 #[tokio::test]
 async fn a_player_that_vanishes_leaves_no_file_open() {
-    let films = Films::new();
-    let path = films.add(FILM, pattern(64 * MIB));
-    let server = films.serve().await;
+    let media = Media::new();
+    let path = media.add(FILM, pattern(64 * MIB));
+    let server = media.serve().await;
 
     let mut connection = server.connect().await;
     let response = send(&mut connection, Method::GET, &link_path(FILM), &[]).await;

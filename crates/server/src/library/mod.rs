@@ -32,7 +32,7 @@ use self::scan::Scanner;
 pub(crate) use self::scan::version;
 use self::scans::Scans;
 use self::store::Writer;
-use self::store::links::{self, FilmRow, RootRow};
+use self::store::links::{self, RootRow, VideoRow};
 use self::store::readings::{self, Reading, Readings};
 use crate::disk::Disk;
 use crate::link::MediaId;
@@ -42,7 +42,7 @@ use crate::stream::{MediaFile, MediaFiles};
 /// How long the store may take to write what is left when the server stops.
 const CLOSE_LIMIT: Duration = Duration::from_secs(2);
 
-/// How long a request for a film that isn't where it was waits for a look at the disks.
+/// How long a request for a video that isn't where it was waits for a look at the disks.
 const LOOK_LIMIT: Duration = Duration::from_secs(5);
 
 /// How many threads requests and ffprobe's checks may take of each root, where each waits for the disk.
@@ -78,7 +78,7 @@ pub struct Options {
     pub between_visits: Duration,
     /// A disk that doesn't answer for this long counts as gone.
     pub stall: Duration,
-    /// How long a film that is gone keeps its link, in case it turns up again.
+    /// How long a video that is gone keeps its link, in case it turns up again.
     pub remember: Duration,
     /// The device and inode of a file. A test pretends a disk without lasting inodes, or with another device number.
     pub node: fn(&Metadata) -> Option<(u64, u64)>,
@@ -138,8 +138,8 @@ impl Library {
         if stored.public_url.as_ref() != Some(&public_url) {
             if let Some(before) = &stored.public_url {
                 tracing::warn!(
-                    "public_url was {before} and is now {public_url}: every film's link changes with it, so players \
-                     lose the places where films stopped"
+                    "public_url was {before} and is now {public_url}: every video's link changes with it, so players \
+                     lose the places where videos stopped"
                 );
             }
             links.write(links::Change {
@@ -203,8 +203,8 @@ impl Library {
         }
     }
 
-    /// Scans every root now and returns when all are done and none has to be looked at again to tell where films went. A
-    /// hanging disk can put that off for good.
+    /// Scans every root now and returns when all are done and none has to be looked at again to tell where videos went.
+    /// A hanging disk can put that off for good.
     pub async fn rescan(&self) {
         for scans in &self.0.scans {
             scans.ask();
@@ -212,17 +212,17 @@ impl Library {
         self.answers().await;
     }
 
-    /// Asks for a scan because somebody opens the library. It returns at once, and does nothing for a root that is being
-    /// scanned or was less than a minute ago.
+    /// Asks for a scan because somebody opens the library. It returns at once, and does nothing for a root that is
+    /// being scanned or was less than a minute ago.
     pub fn look_soon(&self) {
         for scans in &self.0.scans {
             scans.ask_if_rested(self.0.between_visits);
         }
     }
 
-    /// Asks for a scan because somebody wants it now. It is asked for even if nobody awaits what is returned, which tells
-    /// when it is done: new files were then seen unchanged for long enough, except those that still grow. All who ask
-    /// before the scan begins share it.
+    /// Asks for a scan because somebody wants it now. It is asked for even if nobody awaits what is returned, which
+    /// tells when it is done: new files were then seen unchanged for long enough, except those that still grow. All who
+    /// ask before the scan begins share it.
     pub fn look_now(&self) -> impl Future<Output = Looked> + Send + 'static {
         let library = self.clone();
         let before = library.present();
@@ -297,7 +297,7 @@ impl Library {
     /// one look into a table, so asking for many ids one by one is fine.
     pub fn item(&self, id: &MediaId) -> Option<Arc<Item>> {
         let catalogue = self.0.read();
-        catalogue.items.get(&catalogue.film(id)?).cloned()
+        catalogue.items.get(&catalogue.video(id)?).cloned()
     }
 
     /// The films and episodes seen last, the newest first; of each series only its newest episode.
@@ -348,16 +348,16 @@ impl MediaFiles for Library {
 }
 
 impl Library {
-    /// First where the film was, then in the other roots.
+    /// First where the video was, then in the other roots.
     async fn look(&self, id: &MediaId) {
         let place = || self.item(id).map(|item| (item.path.clone(), item.version));
         let before = place();
         let roots: (Vec<usize>, Vec<usize>) = {
             let catalogue = self.0.read();
-            let Some(film) = catalogue.film(id) else {
+            let Some(video) = catalogue.video(id) else {
                 return;
             };
-            let root = catalogue.items.get(&film).map(|item| item.root_index);
+            let root = catalogue.items.get(&video).map(|item| item.root_index);
             let roots = 0..catalogue.roots.len();
             roots
                 .filter(|index| catalogue.roots[*index].available)
@@ -414,7 +414,7 @@ impl Inner {
         let _ = self.events.send(LibraryChanged);
     }
 
-    /// Files that are no known film.
+    /// Files that are no known video.
     fn add(&self, items: Vec<Item>) {
         if items.is_empty() {
             return;
@@ -454,7 +454,7 @@ impl Inner {
         let done = catalogue.finish_scan(root, sight, remember);
         let state = &mut catalogue.roots[root];
         if state.available {
-            // An empty root may be a disk that isn't mounted yet: its first films are still to come.
+            // An empty root may be a disk that isn't mounted yet: its first videos are still to come.
             if state.folder != Some(folder) && !state.paths.is_empty() {
                 if state.folder.is_none() {
                     tracing::info!("the root {:?} was scanned: {videos} videos", state.name);
@@ -474,7 +474,7 @@ impl Inner {
             }
         } else if was_available {
             tracing::warn!(
-                "the root {:?} is not the folder it was and holds none of its films, as if its disk weren't mounted: \
+                "the root {:?} is not the folder it was and holds none of its videos, as if its disk weren't mounted: \
                  its entries stay",
                 state.name
             );
@@ -513,7 +513,7 @@ impl Inner {
                     readings.remove.push(id);
                     continue;
                 };
-                links.put.push(FilmRow::new(record, gone));
+                links.put.push(VideoRow::new(record, gone));
                 readings.put.extend(Reading::new(record));
             }
             self.links.write(links);
@@ -532,8 +532,8 @@ impl Inner {
     }
 }
 
-/// The catalogue as the store knew it, and what isn't stored that way. The films of a root that isn't in the settings any
-/// more count as gone from now on, so that they are recognised under another root's name.
+/// The catalogue as the store knew it, and what isn't stored that way. The videos of a root that isn't in the settings
+/// any more count as gone from now on, so that they are recognised under another root's name.
 fn restore(
     roots: &[Root],
     stored: &links::Stored,
@@ -554,7 +554,7 @@ fn restore(
         }
     };
     let mut catalogue = Catalogue {
-        is_new: stored.films.is_empty(),
+        is_new: stored.videos.is_empty(),
         roots: roots.iter().map(state).collect(),
         items: HashMap::new(),
         gone: HashMap::new(),
@@ -563,17 +563,17 @@ fn restore(
     };
     let mut touched = Finished::default();
 
-    let mut films = Vec::new();
-    for row in &stored.films {
+    let mut videos = Vec::new();
+    for row in &stored.videos {
         let mut record = row.record()?;
         read.complete(&mut record);
-        films.push((record, row.gone.map(from_nanos)));
+        videos.push((record, row.gone.map(from_nanos)));
     }
-    // Two films can't lie at one place: only the one that came last can be there.
-    films.sort_by_key(|(film, _)| (std::cmp::Reverse(film.appeared), film.id));
+    // Two videos can't lie at one place: only the one that came last can be there.
+    videos.sort_by_key(|(video, _)| (std::cmp::Reverse(video.appeared), video.id));
     let mut places = HashSet::new();
     let mut present = Vec::new();
-    for (record, gone) in films {
+    for (record, gone) in videos {
         let root = roots.iter().position(|root| root.name == *record.root);
         match (root, gone) {
             (Some(index), None) if places.insert((index, record.inside.clone())) => {

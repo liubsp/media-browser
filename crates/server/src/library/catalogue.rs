@@ -43,8 +43,8 @@ impl Version {
     }
 }
 
-/// The device and inode of a file, which it keeps under every name on its disk. Not every kind of disk has them for good,
-/// so by themselves they show nothing.
+/// The device and inode of a file, which it keeps under every name on its disk. Not every kind of disk has them for
+/// good, so by themselves they show nothing.
 pub(super) type Node = (u64, u64);
 
 /// In place of the device's number in the node of a file that lies on the same disk as its root's folder.
@@ -166,15 +166,16 @@ impl Item {
         }
     }
 
-    /// Takes over what a film keeps wherever it lies. What was read of another version is shown until this one is read.
-    pub(super) fn become_film(&mut self, film: Record) {
-        self.probed = film.probed && film.version == self.version;
-        self.id = film.id;
-        self.link_name = film.link_name;
-        self.other_links = film.other_links;
-        self.added = film.added;
-        self.listed = film.listed.min(self.listed);
-        self.technical = film.technical;
+    /// Takes over what a video keeps wherever it lies. What was read of another version is shown until this one is
+    /// read.
+    pub(super) fn take_over(&mut self, video: Record) {
+        self.probed = video.probed && video.version == self.version;
+        self.id = video.id;
+        self.link_name = video.link_name;
+        self.other_links = video.other_links;
+        self.added = video.added;
+        self.listed = video.listed.min(self.listed);
+        self.technical = video.technical;
     }
 
     /// Its permanent link. Every link anyone is given comes from here.
@@ -234,7 +235,7 @@ impl SeriesId {
         if let Some(year) = year {
             key.push_str(&format!("/{year}"));
         }
-        // No root has an empty name, so no film has a series' id.
+        // No root has an empty name, so no video has a series' id.
         Self(MediaId::new("", Path::new(&key)))
     }
 }
@@ -305,11 +306,11 @@ pub(super) struct Catalogue {
     pub is_new: bool,
     pub roots: Vec<RootState>,
     pub items: HashMap<MediaId, Arc<Item>>,
-    /// Films that vanished and may turn up again, elsewhere or under another name.
+    /// Videos that vanished and may turn up again, elsewhere or under another name.
     pub gone: HashMap<MediaId, Gone>,
-    /// The films, there or gone, that other links lead to.
+    /// The videos, there or gone, that other links lead to.
     pub others: HashMap<MediaId, MediaId>,
-    /// The films, there or gone, by their size.
+    /// The videos, there or gone, by their size.
     pub by_size: HashMap<u64, HashSet<MediaId>>,
 }
 
@@ -331,8 +332,8 @@ pub(super) struct RootState {
 }
 
 impl Catalogue {
-    /// The film a link leads to, if it is there or was until lately.
-    pub fn film(&self, id: &MediaId) -> Option<MediaId> {
+    /// The video a link leads to, if it is there or was until lately.
+    pub fn video(&self, id: &MediaId) -> Option<MediaId> {
         let id = *self.others.get(id).unwrap_or(id);
         (self.items.contains_key(&id) || self.gone.contains_key(&id)).then_some(id)
     }

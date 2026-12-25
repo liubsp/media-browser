@@ -1,4 +1,4 @@
-//! What ffprobe read of the films, so that it doesn't read them again at every start.
+//! What ffprobe read of the videos, so that it doesn't read them again at every start.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -12,11 +12,11 @@ use crate::library::identity::Record;
 use crate::library::probe::Technical;
 use crate::link::MediaId;
 
-/// One version of a film that was read.
+/// One version of a video that was read.
 #[derive(Clone, Debug, toasty::Model)]
 #[table = "readings"]
 pub struct Reading {
-    /// The film's `MediaId`.
+    /// The video's `MediaId`.
     #[key]
     pub id: String,
     pub size: i64,
@@ -26,7 +26,7 @@ pub struct Reading {
 }
 
 impl Reading {
-    /// `None` for a film that wasn't read yet.
+    /// `None` for a video that wasn't read yet.
     pub fn new(record: &Record) -> Option<Self> {
         let technical = record.technical.as_deref().map(serde_json::to_string);
         record.probed.then(|| Self {
@@ -38,12 +38,12 @@ impl Reading {
     }
 }
 
-/// Everything that was read, by film.
+/// Everything that was read, by video.
 #[derive(Default)]
 pub struct Readings(HashMap<String, Reading>);
 
 impl Readings {
-    /// Adds what is known of the film's present version. Data that can't be understood is read from the film again.
+    /// Adds what is known of the video's present version. Data that can't be understood is read from the video again.
     pub fn complete(&self, record: &mut Record) {
         let Some(reading) = self.0.get(&record.id.to_string()) else {
             return;
@@ -67,12 +67,12 @@ pub struct Change {
     pub put: Vec<Reading>,
 }
 
-struct Films;
+struct Videos;
 
-impl Table for Films {
+impl Table for Videos {
     const FILE: &str = "readings.sqlite";
     const VERSION: i64 = 1;
-    const LOSS: &str = "Until then a restart has to read some films again";
+    const LOSS: &str = "Until then a restart has to read some videos again";
 
     type Stored = Readings;
     type Change = Change;
@@ -105,15 +105,15 @@ impl Table for Films {
 
 /// A file that can't be used is thrown away.
 pub async fn open_readings(data_dir: &Path) -> anyhow::Result<(Readings, Writer<Change>)> {
-    match open::<Films>(data_dir).await {
+    match open::<Videos>(data_dir).await {
         Err(error) if is_unusable(&error) => {
-            let file = data_dir.join(Films::FILE);
+            let file = data_dir.join(Videos::FILE);
             tracing::warn!(
-                "all films are read again, since {} can't be used: {error:#}",
+                "all videos are read again, since {} can't be used: {error:#}",
                 file.display()
             );
             remove(&file)?;
-            open::<Films>(data_dir).await
+            open::<Videos>(data_dir).await
         }
         opened => opened,
     }
