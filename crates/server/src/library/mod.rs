@@ -36,12 +36,12 @@ use self::ignored::Rules;
 use self::scan::Scanner;
 pub(crate) use self::scan::version;
 use self::scans::Scans;
-use self::store::Writer;
 use self::store::links::{self, RootRow, VideoRow};
 use self::store::readings::{self, Reading, Readings};
 use crate::disk::Disk;
 use crate::link::MediaId;
 use crate::settings::{Root, Settings};
+use crate::store::Writer;
 use crate::stream::{MediaFile, MediaFiles};
 
 /// How long the store may take to write what is left when the server stops.

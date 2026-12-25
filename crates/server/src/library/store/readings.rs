@@ -7,11 +7,11 @@ use std::time::SystemTime;
 
 use toasty::Db;
 
-use super::{Table, Writer, is_unusable, open, remove};
 use crate::library::catalogue::{Version, from_nanos, to_nanos};
 use crate::library::identity::Record;
 use crate::library::probe::Technical;
 use crate::link::MediaId;
+use crate::store::{Table, Writer, open_or_renew};
 
 /// One version of a video that was read, or couldn't be.
 #[derive(Clone, Debug, toasty::Model)]
@@ -117,16 +117,5 @@ impl Table for Videos {
 
 /// A file that can't be used is thrown away.
 pub async fn open_readings(data_dir: &Path) -> anyhow::Result<(Readings, Writer<Change>)> {
-    match open::<Videos>(data_dir).await {
-        Err(error) if is_unusable(&error) => {
-            let file = data_dir.join(Videos::FILE);
-            tracing::warn!(
-                "all videos are read again, since {} can't be used: {error:#}",
-                file.display()
-            );
-            remove(&file)?;
-            open::<Videos>(data_dir).await
-        }
-        opened => opened,
-    }
+    open_or_renew::<Videos>(data_dir, "all videos are read again").await
 }

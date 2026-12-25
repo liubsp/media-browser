@@ -8,10 +8,10 @@ use std::time::SystemTime;
 use anyhow::bail;
 use toasty::Db;
 
-use super::{Table, Writer, is_unusable, open};
 use crate::library::catalogue::{Node, Version, from_nanos, to_nanos};
 use crate::library::identity::Record;
 use crate::link::MediaId;
+use crate::store::{Table, Writer, is_unusable, open};
 
 #[derive(Clone, Debug, toasty::Model)]
 #[table = "videos"]

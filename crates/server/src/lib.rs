@@ -5,6 +5,7 @@ pub mod library;
 pub mod link;
 pub mod serve;
 pub mod settings;
+mod store;
 pub mod stream;
 pub mod tls;
 
