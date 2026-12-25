@@ -3,7 +3,7 @@
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use media_browser_names::{Recognised, recognise, title_variants};
+use media_browser_names::{Recognised, other_reading, recognise, title_variants};
 use proptest::prelude::*;
 use serde::Deserialize;
 use unicode_normalization::UnicodeNormalization;
@@ -52,6 +52,46 @@ fn names_are_read_as_people_read_them() {
         wrong.len(),
         wrong.join("\n")
     );
+}
+
+/// Where a number may count something or belong to the title, the lookup is to try both.
+#[test]
+fn a_number_that_can_be_read_in_two_ways_gives_a_second_reading() {
+    let film = |title: &str| Some(Expected::Film(title.to_owned(), None));
+    let episode = |series: &str, season, episode| {
+        let episodes = vec![episode];
+        Some(Expected::Episode(
+            series.to_owned(),
+            None,
+            season,
+            episodes,
+            None,
+        ))
+    };
+    for (path, expected) in [
+        ("Space 1999.mkv", film("Space 1999")),
+        ("Wonder.Woman.1984.1080p.mkv", film("Wonder Woman 1984")),
+        ("Space (1999).mkv", None),
+        ("Wonder.Woman.1984.2020.mkv", film("Wonder Woman 1984 2020")),
+        ("Harbour.mkv", None),
+        ("Scam 1992/Scam 1992 S01E03.mkv", episode("Scam 1992", 1, 3)),
+        ("Scam 1992/Season 2/03.mkv", episode("Scam 1992", 2, 3)),
+        ("Scam (1992)/Scam S01E03.mkv", None),
+        ("Babylon 5/05.mkv", episode("Babylon 5", 1, 5)),
+        ("Babylon/Babylon 5/05.mkv", None),
+        ("Babylon Season 5/05.mkv", None),
+        ("Babylon 5/Babylon 5 S01E05.mkv", None),
+        ("Rocky/Rocky 2.mkv", film("Rocky 2")),
+        ("Rocky/02 - Rocky II.mkv", film("Rocky II")),
+        ("Rocky/Rocky 02.mkv", None),
+        ("Rocky/02.mkv", None),
+        ("Rocky/Rocky E2.mkv", None),
+        ("Rocky/Season 1/Rocky 2.mkv", None),
+    ] {
+        let path = Path::new(path);
+        let other = other_reading(path, &recognise(path));
+        assert_eq!(other, expected.map(Recognised::from), "{path:?}");
+    }
 }
 
 /// Pieces that mean something in a name, so that random paths reach deeper than noise does.
@@ -282,7 +322,7 @@ fn the_longest_paths_are_read_quickly() {
     ] {
         let path = piece.repeat(4096 / piece.len());
         let start = Instant::now();
-        recognise(Path::new(&path));
+        other_reading(Path::new(&path), &recognise(Path::new(&path)));
         let took = start.elapsed();
         assert!(
             took < Duration::from_secs(2),

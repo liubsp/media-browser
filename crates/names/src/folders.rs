@@ -51,10 +51,10 @@ pub struct Series {
 }
 
 /// Where a season's folder is, and the series' title its own name holds, if any.
-struct SeasonPlace {
-    at: usize,
+pub struct SeasonPlace {
+    pub at: usize,
     season: u16,
-    title: String,
+    pub title: String,
 }
 
 impl Video<'_> {
@@ -89,7 +89,7 @@ impl Video<'_> {
         self.season_place().map(|place| place.season)
     }
 
-    fn season_place(&self) -> Option<SeasonPlace> {
+    pub fn season_place(&self) -> Option<SeasonPlace> {
         let mut places = (0..self.folders.len()).rev();
         places.find_map(|at| self.season_at(at))
     }

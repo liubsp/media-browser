@@ -10,6 +10,7 @@ mod extras;
 mod folders;
 mod marks;
 mod name;
+mod other;
 mod patterns;
 mod variants;
 
@@ -20,6 +21,7 @@ use hunch::Property;
 use extras::Verdict;
 use marks::{is_numbered, marks, numbered};
 use name::{Reading, film_name, is_related, is_title, read, readable};
+pub use other::other_reading;
 use patterns as pattern;
 pub use variants::title_variants;
 
@@ -49,15 +51,7 @@ pub enum Recognised {
 
 /// Reads `inside`, a video's path relative to the root of its library.
 pub fn recognise(inside: &Path) -> Recognised {
-    let mut folders: Vec<String> = inside
-        .components()
-        .filter_map(|part| match part {
-            Component::Normal(name) => Some(name::tidy(&name.to_string_lossy())),
-            _ => None,
-        })
-        .collect();
-    let file = folders.pop().unwrap_or_default();
-    let stem = pattern::EXTENSION.replace(&file, "");
+    let (folders, stem) = parts(inside);
     let video = Video {
         folders: &folders,
         stem: &stem,
@@ -68,6 +62,20 @@ pub fn recognise(inside: &Path) -> Recognised {
         },
         recognised => recognised,
     }
+}
+
+/// The names of the folders, and the file's without its extension.
+fn parts(inside: &Path) -> (Vec<String>, String) {
+    let mut folders: Vec<String> = inside
+        .components()
+        .filter_map(|part| match part {
+            Component::Normal(name) => Some(name::tidy(&name.to_string_lossy())),
+            _ => None,
+        })
+        .collect();
+    let file = folders.pop().unwrap_or_default();
+    let stem = pattern::EXTENSION.replace(&file, "").into_owned();
+    (folders, stem)
 }
 
 struct Video<'a> {
