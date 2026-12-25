@@ -7,7 +7,7 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use tokio::sync::Notify;
 use walkdir::{DirEntry, WalkDir};
@@ -54,8 +54,10 @@ struct Walk {
 
 /// What decides about showing files during a scan, as it was when the scan began.
 struct Known {
-    /// When the scan began. What it finds appeared at one moment, so that none counts as a copy of another.
+    /// When the scan began.
     now: SystemTime,
+    /// When what it finds appeared.
+    appeared: SystemTime,
     /// Whether the root was never scanned before.
     is_first: bool,
     /// Whether new files are certain to lie on the root's disk.
@@ -199,12 +201,19 @@ impl Scanner {
                 }
             }
             if !new.is_empty() && shown.is_none_or(|shown| shown.elapsed() > SHOW_EVERY) {
-                self.inner.add(std::mem::take(&mut new));
+                self.show(std::mem::take(&mut new), folder);
                 shown = Some(Instant::now());
             }
         }
-        self.inner.add(new);
+        self.show(new, folder);
         walk
+    }
+
+    /// Unless the disk went meanwhile: then they may lie where it was mounted.
+    fn show(&mut self, new: Vec<Item>, folder: FolderId) {
+        if !new.is_empty() && self.look_at_root().is_ok_and(|now| now == folder) {
+            self.inner.add(new);
+        }
     }
 
     fn known(&self, folder: FolderId) -> Known {
@@ -212,9 +221,16 @@ impl Scanner {
         let gone = catalogue.gone.values().map(|gone| &gone.record);
         let gone_here = gone.filter(|record| *record.root == self.root.name);
         let state = &catalogue.roots[self.index];
+        let is_first = state.folder.is_none();
+        let now = SystemTime::now();
         Known {
-            now: SystemTime::now(),
-            is_first: state.folder.is_none(),
+            now,
+            appeared: if catalogue.is_new && state.looked.is_none() {
+                UNIX_EPOCH
+            } else {
+                now
+            },
+            is_first,
             is_mounted: state.folder.is_none_or(|known| known == folder),
             places: gone_here.map(|record| record.inside.clone()).collect(),
         }
@@ -268,7 +284,8 @@ impl Scanner {
             } else {
                 now
             },
-            appeared: now,
+            listed: known.appeared,
+            appeared: known.appeared,
             stray: false,
             technical: None,
             probed: false,

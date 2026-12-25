@@ -31,6 +31,7 @@ pub struct FilmRow {
     pub device: Option<i64>,
     pub inode: Option<i64>,
     pub added: i64,
+    pub listed: i64,
     pub appeared: i64,
     pub stray: bool,
     /// Since when the file is gone.
@@ -52,6 +53,7 @@ impl FilmRow {
             device: record.node.map(|(device, _)| device as i64),
             inode: record.node.map(|(_, inode)| inode as i64),
             added: to_nanos(record.added),
+            listed: to_nanos(record.listed),
             appeared: to_nanos(record.appeared),
             stray: record.stray,
             gone: gone.map(to_nanos),
@@ -80,6 +82,7 @@ impl FilmRow {
             },
             node: node.map(|(device, inode)| -> Node { (device as u64, inode as u64) }),
             added: from_nanos(self.added),
+            listed: from_nanos(self.listed),
             appeared: from_nanos(self.appeared),
             stray: self.stray,
             technical: None,
@@ -161,6 +164,7 @@ impl Table for Links {
                 .device(row.device)
                 .inode(row.inode)
                 .added(row.added)
+                .listed(row.listed)
                 .appeared(row.appeared)
                 .stray(row.stray)
                 .gone(row.gone)

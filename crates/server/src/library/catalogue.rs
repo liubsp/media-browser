@@ -81,6 +81,7 @@ pub struct Item {
     /// `false` while its disk is gone.
     pub available: bool,
     pub(super) node: Option<Node>,
+    pub(super) listed: SystemTime,
     pub(super) appeared: SystemTime,
     pub(super) stray: bool,
     pub(super) root_index: usize,
@@ -99,6 +100,7 @@ impl Item {
             version,
             node,
             added,
+            listed,
             appeared,
             stray,
             technical,
@@ -127,6 +129,7 @@ impl Item {
             version,
             node,
             added,
+            listed,
             appeared,
             stray,
             technical,
@@ -152,6 +155,7 @@ impl Item {
             version: self.version,
             node: self.node,
             added: self.added,
+            listed: self.listed,
             appeared: self.appeared,
             stray: self.stray,
             technical: self.technical.clone(),
@@ -166,6 +170,7 @@ impl Item {
         self.link_name = film.link_name;
         self.other_links = film.other_links;
         self.added = film.added;
+        self.listed = film.listed.min(self.listed);
         self.technical = film.technical;
     }
 
@@ -293,6 +298,8 @@ pub struct Found {
 }
 
 pub(super) struct Catalogue {
+    /// Whether nothing was known at the start.
+    pub is_new: bool,
     pub roots: Vec<RootState>,
     pub items: HashMap<MediaId, Arc<Item>>,
     /// Films that vanished and may turn up again, elsewhere or under another name.

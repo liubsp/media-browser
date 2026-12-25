@@ -450,6 +450,7 @@ fn restore(
         }
     };
     let mut catalogue = Catalogue {
+        is_new: stored.films.is_empty(),
         roots: roots.iter().map(state).collect(),
         items: HashMap::new(),
         gone: HashMap::new(),

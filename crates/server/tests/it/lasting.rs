@@ -2,7 +2,9 @@
 //! before the library knows of a change.
 
 use std::io::Write;
+use std::path::Path;
 use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use axum::http::StatusCode;
@@ -374,4 +376,32 @@ async fn a_download_that_keeps_size_and_time_is_still_waited_for() {
     }
     until(&library, |library| at(library, path).is_some()).await;
     assert!(last.elapsed() >= settle, "after {:?}", last.elapsed());
+}
+
+/// Between the look at the root and the listing of it, that is.
+#[tokio::test]
+async fn a_disk_that_goes_during_a_scan_keeps_its_films() {
+    let shelf = Shelf::new(&["Media"]);
+    shelf.add("Media/Alien.mkv");
+    let library = shelf.open().await;
+    let link = shelf.link(&library, "Media/Alien.mkv");
+    library.close().await;
+
+    let (root, away) = (shelf.path("Media"), shelf.path("away"));
+    let is_there = AtomicBool::new(true);
+    let on_folder = move |folder: &Path| {
+        if folder == root && is_there.swap(false, Ordering::Relaxed) {
+            std::fs::rename(&root, &away).unwrap();
+            std::fs::create_dir(&root).unwrap();
+            std::fs::write(root.join("Stray.mkv"), "stray").unwrap();
+        }
+    };
+    let options = Options {
+        on_folder: Box::new(on_folder),
+        ..quick()
+    };
+    let library = shelf.open_with(options).await;
+    let film = at(&library, "Media/Alien.mkv").expect("it is still listed");
+    assert!(!film.available);
+    assert_eq!(shelf.link(&library, "Media/Alien.mkv"), link);
 }
