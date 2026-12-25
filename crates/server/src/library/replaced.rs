@@ -8,6 +8,9 @@ use super::catalogue::{Catalogue, Node};
 use super::identity::{File, Finished, Gone, Seen};
 use crate::link::MediaId;
 
+/// Editing a video, such as its tags, changes its size by no more than this, or by a hundredth.
+const EDIT: u64 = 1 << 20;
+
 /// A file that isn't explained by a known video, as far as an edit or a copy leaves it.
 pub struct Loose {
     path: PathBuf,
@@ -24,8 +27,15 @@ impl Loose {
         }
     }
 
+    /// Whether it may be a file of this size and inode, edited or copied.
     fn is_like(&self, size: u64, node: Option<Node>) -> bool {
-        size == self.size || node.is_some() && node == self.node
+        size == self.size || self.is_edit_of(size, node)
+    }
+
+    /// The inode alone proves nothing: most disks of Linux give that of a deleted file to the next new one.
+    fn is_edit_of(&self, size: u64, node: Option<Node>) -> bool {
+        let most = EDIT.max(size.max(self.size) / 100);
+        node.is_some() && node == self.node && size.abs_diff(self.size) <= most
     }
 }
 

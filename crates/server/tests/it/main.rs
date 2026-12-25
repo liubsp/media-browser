@@ -10,6 +10,7 @@ mod moves;
 mod probing;
 mod program;
 mod random;
+mod replaced;
 mod settings;
 mod shelf;
 mod streaming;
