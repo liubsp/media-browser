@@ -274,3 +274,20 @@ async fn a_year_at_the_end_is_part_of_the_title_or_the_year_whichever_leads_to_a
         assert_eq!(found(entries, &clues).await, right);
     }
 }
+
+#[tokio::test]
+async fn a_year_one_off_leads_on_to_the_film_whose_length_fits() {
+    // The name has the year of the festival; that year another film of the name came out.
+    let entries = || {
+        [
+            film("The Long Road", 2016, 126),
+            film("The Long Road", 2017, 117),
+        ]
+    };
+    let clues = dated("The Long Road", 2016, 117);
+    assert_eq!(found(entries(), &clues).await, is("The Long Road", 2017));
+    // Alone, the year speaks for it.
+    let [of_the_year, _] = entries();
+    let found = found([of_the_year], &clues).await;
+    assert_eq!(found, is("The Long Road", 2016));
+}

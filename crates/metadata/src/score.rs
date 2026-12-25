@@ -27,6 +27,8 @@ pub struct Score {
     pub(crate) by_title: Option<usize>,
     /// Whether anything but the title speaks for the entry.
     pub(crate) is_backed: bool,
+    /// Whether the length is the entry's, as far as anybody knows it.
+    pub(crate) has_length: bool,
     /// Whether the length differs and nothing else tells the entry from another of the same name.
     is_open: bool,
 }
@@ -152,6 +154,7 @@ fn score_names(clues: &Clues, names: &[(usize, Name)], candidate: &Candidate) ->
         evidence: Vec::new(),
         by_title: None,
         is_backed: false,
+        has_length: true,
         is_open: false,
     };
     let titles = Titles::of(candidate);
@@ -172,7 +175,7 @@ fn score_names(clues: &Clues, names: &[(usize, Name)], candidate: &Candidate) ->
         score.add(10, "several names lead here");
     }
     let has_year = year(&mut score, best.year, candidate);
-    let has_length = running_time(&mut score, clues, best.length, candidate);
+    score.has_length = running_time(&mut score, clues, best.length, candidate);
     if candidate.id.kind() == EntryKind::Series {
         episodes(&mut score, clues, best.episode, candidate);
     }
@@ -181,7 +184,7 @@ fn score_names(clues: &Clues, names: &[(usize, Name)], candidate: &Candidate) ->
         clues.country.as_ref().or(best.country.as_ref()),
         candidate,
     );
-    score.is_open = !has_length
+    score.is_open = !score.has_length
         && !(has_year || has_country || best.is_unmistakable || best.fit.is_numbered || best.agree);
     if !score.is_backed && best.is_single_word {
         score.add(-8, "a single word and nothing else to go by");

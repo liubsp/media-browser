@@ -211,8 +211,10 @@ impl<P: Provider> Hunt<'_, P> {
         let Some(best) = self.best() else {
             return Verdict::Open;
         };
-        // Another name that nothing explains yet may lead elsewhere.
-        if !is_last && !best.score.is_backed && !self.has_one_name() {
+        // Another name that nothing explains yet may lead elsewhere, and a length that doesn't fit to a namesake no search
+        // has shown so far, such as one of the year before.
+        let is_unexplained = !best.score.is_backed && !self.has_one_name();
+        if !is_last && (is_unexplained || !best.score.has_length) {
             return Verdict::Open;
         }
         // Of two ways to read the name, neither is likelier, so there may be only one entry for both.
