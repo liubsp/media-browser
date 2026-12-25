@@ -1,0 +1,88 @@
+# A tag such as v1.2.3 publishes the images, the Android app and the licence notices. The version stands in Cargo.toml.
+# The app is signed with the secrets SIGNING_KEYSTORE (the key store, in base64) and SIGNING_PROPERTIES (storeFile=key.jks,
+# storePassword, keyAlias, keyPassword, a line each). With another key it doesn't install over the app of before.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  version:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v7
+      - run: grep -Fx "version = \"${GITHUB_REF_NAME#v}\"" Cargo.toml
+
+  check:
+    needs: version
+    uses: ./.github/workflows/check.yml
+
+  app:
+    needs: check
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Unpack the signing key
+        run: |
+          printf '%s' "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/key.jks"
+          printf '%s\n' "$PROPERTIES" > "$RUNNER_TEMP/signing.properties"
+        env:
+          KEYSTORE: ${{ secrets.SIGNING_KEYSTORE }}
+          PROPERTIES: ${{ secrets.SIGNING_PROPERTIES }}
+      - run: ./gradlew assembleRelease "-PmediaBrowserSigning=$RUNNER_TEMP/signing.properties"
+        working-directory: android
+      - run: cp android/app/build/outputs/apk/release/app-release.apk "media-browser-${GITHUB_REF_NAME#v}.apk"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: app
+          path: media-browser-*.apk
+
+  # The images go out only once all else is known to work.
+  images:
+    needs: app
+    strategy:
+      matrix:
+        program: [server, web]
+    uses: docker/github-builder/.github/workflows/build.yml@v1
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    with:
+      output: image
+      push: true
+      sign: "false"
+      platforms: linux/amd64,linux/arm64
+      file: docker/${{ matrix.program }}.Dockerfile
+      target: release
+      meta-images: ghcr.io/${{ github.repository_owner }}/media-browser-${{ matrix.program }}
+      meta-tags: type=semver,pattern={{version}}
+    secrets:
+      registry-auths: |
+        - registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+  release:
+    needs: [images, app]
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - run: cargo install --locked --features cli cargo-about@0.9.3
+      - run: scripts/notices.sh notices.txt
+      - uses: actions/download-artifact@v8
+        with:
+          name: app
+      - run: gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes media-browser-*.apk notices.txt
+        env:
+          GH_TOKEN: ${{ github.token }}
