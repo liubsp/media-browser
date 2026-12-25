@@ -291,3 +291,50 @@ async fn a_year_one_off_leads_on_to_the_film_whose_length_fits() {
     let found = found([of_the_year], &clues).await;
     assert_eq!(found, is("The Long Road", 2016));
 }
+
+/// Without a year, at so many frames a second.
+fn at_rate(title: &str, length: u64, rate: Option<f32>) -> Clues {
+    Clues {
+        frame_rate: rate,
+        ..timed(title, length)
+    }
+}
+
+#[tokio::test]
+async fn at_25_frames_a_second_a_film_may_be_4_percent_shorter() {
+    let entry = || [film("The Long Road", 1974, 125)];
+    for (length, rate, right) in [
+        (120, Some(25.0), is("The Long Road", 1974)),
+        (125, Some(25.0), is("The Long Road", 1974)),
+        (120, None, None),
+        (120, Some(23.976), None),
+        (120, Some(24.0), None),
+        (120, Some(29.97), None),
+        // Neither its length nor that.
+        (112, Some(25.0), None),
+        (131, Some(25.0), None),
+    ] {
+        let found = found(entry(), &at_rate("The Long Road", length, rate)).await;
+        assert_eq!(found, right, "{length} min at {rate:?}");
+    }
+}
+
+#[tokio::test]
+async fn of_two_films_that_fit_at_either_speed_neither_is_taken() {
+    let entries = || {
+        [
+            film("The Long Road", 1974, 120),
+            film("The Long Road", 1988, 125),
+        ]
+    };
+    let fast = at_rate("The Long Road", 120, Some(25.0));
+    assert_eq!(found(entries(), &fast).await, None);
+    // The year tells them apart.
+    for year in [1974, 1988] {
+        let clues = Clues {
+            year: Some(year),
+            ..fast.clone()
+        };
+        assert_eq!(found(entries(), &clues).await, is("The Long Road", year));
+    }
+}

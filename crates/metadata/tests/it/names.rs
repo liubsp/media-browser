@@ -44,6 +44,7 @@ impl Row {
             country: (!self.country.is_empty()).then(|| self.country.clone()),
             ids: Vec::new(),
             other: self.other.clone(),
+            frame_rate: None,
         }
     }
 

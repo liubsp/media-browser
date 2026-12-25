@@ -17,6 +17,7 @@ pub fn clues(titles: &[&str]) -> Clues {
         country: None,
         ids: Vec::new(),
         other: None,
+        frame_rate: None,
     }
 }
 

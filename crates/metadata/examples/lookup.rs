@@ -41,6 +41,7 @@ fn clues(line: &str) -> Clues {
         country: None,
         ids: ExternalId::in_name(name),
         other: None,
+        frame_rate: None,
     }
 }
 

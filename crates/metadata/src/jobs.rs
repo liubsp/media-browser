@@ -44,7 +44,7 @@ const LONGEST_PAUSE: Duration = DAY;
 pub type JobId = u64;
 
 /// What a job is to fetch.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Work {
     /// The entry of a film or series.
     Find(Clues),
@@ -75,7 +75,7 @@ impl Work {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Job {
     pub id: JobId,
     pub work: Work,

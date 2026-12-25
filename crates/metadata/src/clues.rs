@@ -22,7 +22,7 @@ pub enum ExternalId {
 }
 
 /// Everything a file's name, its folder and its content tell about the film or series it is.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Clues {
     /// Likeliest first. They may hold leftovers of a release name, two names at once, or a name cut short.
     pub titles: Vec<String>,
@@ -30,6 +30,9 @@ pub struct Clues {
     pub kind: Kind,
     /// The real length of the film, or of a typical episode.
     pub running_time: Option<Duration>,
+    /// Frames a second. At 25, as television and discs in Europe have it, a film made at 24 runs 4 % shorter or as long as
+    /// ever, and nothing in the file tells which; without this, a length 4 % off speaks for another film of the name.
+    pub frame_rate: Option<f32>,
     /// Season and episode of every file of a series, in any order, with gaps.
     pub episodes: Vec<(u16, u16)>,
     /// A country that tells versions of a series apart, as in `The Office (US)`.

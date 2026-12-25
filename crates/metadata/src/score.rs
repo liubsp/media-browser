@@ -242,8 +242,14 @@ fn running_time(score: &mut Score, clues: &Clues, named: Length, candidate: &Can
         }
         return (0.89..1.12).contains(&ratio);
     }
+    // Nothing tells which of the two speeds the file runs at.
+    let is_either_speed = clues
+        .frame_rate
+        .is_some_and(|rate| (24.9..25.1).contains(&rate));
+    let is_close =
+        (0.97..1.035).contains(&ratio) || is_either_speed && (0.945..0.97).contains(&ratio);
     let (points, what) = match ratio {
-        0.97..1.035 => (20, "length"),
+        _ if is_close => (20, "length"),
         0.945..0.97 => (14, "length at another speed"),
         0.86..0.945 => (0, "somewhat shorter"),
         1.035..1.45 => (-6, "longer"),
@@ -262,7 +268,7 @@ fn running_time(score: &mut Score, clues: &Clues, named: Length, candidate: &Can
         _ => points,
     };
     score.add(points, format!("{what}: {lengths}"));
-    is_explained || (0.97..1.035).contains(&ratio)
+    is_explained || is_close
 }
 
 fn episodes(score: &mut Score, clues: &Clues, number: Option<u32>, candidate: &Candidate) {
