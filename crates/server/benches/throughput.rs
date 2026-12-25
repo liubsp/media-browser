@@ -97,6 +97,7 @@ async fn start_server(folder: &Path, tls: Option<Certificates>) -> SocketAddr {
         tls: None,
         scan_interval_minutes: 60,
         tmdb_key: None,
+        language: "en".to_owned(),
     };
     let options = Options {
         settle: Duration::ZERO,

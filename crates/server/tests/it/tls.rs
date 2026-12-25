@@ -195,3 +195,33 @@ fn missing_or_mismatched_files_are_errors_that_name_them() {
     std::fs::write(&setup.files.certificate, "").unwrap();
     assert!(error().contains("cert.pem"), "{}", error());
 }
+
+#[tokio::test]
+async fn a_look_at_the_files_that_does_not_end_is_told_once() {
+    let log = crate::ignored::log();
+    let setup = Setup::new(&Certificate::new());
+    let _server = setup.serve().await;
+    std::fs::remove_file(&setup.files.certificate).unwrap();
+    let pipe = make_pipe(&setup.media, "cert.pem");
+    let name = setup.files.certificate.to_str().unwrap();
+    let told = || {
+        let lines = log.lines(name);
+        lines
+            .iter()
+            .filter(|line| line.contains("doesn't answer"))
+            .count()
+    };
+    sleep(NOTICED).await;
+    assert_eq!(told(), 0);
+    tokio::time::pause();
+    for _ in 0..3 {
+        tokio::time::advance(Duration::from_secs(40)).await;
+        // Lets the server see what time it is.
+        for _ in 0..10 {
+            tokio::task::yield_now().await;
+        }
+    }
+    tokio::time::resume();
+    assert_eq!(told(), 1);
+    release_pipe(&pipe);
+}

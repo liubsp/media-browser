@@ -5,7 +5,7 @@ mod range;
 
 use std::fs::{File, Metadata};
 use std::io::{self, ErrorKind};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::pin::Pin;
 use std::time::Duration;
 
@@ -267,10 +267,15 @@ fn stem(name: &str) -> &str {
     name.rsplit_once('.').map_or(name, |(stem, _)| stem)
 }
 
-/// Whether a file beside the video holds subtitles for it.
-pub fn is_subtitle_of(video: &Path, file_name: &str) -> bool {
-    let video = video.file_name().unwrap_or_default().to_string_lossy();
-    subtitle_suffix(&video, file_name).is_some()
+/// Which of the videos in a folder, by their names, a subtitle file there belongs to: the one with the longest name that
+/// fits, so `Alien 2.srt` goes with `Alien 2.mkv` and not with `Alien.mkv`.
+pub fn video_of_subtitles<'a>(
+    videos: impl IntoIterator<Item = &'a str>,
+    subtitles: &str,
+) -> Option<&'a str> {
+    let fitting = videos.into_iter();
+    let fitting = fitting.filter(|video| subtitle_suffix(video, subtitles).is_some());
+    fitting.max_by_key(|video| stem(video).len())
 }
 
 /// The video's subtitle file named `requested`. Players derive that name from the link, whose name the video may no
@@ -280,15 +285,27 @@ fn subtitles_beside(video: &MediaFile, requested: &str) -> io::Result<PathBuf> {
     let present = video.path.file_name().unwrap_or_default().to_string_lossy();
     let by_link = subtitle_suffix(&video.link_name, requested);
     let by_link = by_link.map(|suffix| format!("{}{suffix}", stem(&present)));
-    let by_name = is_subtitle_of(&video.path, requested).then(|| requested.to_owned());
+    let wanted = [by_link, Some(requested.to_owned())];
     let folder = video.path.parent().ok_or(ErrorKind::NotFound)?;
-    for wanted in [by_link, by_name].into_iter().flatten() {
-        for entry in folder.read_dir()? {
-            let entry = entry?;
-            if entry.file_name().to_string_lossy() == wanted {
-                return Ok(entry.path());
-            }
+    let mut videos = Vec::new();
+    let mut found = [None, None];
+    for entry in folder.read_dir()? {
+        let entry = entry?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if let Some(at) = wanted
+            .iter()
+            .position(|wanted| wanted.as_ref() == Some(&name))
+        {
+            found[at] = Some((name, entry.path()));
+        } else if video_type(&name).is_some() {
+            videos.push(name);
         }
     }
-    Err(ErrorKind::NotFound.into())
+    let is_own = |name: &str| {
+        let video = video_of_subtitles(videos.iter().map(String::as_str), name);
+        video.is_some_and(|video| stem(video) == stem(&present))
+    };
+    let own = found.into_iter().flatten().find(|(name, _)| is_own(name));
+    own.map(|(_, path)| path)
+        .ok_or_else(|| ErrorKind::NotFound.into())
 }

@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use anyhow::Context;
 use tokio::task::spawn_blocking;
-use tokio::time::sleep;
+use tokio::time::{sleep, timeout};
 use tokio_rustls::TlsAcceptor;
 use tokio_rustls::rustls::ServerConfig;
 use tokio_rustls::rustls::crypto::aws_lc_rs;
@@ -17,6 +17,9 @@ use tokio_rustls::rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use crate::settings::Tls;
 
 const LOOK_EVERY: Duration = Duration::from_secs(1);
+
+/// After this long the log tells of a look that isn't done.
+const SLOW: Duration = Duration::from_secs(30);
 
 pub struct Certificates {
     files: Tls,
@@ -52,7 +55,17 @@ impl Certificates {
         loop {
             sleep(LOOK_EVERY).await;
             let certificates = Arc::clone(&self);
-            let looked = spawn_blocking(move || certificates.refresh()).await;
+            let mut look = spawn_blocking(move || certificates.refresh());
+            let looked = match timeout(SLOW, &mut look).await {
+                Ok(looked) => looked,
+                Err(_) => {
+                    tracing::warn!(
+                        "the disk with the certificate {} doesn't answer: the last working certificate stays in use",
+                        self.files.certificate.display()
+                    );
+                    look.await
+                }
+            };
             let problem = match looked {
                 Ok(Ok(())) => None,
                 Ok(Err(error)) => Some(format!("{error:#}")),

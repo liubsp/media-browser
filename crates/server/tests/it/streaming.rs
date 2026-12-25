@@ -380,6 +380,24 @@ async fn nothing_else_is_reached_through_a_film() {
     }
 }
 
+/// Players ask for the subtitles of every name that begins like the film's.
+#[tokio::test]
+async fn subtitles_belong_to_the_film_whose_name_they_share_most_of() {
+    let media = Media::new();
+    for name in ["Alien.mkv", "Alien 2.mkv", "Alien 2.en.srt", "Alien 3.srt"] {
+        media.add(name, name);
+    }
+    let server = media.serve().await;
+    for (film, name, expected) in [
+        ("Alien.mkv", "Alien%202.en.srt", StatusCode::NOT_FOUND),
+        ("Alien 2.mkv", "Alien%202.en.srt", StatusCode::OK),
+        ("Alien.mkv", "Alien%203.srt", StatusCode::OK),
+    ] {
+        let reply = server.get(&path_named(film, name), &[]).await;
+        assert_eq!(reply.status, expected, "{name} of {film}");
+    }
+}
+
 /// Opening a pipe waits for its other end, which never comes.
 #[tokio::test]
 async fn a_pipe_named_like_subtitles_is_not_opened() {

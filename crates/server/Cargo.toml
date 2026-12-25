@@ -38,6 +38,7 @@ http-body-util = "0.1"
 hyper = { version = "1.13", features = ["client"] }
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "pem"] }
 tempfile = "3.27"
+tokio = { version = "1.55", features = ["test-util"] }
 
 [[bench]]
 name = "throughput"

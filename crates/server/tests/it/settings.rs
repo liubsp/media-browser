@@ -85,6 +85,38 @@ fn plain_http_is_accepted_on_every_address() {
     }
 }
 
+#[test]
+fn a_plain_public_address_and_certificates_contradict_each_other() {
+    let error = with(|text| {
+        let tls = r#"tls: Some((certificate: "cert.pem", key: "key.pem")), scan_interval"#;
+        text.replace("https", "http").replace("scan_interval", tls)
+    });
+    let error = error.unwrap_err();
+    assert!(
+        error.contains("public_url") && error.contains("tls"),
+        "{error}"
+    );
+}
+
+#[test]
+fn titles_come_in_english_unless_the_settings_name_another_language() {
+    assert_eq!(with(|text| text).unwrap().language, "en");
+    let in_language = |language: &str| {
+        with(|text| text.replace("roots", &format!("language: {language:?}, roots")))
+    };
+    assert_eq!(in_language("de").unwrap().language, "de");
+    assert_eq!(in_language("pt-BR").unwrap().language, "pt-BR");
+    assert!(in_language("German").unwrap_err().contains("language"));
+}
+
+#[test]
+fn the_metadata_key_shows_in_no_print() {
+    let settings = with(|text| text.replace("roots", r#"tmdb_key: Some("a-secret"), roots"#));
+    let settings = settings.unwrap();
+    assert!(!format!("{settings:?}").contains("a-secret"));
+    assert_eq!(settings.tmdb_key.unwrap().0, "a-secret");
+}
+
 /// The server itself knows no such path: only a proxy that takes it off makes the links work.
 #[test]
 fn a_path_in_the_public_url_needs_a_proxy() {

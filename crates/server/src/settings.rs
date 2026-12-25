@@ -1,6 +1,7 @@
 //! The server's settings file.
 
 use std::collections::HashSet;
+use std::fmt;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 
@@ -19,7 +20,25 @@ pub struct Settings {
     /// `None` serves plain HTTP, for a reverse proxy that adds HTTPS.
     pub tls: Option<Tls>,
     pub scan_interval_minutes: u32,
-    pub tmdb_key: Option<String>,
+    pub tmdb_key: Option<Secret>,
+    /// Of titles and descriptions, such as `en` or `pt-BR`.
+    #[serde(default = "english")]
+    pub language: String,
+}
+
+fn english() -> String {
+    "en".to_owned()
+}
+
+/// A text that nothing prints.
+#[derive(Clone, Deserialize)]
+#[serde(transparent)]
+pub struct Secret(pub String);
+
+impl fmt::Debug for Secret {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("(kept secret)")
+    }
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -63,6 +82,24 @@ impl Settings {
         ensure!(
             self.tls.is_none() || url.path() == "/",
             "public_url must have no path while tls is set: {url} works only behind a proxy that takes the path off"
+        );
+
+        ensure!(
+            self.tls.is_none() || url.scheme() == "https",
+            "public_url must start with https:// while tls is set, not {url}: the server then speaks nothing else"
+        );
+
+        let (language, country) = self
+            .language
+            .split_once('-')
+            .unwrap_or((&self.language, "AA"));
+        ensure!(
+            language.len() == 2
+                && language.bytes().all(|b| b.is_ascii_lowercase())
+                && country.len() == 2
+                && country.bytes().all(|b| b.is_ascii_uppercase()),
+            "language must be a code such as \"en\" or \"pt-BR\", not {:?}",
+            self.language
         );
 
         ensure!(

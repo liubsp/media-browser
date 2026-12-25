@@ -80,6 +80,7 @@ pub fn settings(data_dir: PathBuf, roots: Vec<Root>) -> Settings {
         tls: None,
         scan_interval_minutes: 60,
         tmdb_key: None,
+        language: "en".to_owned(),
     }
 }
 

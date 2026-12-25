@@ -46,6 +46,12 @@
     // change on a network disk shows at the next scan, or when someone opens the library or asks for a scan.
     scan_interval_minutes: 15,
 
-    // Key for The Movie Database, for descriptions and artwork. `None` makes no request to any outside host.
+    // Key for The Movie Database (TMDB), for descriptions and artwork: `Some("...")` with either the API key or the read
+    // access token that TMDB shows in a free account's settings. TMDB then gets the titles, years, seasons and episodes of
+    // the videos, and nothing else. `None` makes no request to any outside host.
     tmdb_key: None,
+
+    // The language of titles and descriptions from TMDB, such as "en", "de" or "pt-BR". After a change everything is
+    // fetched anew.
+    language: "en",
 )
