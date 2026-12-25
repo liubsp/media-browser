@@ -14,7 +14,7 @@ use unicode_normalization::UnicodeNormalization;
 use unicode_normalization::char::is_combining_mark;
 use url::Url;
 
-use super::identity::{Gone, Record};
+use super::identity::{Gone, Loose, Record};
 use super::ignored::Rules;
 use super::probe::Technical;
 use crate::link::{InvalidMediaId, MediaId, media_url};
@@ -350,10 +350,14 @@ pub(super) struct RootState {
     pub looked: Option<Instant>,
     /// Whether that scan couldn't look everywhere.
     pub is_blind: bool,
+    /// The files that scan couldn't explain by a known video.
+    pub loose: Vec<Loose>,
     /// The places of new files that can't be the next version of the video that was there.
     pub doubtful: HashSet<PathBuf>,
     /// Since when it isn't available.
     pub off_since: Option<Instant>,
+    /// When it was last found not to be available.
+    pub missed: Option<Instant>,
     /// Whether a file in it can't be judged before other roots are looked at.
     pub waits: bool,
 }

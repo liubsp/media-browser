@@ -239,7 +239,12 @@ impl World {
                 || given.places.contains(&stray)
                 || !given.contents.is_disjoint(&lain)
             {
-                if is_elsewhere(&self.videos, link, path, has_inodes) {
+                // The link's own video keeps it when it is edited, and so does a copy that has it since the other one was
+                // edited or went.
+                let is_its_own = self.videos.get(path).is_some_and(|video| {
+                    video.known.as_ref() == Some(link) || !video.had.is_disjoint(&given.contents)
+                });
+                if !is_its_own && is_elsewhere(&self.videos, link, path, has_inodes) {
                     let new = (link.clone(), path.to_owned(), content);
                     self.withheld.push(new);
                 } else {
@@ -489,7 +494,16 @@ impl World {
                     path = path.replacen('/', &format!("{STRAY}/"), 1);
                 }
             }
-            given.places = BTreeSet::from([path]);
+            let item = at(&self.library, &path.replace(STRAY, ""));
+            let url = item.map(|item| item.url(&self.shelf.settings.public_url));
+            if url.as_ref() == Some(link) {
+                given.places.clear();
+            } else {
+                // A copy answers for one that was deleted, and what comes to its old place is its next version.
+                let videos = &self.videos;
+                given.places.retain(|old| !videos.contains_key(old));
+            }
+            given.places.insert(path);
         }
         for (path, contents) in &mut self.lain {
             if let Some(video) = self.videos.get(path) {
@@ -501,7 +515,10 @@ impl World {
         }
         self.upset.clear();
         self.several.clear();
-        self.withheld.clear();
+        // Of what is away nothing was decided.
+        let off = &self.off;
+        self.withheld
+            .retain(|(_, path, _)| off.contains(root_of(path)) || is_closed(path));
         self.around.clear();
         self.closed = closed;
         self.was_off = !self.off.is_empty() || !self.closed.is_empty();

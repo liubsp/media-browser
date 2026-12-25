@@ -126,7 +126,7 @@ impl Candidate {
 }
 
 /// A file that isn't explained by a known video, as far as an edit or a copy leaves it.
-struct Loose {
+pub struct Loose {
     path: PathBuf,
     size: u64,
     node: Option<Node>,
@@ -139,6 +139,10 @@ impl Loose {
             size: file.version.size,
             node: file.node,
         }
+    }
+
+    fn is_like(&self, size: u64, node: Option<Node>) -> bool {
+        size == self.size || node.is_some() && node == self.node
     }
 }
 
@@ -183,6 +187,7 @@ impl Catalogue {
         let state = &mut self.roots[root];
         (state.device, state.is_blind) = (Some(sight.folder.0), sight.is_blind);
         let seen = self.compare(root, sight);
+        self.roots[root].loose = seen.files.iter().map(Loose::new).collect();
         if self.is_disk(root, &seen) {
             self.finish_disk(root, seen, now, &mut done);
         } else {
@@ -254,12 +259,15 @@ impl Catalogue {
         self.settle_known(pairs, &mut seen, None, done);
         self.hand_over(&mut seen.lost, now, done);
         self.roots[root].waits = false;
-        // Without a folder that was the root before, or in another one, nothing is a new version of what was there.
+        // Without a folder that was the root before, or in another one, nothing is a new version of what was there. The
+        // same goes for what was seen in another folder since.
         let is_new = self.roots[root].folder.is_none();
+        let items = &self.items;
+        let unrelated = |id: &mut MediaId| is_new || items[id].stray.is_some();
+        for id in seen.lost.extract_if(.., unrelated).collect::<Vec<_>>() {
+            self.lose(id, now, done);
+        }
         if is_new {
-            for id in std::mem::take(&mut seen.lost) {
-                self.lose(id, now, done);
-            }
             self.vacate(root, done);
         }
         let former = self.at_old_places(root, &seen);
@@ -305,7 +313,7 @@ impl Catalogue {
         self.wait_for_unfinished(&mut seen);
         self.ask_about_twins(root, &seen.files, done);
         self.settle_rest(seen.lost, seen.files, stray, now, done);
-        self.switch_off(root, done);
+        self.switch_off(root, seen.began, done);
     }
 
     /// Those that were found, in their places or in new ones, and those whose place can't be read.
@@ -372,13 +380,14 @@ impl Catalogue {
                 set_available(item, false);
             }
         }
-        self.switch_off(root, &mut done);
+        self.switch_off(root, Instant::now(), &mut done);
         self.wake_waiting(root, &mut done);
         done
     }
 
-    fn switch_off(&mut self, root: usize, done: &mut Finished) {
+    fn switch_off(&mut self, root: usize, looked: Instant, done: &mut Finished) {
         let state = &mut self.roots[root];
+        state.missed = Some(looked);
         done.changed |= std::mem::replace(&mut state.available, false);
         state.off_since.get_or_insert_with(Instant::now);
         state.waits = false;
@@ -612,12 +621,12 @@ impl Catalogue {
     /// Notes the places where something hints that the old video is still somewhere, or that the new file is another
     /// known one. The hint lasts until the new file is decided, since a video that is moved again may be missed later.
     fn doubt(&mut self, root: usize, former: &[Former], files: &BTreeMap<PathBuf, File>) {
-        let loose: Vec<Loose> = files.iter().map(Loose::new).collect();
         let is_doubtful = |old: &&Former| {
             let path = &old.file.path;
             let new = Loose::new((path, &files[path]));
-            self.is_elsewhere(root, old.id, &old.file, &loose)
-                || self.is_elsewhere(root, old.id, &new, &[])
+            self.is_known_elsewhere(root, old.id, &old.file)
+                || self.is_loose_elsewhere(root, &old.file)
+                || self.is_known_elsewhere(root, old.id, &new)
         };
         let doubtful = former.iter().filter(is_doubtful);
         let doubtful: Vec<_> = doubtful.map(|old| old.file.path.clone()).collect();
@@ -674,19 +683,26 @@ impl Catalogue {
         }
     }
 
-    /// Whether anything but the video `id` may be the same file as this one, edited or copied with a time of its own.
-    fn is_elsewhere(&self, root: usize, id: MediaId, file: &Loose, loose: &[Loose]) -> bool {
-        let is_same = |size: u64, node: Option<Node>| {
-            size == file.size || node.is_some() && node == file.node
-        };
+    /// Whether a known video other than `id` may be the same file as this one of `root`, edited or copied with a time of
+    /// its own.
+    fn is_known_elsewhere(&self, root: usize, id: MediaId, file: &Loose) -> bool {
         let others = self.items.values().chain(self.ignored.values());
         let mut others = others.filter(|item| item.id != id);
         others.any(|item| {
             let node = self.node_in(root, Some(item.root_index), item.node);
-            is_same(item.version.size, node)
-        }) || loose
-            .iter()
-            .any(|other| other.path != file.path && is_same(other.size, other.node))
+            file.is_like(item.version.size, node)
+        })
+    }
+
+    /// The same of the files that no video explains, wherever they were seen last.
+    fn is_loose_elsewhere(&self, root: usize, file: &Loose) -> bool {
+        let mut roots = self.roots.iter().enumerate();
+        roots.any(|(index, state)| {
+            state.loose.iter().any(|other| {
+                let node = self.node_in(root, Some(index), other.node);
+                (index != root || other.path != file.path) && file.is_like(other.size, node)
+            })
+        })
     }
 
     /// Just like a video we know, down to the time, it is complete too.
@@ -708,13 +724,18 @@ impl Catalogue {
             if index == root {
                 continue;
             }
-            if other.available {
-                if other.looked.is_none_or(|looked| looked <= since) {
-                    ask.insert(index);
-                }
-            } else if seen.is_none() || other.off_since >= seen {
+            if !other.available && (seen.is_none() || other.off_since >= seen) {
                 // It may have gone with that disk.
                 return Elsewhere::Perhaps;
+            }
+            // A disk that was off may be back, with the video on it.
+            let looked = if other.available {
+                other.looked
+            } else {
+                other.missed
+            };
+            if looked.is_none_or(|looked| looked <= since) {
+                ask.insert(index);
             }
         }
         if ask.is_empty() {

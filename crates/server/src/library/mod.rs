@@ -635,8 +635,10 @@ fn restore(
             paths: HashMap::new(),
             looked: None,
             is_blind: false,
+            loose: Vec::new(),
             doubtful: HashSet::new(),
             off_since: None,
+            missed: None,
             waits: false,
         }
     };

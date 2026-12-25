@@ -77,7 +77,11 @@ impl Catalogue {
             .items
             .get(&id)
             .and_then(|item| self.roots[item.root_index].looked);
-        if let Some(record) = self.take(id) {
+        if let Some(mut record) = self.take(id) {
+            if record.stray.is_some() {
+                // Its place was in another folder than the root's, so nothing that comes to it there is its next version.
+                record.inside = PathBuf::new();
+            }
             done.changed = true;
             done.touched.insert(id);
             self.index(&record);

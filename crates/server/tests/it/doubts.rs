@@ -130,6 +130,55 @@ async fn a_doubt_lasts_until_the_new_file_has_settled() {
     assert_eq!(get(&server, &first).await.0, StatusCode::NOT_FOUND);
 }
 
+/// It arrives there while the new file settles, and hasn't settled itself when that is decided.
+#[tokio::test]
+async fn an_edited_video_that_just_came_to_another_root_is_a_doubt_too() {
+    let shelf = shelf();
+    let settle = Duration::from_millis(600);
+    let library = shelf.open_with(Options { settle, ..quick() }).await;
+    library.look_now().await;
+    let first = shelf.link(&library, FIRST);
+    let server = serve_library(library.clone(), None).await;
+    shelf.rename(FIRST, "on its way.mkv");
+    edit(&shelf, "on its way.mkv");
+    shelf.write(FIRST, ANOTHER);
+    library.rescan().await;
+    tokio::time::sleep(settle / 2).await;
+    shelf.rename("on its way.mkv", "More/old 01.mkv");
+    library.look_now().await;
+    assert_ne!(shelf.link(&library, FIRST), first);
+    assert_eq!(get(&server, &first).await.0, StatusCode::NOT_FOUND);
+}
+
+/// The scan of the other root is slower, so what it holds shows only after the new file was seen.
+#[tokio::test]
+async fn an_edited_video_on_a_disk_that_is_just_back_is_a_doubt_too() {
+    let shelf = shelf();
+    let slow = shelf.path("More");
+    let options = Options {
+        on_disk: Box::new(move |path: &std::path::Path| {
+            if path.starts_with(&slow) {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            Ok(())
+        }),
+        ..quick()
+    };
+    let library = shelf.open_with(options).await;
+    let first = shelf.link(&library, FIRST);
+    let server = serve_library(library.clone(), None).await;
+    shelf.rename("More", "away");
+    library.rescan().await;
+    library.rescan().await;
+    edit(&shelf, FIRST);
+    shelf.rename(FIRST, "away/old 01.mkv");
+    shelf.rename("away", "More");
+    shelf.write(FIRST, ANOTHER);
+    library.look_now().await;
+    assert_ne!(shelf.link(&library, FIRST), first);
+    assert_eq!(get(&server, &first).await.0, StatusCode::NOT_FOUND);
+}
+
 /// Whether the link's own video is still there or not.
 #[tokio::test]
 async fn a_video_put_over_another_does_not_take_its_link() {
@@ -302,4 +351,28 @@ async fn strays_go_only_with_the_folder_they_were_seen_in() {
     library.rescan().await;
     assert_eq!(stray(), None);
     assert_eq!(library.films().len(), 4);
+}
+
+/// Whether the one below the disk is still there or not when the disk is back.
+#[tokio::test]
+async fn a_file_on_the_disk_is_no_new_version_of_one_in_the_folder_below_it() {
+    for is_there in [true, false] {
+        let shelf = shelf();
+        let library = shelf.open().await;
+        shelf.rename("Media", "away");
+        shelf.add("Media/new.mkv");
+        library.rescan().await;
+        let below = shelf.link(&library, "Media/new.mkv");
+        shelf.write("away/new.mkv", ANOTHER);
+        if !is_there {
+            shelf.remove("Media/new.mkv");
+            library.rescan().await;
+        }
+        shelf.remove_folder("Media");
+        shelf.rename("away", "Media");
+        library.rescan().await;
+        assert_ne!(shelf.link(&library, "Media/new.mkv"), below, "{is_there}");
+        let server = serve_library(library.clone(), None).await;
+        assert_eq!(get(&server, &below).await.0, StatusCode::NOT_FOUND);
+    }
 }

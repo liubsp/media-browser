@@ -352,6 +352,8 @@ impl World {
             self.upset(self.videos[from].content);
         }
         self.moves(from, to);
+        self.videos.get_mut(to).unwrap().is_same_file = false;
+        self.release();
         self.videos.get_mut(to).unwrap().modified = modified;
         self.remove(from);
     }
