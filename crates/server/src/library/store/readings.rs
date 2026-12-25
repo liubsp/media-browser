@@ -3,16 +3,17 @@
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
+use std::time::SystemTime;
 
 use toasty::Db;
 
 use super::{Table, Writer, is_unusable, open, remove};
-use crate::library::catalogue::Version;
+use crate::library::catalogue::{Version, from_nanos, to_nanos};
 use crate::library::identity::Record;
 use crate::library::probe::Technical;
 use crate::link::MediaId;
 
-/// One version of a video that was read.
+/// One version of a video that was read, or couldn't be.
 #[derive(Clone, Debug, toasty::Model)]
 #[table = "readings"]
 pub struct Reading {
@@ -21,19 +22,25 @@ pub struct Reading {
     pub id: String,
     pub size: i64,
     pub modified: i64,
-    /// JSON; none for a file ffprobe can't read.
+    /// JSON; none for a file that couldn't be read yet. Where this version can't be read, it is of an earlier one.
     pub technical: Option<String>,
+    pub is_read: bool,
+    /// Since when reading it fails, or tells no duration.
+    pub failing: Option<i64>,
 }
 
 impl Reading {
-    /// `None` for a video that wasn't read yet.
+    /// `None` for a video that wasn't tried yet.
     pub fn new(record: &Record) -> Option<Self> {
         let technical = record.technical.as_deref().map(serde_json::to_string);
-        record.probed.then(|| Self {
+        let was_tried = record.probed || record.failing.is_some();
+        was_tried.then(|| Self {
             id: record.id.to_string(),
             size: record.version.size as i64,
             modified: record.version.modified,
             technical: technical.and_then(Result::ok),
+            is_read: record.probed,
+            failing: record.failing.map(to_nanos),
         })
     }
 }
@@ -56,7 +63,10 @@ impl Readings {
         let technical = technical.map(serde_json::from_str::<Technical>).transpose();
         if let Ok(technical) = technical {
             record.technical = technical.map(Arc::new);
-            record.probed = version == record.version;
+            let is_same = version == record.version;
+            record.probed = reading.is_read && is_same;
+            let failing = reading.failing.map(from_nanos);
+            record.failing = failing.map(|since| if is_same { since } else { SystemTime::now() });
         }
     }
 }
@@ -71,7 +81,7 @@ struct Videos;
 
 impl Table for Videos {
     const FILE: &str = "readings.sqlite";
-    const VERSION: i64 = 2;
+    const VERSION: i64 = 3;
     const LOSS: &str = "Until then a restart has to read some videos again";
 
     type Stored = Readings;
@@ -96,6 +106,8 @@ impl Table for Videos {
                 .size(row.size)
                 .modified(row.modified)
                 .technical(row.technical.clone())
+                .is_read(row.is_read)
+                .failing(row.failing)
                 .exec(db)
                 .await?;
         }

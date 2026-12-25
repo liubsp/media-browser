@@ -80,8 +80,10 @@ pub struct Item {
     pub added: SystemTime,
     /// Of a file that changed, what was read before, until `probed`.
     pub technical: Option<Arc<Technical>>,
-    /// Whether ffprobe has looked at this version of the file. Without technical data then, it can't read it.
+    /// Whether ffprobe has read this version of the file.
     pub probed: bool,
+    /// Since when this version can't be read, or tells no duration.
+    pub failing: Option<SystemTime>,
     /// `false` while its disk is gone.
     pub available: bool,
     pub(super) node: Option<Node>,
@@ -109,6 +111,7 @@ impl Item {
             stray,
             technical,
             probed,
+            failing,
         } = record;
         let file_name = file_name(&inside);
         // One name the recogniser stumbles over must not take the whole root out of the library.
@@ -139,6 +142,7 @@ impl Item {
             technical,
             available: true,
             probed,
+            failing,
             root_index,
             search: String::new(),
         };
@@ -164,19 +168,29 @@ impl Item {
             stray: self.stray,
             technical: self.technical.clone(),
             probed: self.probed,
+            failing: self.failing,
         }
     }
 
     /// Takes over what a video keeps wherever it lies. What was read of another version is shown until this one is
     /// read.
     pub(super) fn take_over(&mut self, video: Record) {
-        self.probed = video.probed && video.version == self.version;
+        let is_same = video.version == self.version;
+        self.probed = video.probed && is_same;
+        // Another version is tried by the schedule from its start.
+        let now = SystemTime::now();
+        self.failing = video.failing.map(|since| if is_same { since } else { now });
         self.id = video.id;
         self.link_name = video.link_name;
         self.other_links = video.other_links;
         self.added = video.added;
         self.listed = video.listed.min(self.listed);
         self.technical = video.technical;
+    }
+
+    /// Whether ffprobe ever found a video in it. Until then only its folder shows it.
+    pub fn was_readable(&self) -> bool {
+        self.technical.is_some()
     }
 
     /// Its permanent link. Every link anyone is given comes from here.

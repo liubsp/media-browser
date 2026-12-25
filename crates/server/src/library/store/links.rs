@@ -88,6 +88,7 @@ impl VideoRow {
             stray: self.stray.map(|inode| inode as u64),
             technical: None,
             probed: false,
+            failing: None,
         })
     }
 }

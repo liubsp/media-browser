@@ -48,6 +48,8 @@ pub struct Record {
     pub stray: Option<u64>,
     pub technical: Option<Arc<Technical>>,
     pub probed: bool,
+    /// Since when reading it fails, or tells no duration.
+    pub failing: Option<SystemTime>,
 }
 
 pub struct Gone {
@@ -523,12 +525,12 @@ impl Catalogue {
                 continue;
             };
             lost.retain(|lost| *lost != id);
-            let read = own.probed.then_some(own.technical);
+            let read = own.probed.then_some((own.technical, own.failing));
             item.take_over(video);
             item.other_links.push((own.id, own.link_name));
             item.other_links.extend(own.other_links);
-            if let Some(technical) = read {
-                (item.technical, item.probed) = (technical, true);
+            if let Some((technical, failing)) = read {
+                (item.technical, item.probed, item.failing) = (technical, true, failing);
             }
             done.touched.insert(copy);
             self.insert(item, done);

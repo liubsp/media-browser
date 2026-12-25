@@ -347,7 +347,16 @@ async fn rules_that_cannot_be_read_go_on_holding() {
 
 /// All that the server logs in this process.
 #[derive(Clone, Default)]
-struct Log(Arc<Mutex<Vec<u8>>>);
+pub struct Log(Arc<Mutex<Vec<u8>>>);
+
+impl Log {
+    /// All that name this.
+    pub fn lines(&self, name: &str) -> Vec<String> {
+        let said = String::from_utf8(self.0.lock().unwrap().clone()).unwrap();
+        let about = said.lines().filter(|line| line.contains(name));
+        about.map(str::to_owned).collect()
+    }
+}
 
 impl io::Write for Log {
     fn write(&mut self, said: &[u8]) -> io::Result<usize> {
@@ -368,7 +377,7 @@ impl MakeWriter<'_> for Log {
     }
 }
 
-fn log() -> &'static Log {
+pub fn log() -> &'static Log {
     static LOG: OnceLock<Log> = OnceLock::new();
     LOG.get_or_init(|| {
         let log = Log::default();
@@ -391,10 +400,7 @@ async fn a_bad_line_is_named_in_the_log_and_the_others_count() {
     for _ in 0..3 {
         library.rescan().await;
     }
-    let said = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
-    let file = shelf.path(RULES);
-    let file = file.to_str().unwrap();
-    let about: Vec<&str> = said.lines().filter(|line| line.contains(file)).collect();
+    let about = log.lines(shelf.path(RULES).to_str().unwrap());
     // Once for each.
     assert_eq!(about.len(), 2, "{about:?}");
     assert!(about[0].contains("line 2") && about[1].contains("line 3"));

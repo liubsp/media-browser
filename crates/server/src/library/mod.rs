@@ -5,6 +5,7 @@ mod catalogue;
 mod identity;
 mod ignored;
 mod probe;
+mod reading;
 mod scan;
 mod scans;
 mod store;
@@ -76,6 +77,8 @@ pub struct Options {
     pub gather: Duration,
     /// A name is looked for on PATH.
     pub ffprobe: PathBuf,
+    /// A minute of the schedule by which files are tried again that can't be read.
+    pub minute: Duration,
     /// How long ffprobe may take for one file.
     pub probe_limit: Duration,
     /// The least time between two scans because somebody opens the library.
@@ -103,6 +106,7 @@ impl Default for Options {
             settle: Duration::from_secs(10),
             gather: Duration::from_secs(1),
             ffprobe: "ffprobe".into(),
+            minute: Duration::from_secs(60),
             probe_limit: Duration::from_secs(60),
             between_visits: Duration::from_secs(60),
             between_rules: Duration::from_secs(10),
@@ -125,8 +129,9 @@ struct Inner {
     links: Writer<links::Change>,
     readings: Writer<readings::Change>,
     events: broadcast::Sender<LibraryChanged>,
-    probes: probe::Queue,
-    /// Tells the probing that there may be work.
+    /// What ffprobe is to read.
+    queue: reading::Queue,
+    /// Tells the reading that there may be work.
     work: latest::Sender<()>,
     /// Of each root.
     scans: Vec<Scans>,
@@ -170,7 +175,7 @@ impl Library {
             links,
             readings,
             events: broadcast::channel(16).0,
-            probes: probe::Queue::default(),
+            queue: reading::Queue::new(&options.ffprobe),
             work: latest::channel(()).0,
             scans: settings.roots.iter().map(|_| Scans::default()).collect(),
             disks: settings.roots.iter().map(disk).collect(),
@@ -185,9 +190,9 @@ impl Library {
             let scanner = Scanner::new(inner, options, index, root.clone());
             tasks.spawn(scans::keep_scanning(scanner, interval));
         }
-        for _ in 0..probe::AT_ONCE {
+        for _ in 0..reading::AT_ONCE {
             let work = inner.work.subscribe();
-            tasks.spawn(probe::keep_probing(
+            tasks.spawn(reading::keep_reading(
                 Arc::clone(&inner),
                 Arc::clone(&options),
                 work,
@@ -235,6 +240,8 @@ impl Library {
         let before = library.present();
         let scans = library.0.scans.iter();
         let asked: Vec<u64> = scans.map(Scans::ask).collect();
+        library.0.queue.wish();
+        library.0.work.send_replace(());
         async move {
             let mut answers = JoinSet::new();
             for (root, number) in asked.into_iter().enumerate() {
@@ -283,7 +290,8 @@ impl Library {
 
     /// The videos that are there, and their roots.
     fn present(&self) -> HashMap<MediaId, usize> {
-        let items = self.items().into_iter().filter(|item| item.available);
+        let catalogue = self.0.read();
+        let items = catalogue.items.values().filter(|item| item.available);
         items.map(|item| (item.id, item.root_index)).collect()
     }
 
@@ -300,7 +308,7 @@ impl Library {
         catalogue::series(&self.items(), Some(*id)).pop()
     }
 
-    /// Any video, extras included. An episode comes with its series' name and id, its season and its numbers. This is
+    /// Any video, extras and those that can't be read yet included. An episode comes with its series' name and id, its season and its numbers. This is
     /// one look into a table, so asking for many ids one by one is fine.
     pub fn item(&self, id: &MediaId) -> Option<Arc<Item>> {
         let catalogue = self.0.read();
@@ -312,7 +320,8 @@ impl Library {
         catalogue::recently_added(&self.items(), limit)
     }
 
-    /// `path` begins with a root's name; an empty one gives the list of roots. `None` if no video lies there.
+    /// `path` begins with a root's name; an empty one gives the list of roots. `None` if no video lies there. Files that
+    /// can't be read yet are here alone.
     pub fn folder(&self, path: &str) -> Option<Folder> {
         self.0.read().folder(path)
     }
@@ -326,9 +335,13 @@ impl Library {
         self.0.events.subscribe()
     }
 
-    /// Taken out first, so that sorting holds up nobody.
+    /// All that can be read, or could once. Taken out first, so that sorting holds up nobody.
     fn items(&self) -> Vec<Arc<Item>> {
-        self.0.read().items.values().cloned().collect()
+        let is_any = self.0.queue.is_without_ffprobe();
+        let catalogue = self.0.read();
+        let items = catalogue.items.values();
+        let shown = items.filter(|item| is_any || item.was_readable());
+        shown.cloned().collect()
     }
 }
 
@@ -449,17 +462,41 @@ impl Inner {
         self.settle(catalogue, done);
     }
 
-    /// What ffprobe read of a file, or `None` where it couldn't.
-    fn probed(&self, probed: &Item, technical: Option<Technical>) {
+    /// What ffprobe read of a file, and since when that fails or lacks something.
+    fn read_by_ffprobe(
+        &self,
+        read: &Item,
+        technical: Option<Technical>,
+        failing: Option<SystemTime>,
+    ) {
         let mut catalogue = self.write();
-        let item = catalogue.items.get_mut(&probed.id);
+        let item = catalogue.items.get_mut(&read.id);
         // Another version of the file is read again.
-        let Some(item) = item.filter(|item| item.version == probed.version) else {
+        let Some(item) = item.filter(|item| item.version == read.version) else {
             return;
         };
+        let is_known = item.failing == failing
+            && technical
+                .as_ref()
+                .is_none_or(|new| item.technical.as_deref() == Some(new));
+        if is_known && (item.probed || technical.is_none()) {
+            return;
+        }
         let item = Arc::make_mut(item);
-        item.technical = technical.map(Arc::new);
-        item.probed = true;
+        // One that couldn't be read is new from now on.
+        let is_first = technical.is_some() && !item.was_readable() && item.failing.is_some();
+        if is_first {
+            item.added = SystemTime::now();
+            self.links.write(links::Change {
+                put: vec![VideoRow::new(&item.record(), None)],
+                ..links::Change::default()
+            });
+        }
+        item.failing = failing;
+        if let Some(technical) = technical {
+            item.technical = Some(Arc::new(technical));
+            item.probed = true;
+        }
         self.readings.write(readings::Change {
             put: Reading::new(&item.record()).into_iter().collect(),
             ..readings::Change::default()
@@ -506,7 +543,7 @@ impl Inner {
             );
         }
         self.settle(catalogue, done);
-        self.probes.scanned(root);
+        self.queue.scanned(root);
         self.work.send_replace(());
     }
 

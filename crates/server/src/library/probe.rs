@@ -1,28 +1,19 @@
 //! Technical data of a video, read by ffprobe.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::fs::File;
-use std::io::{self, ErrorKind, Read};
+use std::io::{self, Read};
 use std::path::Path;
 use std::process::{ExitStatus, Stdio};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use tokio::process::Command;
-use tokio::sync::watch;
 use tokio::time::timeout;
 
-use super::catalogue::{Item, Version};
-use super::{Inner, Options, scan};
+use super::catalogue::Item;
+use super::{Options, scan};
 use crate::disk::Disk;
-use crate::link::MediaId;
-
-/// How many videos are read at once.
-pub const AT_ONCE: usize = 2;
-
-/// How often a video is tried that ffprobe didn't finish reading, once after each scan.
-const TRIES: u32 = 3;
 
 /// How long a disk may take to hand over a file's first byte, which includes spinning up.
 const DISK_LIMIT: Duration = Duration::from_secs(30);
@@ -62,61 +53,10 @@ pub struct Track {
     pub channels: Option<u32>,
 }
 
-/// Which videos the probing leaves alone for now, and why.
-#[derive(Default)]
-pub struct Queue(Mutex<Held>);
-
-#[derive(Default)]
-struct Held {
-    running: HashSet<MediaId>,
-    /// These versions couldn't be opened, or changed meanwhile. The next scan clears this.
-    skipped: HashMap<MediaId, Version>,
-    /// How often ffprobe didn't finish reading these versions.
-    unfinished: HashMap<MediaId, (Version, u32)>,
-    /// Roots whose disk stopped answering. The next scan clears this too.
-    paused: HashSet<usize>,
-    /// What was logged already, by root.
-    reported: HashSet<(usize, ErrorKind)>,
-    no_ffprobe: bool,
-}
-
-impl Queue {
-    /// Every finished scan gives the files held back another chance.
-    pub fn scanned(&self, root: usize) {
-        let mut held = self.held();
-        held.skipped.clear();
-        held.paused.remove(&root);
-    }
-
-    fn held(&self) -> MutexGuard<'_, Held> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    /// The newest video that wasn't read yet. It counts as running from here.
-    fn next(&self, inner: &Inner) -> Option<Arc<Item>> {
-        let mut held = self.held();
-        let next = {
-            let catalogue = inner.read();
-            let waiting = catalogue.items.values().filter(|item| {
-                !item.probed
-                    && item.available
-                    && !held.paused.contains(&item.root_index)
-                    && !held.running.contains(&item.id)
-                    && held.skipped.get(&item.id) != Some(&item.version)
-            });
-            waiting.max_by_key(|item| (item.added, item.id)).cloned()
-        }?;
-        held.running.insert(next.id);
-        Some(next)
-    }
-}
-
-enum Outcome {
+pub enum Outcome {
     Read(Technical),
-    /// The file is at fault: it isn't tried again until it changes.
+    /// ffprobe finds no video in it, takes too long, or was killed: by what is in the file now, or for no fault of it.
     Unreadable(String),
-    /// ffprobe took too long or was killed, which may be the disk's or the machine's fault.
-    Unfinished(String),
     /// The file couldn't be opened, or is another by now.
     NotNow(io::Error),
     /// The disk is at fault.
@@ -124,78 +64,7 @@ enum Outcome {
     NoFfprobe(io::Error),
 }
 
-/// Reads one video after the other. `work` tells when there may be more of them.
-pub async fn keep_probing(inner: Arc<Inner>, options: Arc<Options>, mut work: watch::Receiver<()>) {
-    loop {
-        work.borrow_and_update();
-        while let Some(item) = inner.probes.next(&inner) {
-            let outcome = probe(&options, &inner.disks[item.root_index], &item).await;
-            settle(&inner, &item, outcome);
-        }
-        if work.changed().await.is_err() {
-            return;
-        }
-    }
-}
-
-fn settle(inner: &Inner, item: &Item, outcome: Outcome) {
-    match outcome {
-        Outcome::Read(technical) => inner.probed(item, Some(technical)),
-        Outcome::Unreadable(reason) => {
-            tracing::warn!("ffprobe can't read {}: {reason}", item.path.display());
-            inner.probed(item, None);
-        }
-        Outcome::Unfinished(reason) => {
-            let is_last = {
-                let mut held = inner.probes.held();
-                let tries = held.unfinished.entry(item.id).or_insert((item.version, 0));
-                if tries.0 != item.version {
-                    *tries = (item.version, 0);
-                }
-                tries.1 += 1;
-                let is_last = tries.1 >= TRIES;
-                if is_last {
-                    held.unfinished.remove(&item.id);
-                } else {
-                    held.skipped.insert(item.id, item.version);
-                }
-                is_last
-            };
-            if is_last {
-                let path = item.path.display();
-                tracing::warn!("ffprobe didn't finish reading {path} in {TRIES} tries: {reason}");
-                inner.probed(item, None);
-            }
-        }
-        Outcome::NotNow(error) => {
-            let mut held = inner.probes.held();
-            held.skipped.insert(item.id, item.version);
-            // One that vanished or changed is the next scan's business.
-            let expected = matches!(error.kind(), ErrorKind::NotFound | ErrorKind::Other);
-            if !expected && held.reported.insert((item.root_index, error.kind())) {
-                let path = item.path.display();
-                tracing::warn!("cannot open {path}, and maybe others: {error}");
-            }
-        }
-        Outcome::NoAnswer => {
-            tracing::warn!("the root {:?} doesn't answer", item.root);
-            inner.probes.held().paused.insert(item.root_index);
-        }
-        Outcome::NoFfprobe(error) => {
-            let mut held = inner.probes.held();
-            held.paused.insert(item.root_index);
-            if !std::mem::replace(&mut held.no_ffprobe, true) {
-                tracing::error!(
-                    "cannot run ffprobe, so videos show no duration, resolution or languages: {error}. \
-                     Install ffmpeg, which brings it, where the server's PATH finds it"
-                );
-            }
-        }
-    }
-    inner.probes.held().running.remove(&item.id);
-}
-
-async fn probe(options: &Options, disk: &Disk, item: &Item) -> Outcome {
+pub async fn probe(options: &Options, disk: &Disk, item: &Item) -> Outcome {
     if let Some(outcome) = trouble(disk, item).await {
         return outcome;
     }
@@ -204,8 +73,8 @@ async fn probe(options: &Options, disk: &Disk, item: &Item) -> Outcome {
         Ok(Ok(technical)) => return Outcome::Read(technical),
         Ok(Err(Failure::NotStarted(error))) => return Outcome::NoFfprobe(error),
         Ok(Err(Failure::Failed(reason))) => Outcome::Unreadable(reason),
-        Ok(Err(Failure::Killed(status))) => Outcome::Unfinished(status.to_string()),
-        Err(_) => Outcome::Unfinished(format!("no result within {:?}", options.probe_limit)),
+        Ok(Err(Failure::Killed(status))) => Outcome::Unreadable(status.to_string()),
+        Err(_) => Outcome::Unreadable(format!("no result within {:?}", options.probe_limit)),
     };
     // It may be the disk that failed, and then this video is fine.
     trouble(disk, item).await.unwrap_or(failed)
@@ -239,7 +108,8 @@ enum Failure {
 async fn read(ffprobe: &Path, file: &Path) -> Result<Technical, Failure> {
     let whole = ["-show_format", "-show_streams"];
     let output: Output = run(ffprobe, &whole, file).await?;
-    let (mut technical, is_pq) = technical(output);
+    let (mut technical, is_pq) =
+        technical(output).ok_or_else(|| Failure::Failed("there is no video in it".to_owned()))?;
     if is_pq && technical.hdr == Some(Hdr::Hdr10) {
         // HDR10+ shows only in the pictures.
         let first_picture = [
@@ -363,8 +233,8 @@ fn has(data: &[SideData], kind: &str) -> bool {
     data.iter().any(|data| data.side_data_type.contains(kind))
 }
 
-/// The technical data, and whether the picture uses the brightness scale of HDR10.
-fn technical(output: Output) -> (Technical, bool) {
+/// The technical data, and whether the picture uses the brightness scale of HDR10. `None` without a video.
+fn technical(output: Output) -> Option<(Technical, bool)> {
     let mut found = Technical {
         duration: output
             .format
@@ -374,12 +244,14 @@ fn technical(output: Output) -> (Technical, bool) {
         ..Technical::default()
     };
     let mut is_pq = false;
+    let mut has_video = false;
     for stream in output.streams {
         match stream.codec_type.as_deref() {
             Some("video") if stream.disposition.get("attached_pic") == Some(&1) => {
                 found.has_cover = true;
             }
-            Some("video") if found.video_codec.is_none() => {
+            Some("video") if !has_video => {
+                has_video = true;
                 let transfer = stream.color_transfer.as_deref();
                 is_pq = transfer == Some("smpte2084");
                 found.hdr = if has(&stream.side_data_list, "DOVI") {
@@ -399,7 +271,7 @@ fn technical(output: Output) -> (Technical, bool) {
             _ => {}
         }
     }
-    (found, is_pq)
+    has_video.then_some((found, is_pq))
 }
 
 /// Of a fraction such as `24000/1001`. ffprobe writes `0/0` for what it can't tell.

@@ -319,6 +319,7 @@ impl Scanner {
             stray: None,
             technical: None,
             probed: false,
+            failing: None,
         };
         File {
             version,
