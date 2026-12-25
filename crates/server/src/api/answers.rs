@@ -175,6 +175,7 @@ impl Api {
             badges: series_badges(series),
             art: art(self.metadata.art_of_series(series)),
             available: series.available,
+            deletable: false,
             seasons: seasons.collect(),
         }
     }
@@ -196,6 +197,7 @@ impl Api {
             size_bytes: item.version.size,
             available: item.available,
             readable: self.library.can_play(item),
+            deletable: false,
             duration_seconds: duration(item),
             badges: badges(technical),
             width: technical.and_then(|t| t.width),

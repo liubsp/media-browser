@@ -230,13 +230,14 @@ async fn refresh(State(api): State<Api>) -> Result<Json<Refreshed>, StatusCode> 
 }
 
 /// TMDB's terms of use ask for these words and a link.
-async fn about() -> Json<About> {
+async fn about(State(api): State<Api>) -> Json<About> {
+    let tmdb = api.metadata.has_provider().then(|| Source {
+        name: "TMDB".to_owned(),
+        url: "https://www.themoviedb.org".to_owned(),
+        notice: "This product uses the TMDB API but is not endorsed or certified by TMDB."
+            .to_owned(),
+    });
     Json(About {
-        sources: vec![Source {
-            name: "TMDB".to_owned(),
-            url: "https://www.themoviedb.org".to_owned(),
-            notice: "This product uses the TMDB API but is not endorsed or certified by TMDB."
-                .to_owned(),
-        }],
+        sources: tmdb.into_iter().collect(),
     })
 }

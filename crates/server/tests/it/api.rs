@@ -288,16 +288,3 @@ async fn opening_a_page_asks_for_a_look_at_the_disks() {
         site.library.rescan().await;
     }
 }
-
-#[tokio::test]
-async fn the_settings_page_learns_what_tmdb_asks_to_be_told() {
-    let shelf = Shelf::new(&["Media"]);
-    let site = Site::plain(&shelf).await;
-    let about: About = site.json("/api/about").await;
-    assert!(
-        about
-            .sources
-            .iter()
-            .any(|source| source.notice.contains("TMDB API"))
-    );
-}

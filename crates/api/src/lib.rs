@@ -13,6 +13,8 @@
 //! | `GET /api/art/{id}/{poster or wide}?w=&v=` | a JPEG at least as wide as asked, as far as there is one, see [`Picture`] |
 //! | `POST /api/refresh` | [`Refreshed`], once the disks were looked at |
 //! | `GET /api/about` | [`About`] |
+//! | `GET /api/removals?item=` or `?series=` and perhaps `&season=` | [`Removal`]; 404 when nothing is there, 403 when it can't be deleted now |
+//! | `DELETE /api/removals/{token}?…` with the same query | [`Removed`]; 409, and nothing deleted, when the token no longer fits the files |
 //!
 //! An `id` is that of a video or a series. Pages about a video go by its present kind: a video may turn out to be a film,
 //! and an episode a film, while its id and its link stay.
@@ -94,6 +96,8 @@ pub struct File {
     pub available: bool,
     /// `false` for a file that never could be read so far, such as an unfinished download.
     pub readable: bool,
+    /// Whether its disk lets the server delete it.
+    pub deletable: bool,
     pub duration_seconds: Option<u64>,
     pub badges: Vec<String>,
     pub width: Option<u32>,
@@ -170,6 +174,8 @@ pub struct Series {
     pub badges: Vec<String>,
     pub art: Art,
     pub available: bool,
+    /// Whether its disks let the server delete it.
+    pub deletable: bool,
     /// Those with an episode that is there.
     pub seasons: Vec<Season>,
 }
@@ -241,9 +247,33 @@ pub struct Refreshed {
     pub silent: Vec<String>,
 }
 
+/// What would be deleted, for the question before it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Removal {
+    /// Of the film, episode, video or series.
+    pub title: String,
+    pub videos: usize,
+    /// With the subtitles and whatever else goes along.
+    pub files: usize,
+    pub bytes: u64,
+    /// Whether files of other kinds stay, and their folder with them.
+    pub others_stay: bool,
+    /// Stands for exactly these files with their sizes and times. Good for one deletion.
+    pub token: String,
+}
+
+/// What came of a deletion.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Removed {
+    /// How many files are gone.
+    pub deleted: usize,
+    /// The names of the files the disk refused to delete, without their folders.
+    pub refused: Vec<String>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct About {
-    /// Whose data the pages show, which they have to say somewhere.
+    /// Whose data the pages show, which they have to say somewhere. Empty while the server asks nobody.
     pub sources: Vec<Source>,
 }
 

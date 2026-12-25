@@ -382,6 +382,17 @@ async fn a_file_that_cannot_be_read_yet_is_only_in_its_folder_until_it_can() {
 }
 
 #[tokio::test]
+async fn tmdb_is_named_as_a_source_only_with_a_key() {
+    let mut shelf = Shelf::new(&["Media"]);
+    let site = Site::plain(&shelf).await;
+    let about: About = site.json("/api/about").await;
+    assert!(about.sources.is_empty());
+    let site = Site::with_tmdb(&mut shelf, &Tmdb::new().await).await;
+    let about: About = site.json("/api/about").await;
+    assert!(about.sources[0].notice.contains("TMDB API"));
+}
+
+#[tokio::test]
 async fn a_key_that_is_refused_is_told_without_the_key_and_every_page_works() {
     let log = log();
     let mut shelf = Shelf::new(&["Media"]);

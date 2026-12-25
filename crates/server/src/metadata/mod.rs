@@ -139,6 +139,11 @@ impl Metadata {
         }
     }
 
+    /// Whether pages may show what came from TMDB.
+    pub fn has_provider(&self) -> bool {
+        self.0.has_provider
+    }
+
     async fn keep_fitting(self, lookups: Lookups<Store, Tmdb, SystemClock>) {
         let mut events = self.0.library.events();
         loop {
