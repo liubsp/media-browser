@@ -203,8 +203,9 @@ pub(crate) fn read(title: &str, kind: Kind, season: Option<u16>) -> Option<Name>
         Some(year) => format!(" {year} "),
         None => " ".to_owned(),
     });
+    let unbracketed = title.replace(['[', ']', '(', ')', '{', '}'], " ");
     let bare = if words(&outside).is_empty() {
-        title.replace(['[', ']', '(', ')', '{', '}'], " ")
+        unbracketed.clone()
     } else {
         parts.extend(
             BRACKETS
@@ -242,6 +243,13 @@ pub(crate) fn read(title: &str, kind: Kind, season: Option<u16>) -> Option<Name>
         readings.push(Reading {
             year: readings[0].year,
             ..Reading::new(before, 6)
+        });
+    }
+    // `(500) Days of Summer`: what stands in brackets may belong to the title.
+    for (text, year, _) in by_year(&before_tags(&unbracketed)) {
+        readings.push(Reading {
+            year,
+            ..Reading::new(&text, 4)
         });
     }
     let whole = readings.first().map(|reading| reading.text.clone())?;

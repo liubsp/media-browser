@@ -268,3 +268,26 @@ proptest! {
         }
     }
 }
+
+#[tokio::test]
+async fn brackets_may_be_part_of_a_title() {
+    for (name, title) in [
+        ("(500) Nights of Harbour", "(500) Nights of Harbour"),
+        (
+            "(500).Nights.of.Harbour.(2009).1080p",
+            "(500) Nights of Harbour",
+        ),
+        ("[REC]²", "[REC]²"),
+    ] {
+        let clues = Clues {
+            year: Some(2009),
+            running_time: minutes(95),
+            ..clues(&[name])
+        };
+        assert_eq!(
+            found([film(title, 2009, 95)], &clues).await,
+            is(title, 2009),
+            "{name}"
+        );
+    }
+}
