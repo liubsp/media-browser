@@ -22,5 +22,5 @@ unicode-normalization = "0.1"
 [dev-dependencies]
 proptest = "1.9"
 ron = "0.12"
-tokio = { version = "1.55", features = ["net", "rt-multi-thread"] }
+tokio = { version = "1.55", features = ["net", "rt-multi-thread", "test-util"] }
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }

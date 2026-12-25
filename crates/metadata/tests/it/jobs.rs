@@ -1,8 +1,8 @@
 //! Lookups as jobs: nothing is given up, and a provider in trouble is left alone.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::Duration;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime};
 
 use media_browser_metadata::*;
 use serde_json::json;
@@ -128,34 +128,6 @@ async fn a_week_without_network_ends_in_success() {
     library.stub.now(harbours);
     library.clock.advance(6 * HOUR + MINUTE).await;
     assert_eq!(library.jobs.found(), [(id, "Harbour 7".to_owned())]);
-    assert!(library.jobs.waiting().is_empty());
-}
-
-#[tokio::test]
-async fn an_outage_costs_one_request_per_delay_however_many_jobs_wait() {
-    let library = Library::new(|_| Some(Reply::failure(500))).await;
-    for n in 2..2002 {
-        library
-            .jobs
-            .add(find_film(&format!("Harbour {n}")), library.clock.now());
-    }
-    library.lookups.wake();
-    let requests = library.requests_within(DAY).await;
-    // Those already under way when the outage shows, then single ones at growing distances.
-    let later: Vec<_> = requests.iter().copied().filter(|at| *at > MINUTE).collect();
-    assert!(requests.len() - later.len() <= 4, "{requests:?}");
-    assert!(later.len() <= 14, "{later:?}");
-    assert!(
-        gaps(&later)
-            .windows(2)
-            .all(|gaps| gaps[1] + MINUTE >= gaps[0]),
-        "{later:?}"
-    );
-    assert_eq!(library.jobs.waiting().len(), 2000);
-
-    library.stub.now(harbours);
-    library.clock.advance(7 * HOUR).await;
-    assert_eq!(library.jobs.found().len(), 2000);
     assert!(library.jobs.waiting().is_empty());
 }
 
@@ -415,39 +387,95 @@ async fn without_a_key_nothing_is_asked_and_with_one_all_waiting_jobs_run() {
     assert_eq!(jobs.found().len(), 10);
 }
 
-/// Takes its time, counts how many requests run at once, and breaks on one film.
-#[derive(Clone, Default)]
-struct Slow {
+/// Holds the films `Harbour 2`, `Harbour 3` and so on in memory, so that time can be paused. It takes a moment for each
+/// answer and breaks on the film `Broken`.
+#[derive(Clone)]
+struct Memory {
+    clock: SimClock,
+    /// Every request is answered with it.
+    failure: Arc<Mutex<Option<ProviderError>>>,
+    /// When it was asked.
+    asked: Arc<Mutex<Vec<SystemTime>>>,
     now: Arc<AtomicUsize>,
     most: Arc<AtomicUsize>,
 }
 
-impl Provider for Slow {
-    async fn search(&self, query: &Query) -> Result<Vec<Candidate>, ProviderError> {
-        self.most.fetch_max(
-            self.now.fetch_add(1, Ordering::SeqCst) + 1,
-            Ordering::SeqCst,
-        );
+impl Memory {
+    fn new(clock: &SimClock, failure: Option<ProviderError>) -> Self {
+        Self {
+            clock: clock.clone(),
+            failure: Arc::new(Mutex::new(failure)),
+            asked: Arc::default(),
+            now: Arc::default(),
+            most: Arc::default(),
+        }
+    }
+
+    async fn answer<T>(&self, answer: T) -> Result<T, ProviderError> {
+        self.asked.lock().unwrap().push(self.clock.now());
+        let running = self.now.fetch_add(1, Ordering::SeqCst) + 1;
+        self.most.fetch_max(running, Ordering::SeqCst);
         tokio::time::sleep(Duration::from_millis(2)).await;
         self.now.fetch_sub(1, Ordering::SeqCst);
-        assert!(!query.title.contains("13"), "a fault in the program");
-        Ok(Vec::new())
+        match self.failure.lock().unwrap().clone() {
+            Some(error) => Err(error),
+            None => Ok(answer),
+        }
+    }
+
+    fn works_again(&self) {
+        *self.failure.lock().unwrap() = None;
+    }
+
+    fn take_asked(&self) -> Vec<SystemTime> {
+        std::mem::take(&mut self.asked.lock().unwrap())
+    }
+}
+
+fn harbour(id: u64) -> Film {
+    let page = json!({
+        "id": id, "imdb_id": null, "title": format!("Harbour {id}"), "original_title": format!("Harbour {id}"),
+        "other_titles": [], "year": null, "running_time": null, "overview": null, "genres": [], "countries": [],
+        "poster": null, "wide": null, "votes": 0,
+    });
+    serde_json::from_value(page).unwrap()
+}
+
+impl Provider for Memory {
+    async fn search(&self, query: &Query) -> Result<Vec<Candidate>, ProviderError> {
+        let id = query.title.strip_prefix("Harbour ");
+        let film = id.and_then(|id| id.parse().ok()).map(harbour);
+        let found = film.map(|film| Candidate {
+            id: EntryId::Film(film.id),
+            title: film.title,
+            original_title: film.original_title,
+            other_titles: Vec::new(),
+            year: None,
+            last_year: None,
+            running_time: None,
+            seasons: None,
+            countries: Vec::new(),
+            votes: 0,
+        });
+        let found = self.answer(found.into_iter().collect()).await?;
+        assert!(query.title != "Broken", "a fault in the program");
+        Ok(found)
     }
 
     async fn by_imdb(&self, _: &str) -> Result<Option<EntryId>, ProviderError> {
-        Ok(None)
+        self.answer(None).await
     }
 
-    async fn film(&self, _: u64) -> Result<Option<Film>, ProviderError> {
-        Ok(None)
+    async fn film(&self, id: u64) -> Result<Option<Film>, ProviderError> {
+        self.answer(Some(harbour(id))).await
     }
 
     async fn series(&self, _: u64) -> Result<Option<Series>, ProviderError> {
-        Ok(None)
+        self.answer(None).await
     }
 
     async fn seasons(&self, _: u64, _: &[u16]) -> Result<Vec<Season>, ProviderError> {
-        Ok(Vec::new())
+        self.answer(Vec::new()).await
     }
 
     async fn picture(
@@ -455,29 +483,145 @@ impl Provider for Slow {
         _: &PictureId,
         _: PictureUse,
     ) -> Result<Option<Vec<u8>>, ProviderError> {
-        Ok(None)
+        self.answer(None).await
     }
 }
 
-#[tokio::test]
-async fn at_most_four_requests_run_at_once_and_a_fault_in_one_job_spares_the_others() {
-    let (clock, jobs, slow) = (SimClock::new(), Jobs::default(), Slow::default());
-    for n in 2..42 {
-        jobs.add(find_film(&format!("Harbour {n}")), clock.now());
+fn failure(retry_after: Option<Duration>) -> Option<ProviderError> {
+    Some(ProviderError {
+        kind: ErrorKind::Unavailable,
+        reason: "the network is down".to_owned(),
+        retry_after,
+    })
+}
+
+/// Lookups of the films `Harbour 2` to `Harbour` with this number.
+fn run_in_memory(provider: &Memory, last: u32) -> (Lookups<Jobs, Memory, SimClock>, Jobs) {
+    let jobs = Jobs::default();
+    for n in 2..=last {
+        jobs.add(find_film(&format!("Harbour {n}")), provider.clock.now());
     }
-    let lookups = Lookups::new(jobs.clone(), Some(slow.clone()), clock.clone());
-    tokio::spawn(async move { lookups.run().await });
-    clock.advance(Duration::from_secs(30)).await;
-    assert_eq!(slow.most.load(Ordering::SeqCst), 4);
-    let outcomes = jobs.take_outcomes();
-    let not_found = outcomes
-        .iter()
-        .filter(|(_, outcome)| *outcome == Outcome::NotFound)
-        .count();
-    assert_eq!((outcomes.len(), not_found), (40, 39));
-    assert_eq!(
-        jobs.waiting().len(),
-        40,
-        "the broken one is tried again as well"
+    let lookups = Lookups::new(jobs.clone(), Some(provider.clone()), provider.clock.clone());
+    tokio::spawn({
+        let lookups = lookups.clone();
+        async move { lookups.run().await }
+    });
+    (lookups, jobs)
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_outage_costs_one_request_per_delay_however_many_jobs_wait() {
+    let clock = SimClock::new();
+    let provider = Memory::new(&clock, failure(None));
+    let (_lookups, jobs) = run_in_memory(&provider, 1001);
+    let start = clock.now();
+    clock.advance(DAY).await;
+    // Those already under way when the outage shows, then single ones at growing distances.
+    let asked = provider.take_asked();
+    let asked = asked.iter().map(|at| at.duration_since(start).unwrap());
+    let (first, later): (Vec<_>, Vec<_>) = asked.partition(|at| *at < MINUTE);
+    assert!(first.len() <= 4, "{first:?}");
+    assert!(later.len() <= 14, "{later:?}");
+    assert!(
+        gaps(&later)
+            .windows(2)
+            .all(|gaps| gaps[1] + MINUTE >= gaps[0]),
+        "{later:?}"
     );
+    assert_eq!(jobs.waiting().len(), 1000);
+
+    provider.works_again();
+    clock.advance(7 * HOUR).await;
+    assert_eq!(jobs.found().len(), 1000);
+    assert!(jobs.waiting().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn at_most_four_requests_run_at_once_and_a_fault_in_one_job_spares_the_others() {
+    let clock = SimClock::new();
+    let provider = Memory::new(&clock, None);
+    let (lookups, jobs) = run_in_memory(&provider, 40);
+    let broken = jobs.add(find_film("Broken"), clock.now());
+    lookups.wake();
+    clock.advance(Duration::from_secs(30)).await;
+    assert_eq!(provider.most.load(Ordering::SeqCst), 4);
+    assert_eq!(jobs.found().len(), 39);
+    let waiting: Vec<_> = jobs.waiting().iter().map(|job| job.id).collect();
+    assert_eq!(waiting, [broken], "the broken one is tried again");
+}
+
+#[tokio::test(start_paused = true)]
+async fn requests_keep_the_distance_the_provider_asks_for() {
+    let clock = SimClock::new();
+    let provider = Memory::new(&clock, None);
+    let (_lookups, jobs) = run_in_memory(&provider, 40);
+    clock.advance(MINUTE).await;
+    assert_eq!(jobs.found().len(), 39);
+    let asked = provider.take_asked();
+    let second = |at: &SystemTime| at.duration_since(asked[0]).unwrap().as_secs();
+    let busiest = asked.chunk_by(|one, next| second(one) == second(next));
+    let busiest = busiest.map(<[_]>::len).max().unwrap();
+    assert!(busiest < 40, "{busiest} requests in one second");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_pause_of_a_year_is_cut_to_a_day() {
+    let clock = SimClock::new();
+    let provider = Memory::new(&clock, failure(Some(365 * DAY)));
+    let (_lookups, jobs) = run_in_memory(&provider, 3);
+    clock.advance(MINUTE).await;
+    provider.works_again();
+    provider.take_asked();
+    clock.advance(23 * HOUR).await;
+    assert_eq!(provider.take_asked(), [], "a day is granted");
+    clock.advance(2 * HOUR).await;
+    assert_eq!(jobs.found().len(), 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_clock_set_back_does_not_stop_the_lookups() {
+    let years = 5 * 365 * DAY;
+    let clock = SimClock::new();
+    let provider = Memory::new(&clock, failure(None));
+    // Tried and failing while the clock was years ahead, as with a wrong date no secure connection works.
+    let (lookups, jobs) = run_in_memory(&provider, 5);
+    clock.advance(2 * DAY).await;
+    provider.works_again();
+    clock.set_back(years);
+    clock.advance(2 * HOUR).await;
+    assert_eq!(jobs.found().len(), 4, "tried again soon");
+
+    let new = jobs.add(find_film("Harbour 9"), clock.now());
+    lookups.wake();
+    clock.advance(MINUTE).await;
+    assert_eq!(jobs.found().last(), Some(&(new, "Harbour 9".to_owned())));
+}
+
+#[tokio::test(start_paused = true)]
+async fn jobs_noted_for_years_ahead_run_after_a_restart() {
+    let clock = SimClock::new();
+    let jobs = Jobs::default();
+    jobs.add(find_film("Harbour 2"), clock.now() + 5 * 365 * DAY);
+    let provider = Memory::new(&clock, None);
+    let lookups = Lookups::new(jobs.clone(), Some(provider), clock.clone());
+    tokio::spawn(async move { lookups.run().await });
+    clock.advance(MINUTE).await;
+    assert_eq!(jobs.found().len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_outcome_that_can_never_be_kept_holds_up_no_other() {
+    let clock = SimClock::new();
+    let provider = Memory::new(&clock, None);
+    let (_lookups, jobs) = run_in_memory(&provider, 401);
+    jobs.refuse_always(200);
+    clock.advance(5 * MINUTE).await;
+    assert_eq!(jobs.found().len(), 399);
+    provider.take_asked();
+    // Its answers are kept for half a day, so only later it costs requests.
+    clock.advance(DAY).await;
+    provider.take_asked();
+    clock.advance(7 * DAY).await;
+    let asked = provider.take_asked().len();
+    assert!(asked <= 7 * 2 * 2, "asked {asked} times in a week");
 }

@@ -13,6 +13,8 @@ struct Now {
     until: SystemTime,
     /// Whether the lookups wait for something after `until`.
     is_idle: bool,
+    /// By how much the clock was set back so far.
+    set_back: Duration,
 }
 
 /// Time that jumps to whatever is waited for, up to where the test lets it.
@@ -26,7 +28,18 @@ impl SimClock {
             time,
             until: time,
             is_idle: false,
+            set_back: Duration::ZERO,
         })))
+    }
+
+    /// Corrects a clock that is ahead. Who sleeps goes on for as long as before.
+    pub fn set_back(&self, by: Duration) {
+        self.0.send_modify(|now| {
+            now.time -= by;
+            now.until = now.time;
+            now.set_back += by;
+            now.is_idle = false;
+        });
     }
 
     /// Lets time run, until everything that falls within it is done.
@@ -42,7 +55,8 @@ impl SimClock {
                 .await
                 .map(|_| ())
         };
-        tokio::time::timeout(Duration::from_secs(20), idle)
+        // Only for a fault that would keep the test waiting for ever.
+        tokio::time::timeout(Duration::from_secs(300), idle)
             .await
             .expect("the lookups come to rest")
             .unwrap();
@@ -65,7 +79,9 @@ impl Clock for SimClock {
     async fn sleep_until(&self, time: SystemTime) {
         let mut changes = self.0.subscribe();
         let _waiting = Waiting(self);
+        let set_back = self.0.borrow().set_back;
         loop {
+            let time = time - (self.0.borrow().set_back - set_back);
             let is_over = {
                 let now = self.0.borrow();
                 // The short pauses between requests are no reason to stop in the middle of a job.
@@ -81,7 +97,7 @@ impl Clock for SimClock {
                 now.time = now.time.max(now.until);
                 now.is_idle = true;
             });
-            changes.wait_for(|now| now.until > until).await.unwrap();
+            changes.wait_for(|now| now.until != until).await.unwrap();
         }
     }
 
@@ -97,6 +113,8 @@ struct Kept {
     outcomes: Vec<(JobId, Outcome)>,
     /// How many outcomes can't be kept from now on.
     refusals: usize,
+    /// The job whose outcome can never be kept.
+    unkept: Option<JobId>,
 }
 
 /// Keeps the jobs, each written and read back as a database would, and what became of them.
@@ -125,6 +143,11 @@ impl Jobs {
         self.0.lock().unwrap().refusals = outcomes;
     }
 
+    /// Never keeps an outcome of this job.
+    pub fn refuse_always(&self, id: JobId) {
+        self.0.lock().unwrap().unkept = Some(id);
+    }
+
     /// What was found so far, by job.
     pub fn found(&self) -> Vec<(JobId, String)> {
         let kept = self.0.lock().unwrap();
@@ -150,13 +173,16 @@ impl JobStore for Jobs {
         &self,
         source: Source,
         now: SystemTime,
-        running: &[JobId],
+        beyond: SystemTime,
+        except: &[JobId],
         limit: usize,
     ) -> Result<Vec<Job>, String> {
         let kept = self.0.lock().unwrap();
         let mut due: Vec<&Job> = kept.jobs.values().collect();
         due.retain(|job| {
-            job.work.source() == source && job.due <= now && !running.contains(&job.id)
+            job.work.source() == source
+                && (job.due <= now || job.due > beyond)
+                && !except.contains(&job.id)
         });
         due.sort_by_key(|job| {
             let is_retry = job.failures + job.misses > 0;
@@ -172,14 +198,24 @@ impl JobStore for Jobs {
         Ok(due.into_iter().take(limit).cloned().collect())
     }
 
-    async fn next_due(&self, source: Source) -> Result<Option<SystemTime>, String> {
+    async fn next_due(
+        &self,
+        source: Source,
+        except: &[JobId],
+    ) -> Result<Option<SystemTime>, String> {
         let kept = self.0.lock().unwrap();
-        let of_source = kept.jobs.values().filter(|job| job.work.source() == source);
+        let of_source = kept
+            .jobs
+            .values()
+            .filter(|job| job.work.source() == source && !except.contains(&job.id));
         Ok(of_source.map(|job| job.due).min())
     }
 
     async fn settle(&self, id: JobId, settled: Settled) -> Result<(), String> {
         let mut kept = self.0.lock().unwrap();
+        if kept.unkept == Some(id) {
+            return Err("a constraint failed".to_owned());
+        }
         if kept.refusals > 0 {
             kept.refusals -= 1;
             return Err("the disk is full".to_owned());

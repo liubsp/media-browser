@@ -34,6 +34,8 @@ const NO_MATCH: Delays = Delays {
     first: DAY,
     longest: Duration::from_secs(30 * 24 * 60 * 60),
 };
+/// No job is put off for longer.
+const LONGEST_DELAY: Duration = NO_MATCH.longest;
 const KEY_REFUSED: Duration = Duration::from_secs(6 * 60 * 60);
 /// The longest pause a provider can ask for; a faulty header must not end the lookups.
 const LONGEST_PAUSE: Duration = DAY;
@@ -130,23 +132,28 @@ pub struct NextTry {
 ///
 /// A deleted file's job is removed, also while it runs. A renamed file gets a new job in place of its old one. After
 /// adding jobs, call [`Lookups::wake`].
+///
+/// A job that can't be read must not make `due` fail: leave it out, or all the others wait for it.
 pub trait JobStore: Send + Sync + 'static {
     type Error: Display + Send;
 
-    /// Up to `limit` jobs of `source` that are due at `now` and not `running`: those never tried first, the latest
-    /// added of them before the others, then the ones due the longest.
+    /// Up to `limit` jobs of `source` that are due at `now` and not among `except`: those never tried first, the latest
+    /// added of them before the others, then the ones due the longest. A job due after `beyond` is due as well: no job is
+    /// put off that far, so the clock was ahead when it was noted.
     fn due(
         &self,
         source: Source,
         now: SystemTime,
-        running: &[JobId],
+        beyond: SystemTime,
+        except: &[JobId],
         limit: usize,
     ) -> impl Future<Output = Result<Vec<Job>, Self::Error>> + Send;
 
-    /// When the next job of `source` is due, be it in the past.
+    /// When the next job of `source` that isn't among `except` is due, be it in the past.
     fn next_due(
         &self,
         source: Source,
+        except: &[JobId],
     ) -> impl Future<Output = Result<Option<SystemTime>, Self::Error>> + Send;
 
     /// Keeps an outcome, and with it, in one transaction, either ends the job or notes its next try. Does nothing if
@@ -248,6 +255,8 @@ impl<S: JobStore, P: Provider + 'static, C: Clock + Clone> Lookups<S, P, C> {
             shared,
             tasks: JoinSet::new(),
             running: HashMap::new(),
+            unkept: HashMap::new(),
+            unkept_in_a_row: 0,
             entries: Gate::default(),
             pictures: Gate::default(),
         };
@@ -269,10 +278,20 @@ struct Running {
     round: u32,
 }
 
+/// A job whose outcome the store couldn't keep.
+struct Unkept {
+    times: u32,
+    /// Not to be run before.
+    until: SystemTime,
+}
+
 struct Run<'a, S, P, C> {
     shared: &'a Arc<Shared<S, P, C>>,
     tasks: JoinSet<Answer>,
     running: HashMap<TaskId, Running>,
+    unkept: HashMap<JobId, Unkept>,
+    /// How many jobs lost their outcome since one was kept.
+    unkept_in_a_row: u32,
     entries: Gate,
     pictures: Gate,
 }
@@ -319,12 +338,10 @@ impl<S: JobStore, P: Provider + 'static, C: Clock + Clone> Run<'_, S, P, C> {
         if free == 0 {
             return Ok(());
         }
-        let running: Vec<JobId> = self
-            .running
-            .values()
-            .map(|running| running.job.id)
-            .collect();
-        for job in self.shared.store.due(source, now, &running, free).await? {
+        let except = self.except(now);
+        let beyond = now + LONGEST_DELAY + MINUTE;
+        let due = self.shared.store.due(source, now, beyond, &except, free);
+        for job in due.await? {
             let shared = self.shared.clone();
             let work = job.work.clone();
             let task = self.tasks.spawn(async move {
@@ -340,15 +357,29 @@ impl<S: JobStore, P: Provider + 'static, C: Clock + Clone> Run<'_, S, P, C> {
         Ok(())
     }
 
+    /// The jobs not to be started: those running, and those put off here because the store couldn't.
+    fn except(&self, now: SystemTime) -> Vec<JobId> {
+        let running = self.running.values().map(|running| running.job.id);
+        let unkept = self
+            .unkept
+            .iter()
+            .filter(|(_, unkept)| is_ahead(unkept.until, now, FAILED.longest));
+        running.chain(unkept.map(|(id, _)| *id)).collect()
+    }
+
     async fn next_due(&self) -> Result<SystemTime, S::Error> {
         let now = self.shared.clock.now();
+        let except = self.except(now);
         let mut next = now + LOOK_AGAIN;
+        for unkept in self.unkept.values().filter(|unkept| unkept.until > now) {
+            next = next.min(unkept.until);
+        }
         for (source, gate) in [
             (Source::Entries, &self.entries),
             (Source::Pictures, &self.pictures),
         ] {
-            if let Some(due) = self.shared.store.next_due(source).await? {
-                next = next.min(gate.closed_until.map_or(due, |until| until.max(due)));
+            if let Some(due) = self.shared.store.next_due(source, &except).await? {
+                next = next.min(gate.closed_at(now).map_or(due, |until| until.max(due)));
             }
         }
         // Never at once, or a store that names a job here but not as due would keep the machine busy.
@@ -409,7 +440,33 @@ impl<S: JobStore, P: Provider + 'static, C: Clock + Clone> Run<'_, S, P, C> {
                 }
             }
         };
-        self.shared.store.settle(job.id, settled).await
+        self.keep(job.id, settled, now, random).await
+    }
+
+    /// Fails only if no outcome can be kept, as on a full disk. A single one that can't is no reason to stop.
+    async fn keep(
+        &mut self,
+        id: JobId,
+        settled: Settled,
+        now: SystemTime,
+        random: f64,
+    ) -> Result<(), S::Error> {
+        let Err(error) = self.shared.store.settle(id, settled).await else {
+            self.unkept.remove(&id);
+            self.unkept_in_a_row = 0;
+            return Ok(());
+        };
+        let times = self.unkept.get(&id).map_or(0, |unkept| unkept.times) + 1;
+        let until = now + FAILED.after(times, random);
+        self.unkept.insert(id, Unkept { times, until });
+        if times == 1 {
+            self.unkept_in_a_row += 1;
+            if self.unkept_in_a_row > 1 {
+                return Err(error);
+            }
+        }
+        warn!("what job {id} brought can't be kept, it is run again later: {error}");
+        Ok(())
     }
 
     fn gate(&mut self, source: Source) -> &mut Gate {
@@ -454,6 +511,13 @@ fn is_unfinished(work: &Work, outcome: &Outcome) -> bool {
     }
 }
 
+/// Whether `time` is still to come. If it is further away than the `longest` anything is put off, the clock was ahead when
+/// it was noted and has been set back since, so it doesn't count.
+fn is_ahead(time: SystemTime, now: SystemTime, longest: Duration) -> bool {
+    time.duration_since(now)
+        .is_ok_and(|wait| !wait.is_zero() && wait <= longest)
+}
+
 /// Holds back the jobs of one source while it is in trouble, so that a single one finds out when it is over.
 #[derive(Default)]
 struct Gate {
@@ -468,11 +532,17 @@ struct Gate {
 impl Gate {
     /// How many jobs may run at `now`.
     fn allows(&self, now: SystemTime) -> usize {
-        match self.closed_until {
-            None => AT_ONCE,
-            Some(until) if now < until => 0,
-            Some(_) => 1,
+        match (self.closed_until, self.closed_at(now)) {
+            (None, _) => AT_ONCE,
+            (_, Some(_)) => 0,
+            _ => 1,
         }
+    }
+
+    /// Until when it is closed, if it is.
+    fn closed_at(&self, now: SystemTime) -> Option<SystemTime> {
+        self.closed_until
+            .filter(|until| is_ahead(*until, now, LONGEST_PAUSE))
     }
 
     fn open(&mut self, round: u32) {
@@ -486,7 +556,7 @@ impl Gate {
         let pause = error.retry_after.unwrap_or_default().min(LONGEST_PAUSE);
         if round != self.round {
             // Others have found out before.
-            self.closed_until = self.closed_until.max(Some(now + pause));
+            self.closed_until = self.closed_at(now).max(Some(now + pause));
             return;
         }
         self.round = self.round.wrapping_add(1);
