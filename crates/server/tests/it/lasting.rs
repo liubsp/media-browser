@@ -225,10 +225,6 @@ fn databases(shelf: &Shelf) -> Vec<String> {
 async fn a_database_that_is_locked_for_a_while_loses_nothing() {
     let shelf = shelf();
     let library = shelf.open().await;
-    until(&library, |library| {
-        library.films().iter().all(|film| film.probed)
-    })
-    .await;
     let brazil = shelf.link(&library, BRAZIL);
     let files = databases(&shelf);
     let locks = Lock::new(

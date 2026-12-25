@@ -90,11 +90,12 @@ impl Shelf {
     }
 }
 
-/// Files count as complete at once, and none is read.
+/// Files count as complete at once, and none is read: starting a program for every video of every test slows the whole
+/// machine down, since macOS checks each one it starts.
 pub fn quick() -> Options {
     Options {
         settle: Duration::ZERO,
-        ffprobe: "true".into(),
+        ffprobe: "none/ffprobe".into(),
         ..Options::default()
     }
 }

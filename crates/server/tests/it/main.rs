@@ -6,6 +6,7 @@ mod links;
 mod moves;
 mod probing;
 mod program;
+mod random;
 mod settings;
 mod shelf;
 mod streaming;
