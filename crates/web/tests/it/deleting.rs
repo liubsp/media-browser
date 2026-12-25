@@ -1,0 +1,245 @@
+use reqwest::StatusCode;
+use reqwest::header::CACHE_CONTROL;
+use serde_json::json;
+
+use crate::site::{Browser, Page, Site, TV};
+use crate::stand_in::StandIn;
+
+fn order(server: &StandIn, order: serde_json::Value) {
+    server.order(serde_json::from_value(order).unwrap());
+}
+
+/// Opens the question and answers it with Delete.
+async fn delete(browser: &Browser, question: &str) -> Page {
+    let page = browser.open(question).await;
+    assert_eq!(page.status, StatusCode::OK, "{question}");
+    let token = &page.all("value")[0];
+    browser.post(question, &format!("shown={token}")).await
+}
+
+#[tokio::test]
+async fn the_question_names_what_goes_and_waits_switched_off() {
+    let site = Site::new().await;
+    let tv = site.browser(TV);
+    for (path, title, amount, keep, out) in [
+        (
+            "/delete?item=0",
+            "Delete the film Harbour Lights?",
+            "3 files, 33.5 GiB",
+            "/film/0",
+            "/films",
+        ),
+        (
+            "/delete?item=e25",
+            "Delete episode 5 of season 2 of Harbour Lights?",
+            "A Visitor from the Mainland, 3 files, 21.0 GiB",
+            "/episode/e25",
+            "/series/s1",
+        ),
+        (
+            "/delete?item=e26",
+            "Delete episode 6 of season 2 of Harbour Lights?",
+            "3 files, 21.4 GiB",
+            "/episode/e26",
+            "/series/s1",
+        ),
+        (
+            "/delete?item=v7",
+            "Delete the video Paper.Moons.2024",
+            "3 files, 7.0 GiB",
+            "/video/v7",
+            "/folders",
+        ),
+        (
+            "/delete?series=s1&season=2",
+            "Delete Season 2 of Harbour Lights?",
+            "8 episodes, 10 files, 166 GiB",
+            "/series/s1/delete",
+            "/series/s1",
+        ),
+        (
+            "/delete?series=s1",
+            "Delete all of Harbour Lights?",
+            "24 episodes, 26 files, 497 GiB",
+            "/series/s1/delete",
+            "/series",
+        ),
+    ] {
+        let page = tv.open(path).await;
+        assert_eq!(page.header(CACHE_CONTROL), "no-store");
+        let main = page.main();
+        assert!(
+            main.contains(title) && main.contains(amount),
+            "{path}: {main}"
+        );
+        assert!(main.contains("It can't be undone."));
+        let only_all = path == "/delete?series=s1";
+        assert_eq!(
+            main.contains("Some other files stay, so the folder stays too."),
+            only_all
+        );
+        assert_eq!(
+            page.all("href")
+                .into_iter()
+                .filter(|link| link.starts_with('/')
+                    && !link.contains('.')
+                    && !link.contains("?v="))
+                .collect::<Vec<_>>(),
+            [keep, out],
+            "{path}"
+        );
+        // As style.css describes it: it does nothing until the script switches it on.
+        assert!(main.contains("<button type=\"button\" aria-disabled=\"true\" class=\"button button--danger\" data-icon=\"delete\" data-danger"));
+        assert!(main.contains("data-start=\"always\""));
+    }
+    assert_eq!(site.server.seen().deleted.len(), 0);
+}
+
+#[tokio::test]
+async fn afterwards_it_goes_on_to_a_page_that_stays() {
+    let site = Site::new().await;
+    let tv = site.browser(TV);
+    for (question, after) in [
+        ("/delete?item=0", "/films"),
+        ("/delete?item=v7", "/folders"),
+        ("/delete?item=e25", "/series/s1"),
+        ("/delete?series=s1&season=1", "/series/s1"),
+        ("/delete?series=s1&season=2", "/series/s1"),
+        ("/delete?series=s1&season=3", "/series"),
+        ("/delete?series=s300", "/series"),
+    ] {
+        let kept = tv.open(question).await.all("href");
+        assert_eq!(delete(&tv, question).await.leads_to(), after, "{question}");
+        assert_eq!(
+            tv.open(question).await.status,
+            StatusCode::NOT_FOUND,
+            "{question} is asked again"
+        );
+        let about = kept.iter().find(|link| {
+            ["/film/", "/episode/", "/video/"]
+                .iter()
+                .any(|kind| link.starts_with(kind))
+        });
+        if let Some(about) = about {
+            let page = tv.open(about).await;
+            assert_eq!(page.status, StatusCode::NOT_FOUND);
+            assert!(
+                page.body.contains("data-gone"),
+                "going back would stop at {about}"
+            );
+        }
+    }
+    assert_eq!(site.server.seen().deleted.len(), 7);
+}
+
+#[tokio::test]
+async fn nothing_goes_when_the_form_or_the_files_do_not_fit() {
+    let site = Site::new().await;
+    let tv = site.browser(TV);
+    let question = "/delete?series=s1&season=2";
+    for form in ["", "shown=", "other=1"] {
+        assert_eq!(
+            tv.post(question, form).await.status,
+            StatusCode::BAD_REQUEST
+        );
+    }
+    let page = tv.open(question).await;
+    assert!(!page.body.contains("Nothing was deleted"));
+    order(&site.server, json!({ "changed": true }));
+    let answer = tv
+        .post(question, &format!("shown={}", page.all("value")[0]))
+        .await;
+    assert_eq!(answer.leads_to(), question);
+    let again = tv.open(question).await;
+    assert!(
+        again
+            .main()
+            .contains("Nothing was deleted: the files changed meanwhile")
+    );
+    assert_ne!(again.all("value")[0], page.all("value")[0]);
+    assert!(
+        !tv.open(question).await.body.contains("Nothing was deleted"),
+        "said once is enough"
+    );
+    assert_eq!(
+        (site.server.seen().deleted.len(), site.server.seen().refused),
+        (0, 1)
+    );
+}
+
+#[tokio::test]
+async fn what_the_disk_refused_is_named() {
+    let site = Site::new().await;
+    let tv = site.browser(TV);
+    let question = "/delete?series=s1&season=2";
+    order(&site.server, json!({ "refuses": true }));
+    let left = delete(&tv, question).await.leads_to().to_owned();
+    let page = tv.open(&left).await;
+    assert!(
+        page.main().contains("4 files are still there")
+            && page.main().contains("The other 4 were deleted.")
+    );
+    assert_eq!(page.main().matches("<li").count(), 4);
+    assert!(
+        page.main().contains("Harbour.Lights.S02E08.mkv")
+            && page.all("href").contains(&question.to_owned())
+    );
+    order(&site.server, json!({ "refuses": false }));
+    assert_eq!(delete(&tv, question).await.leads_to(), "/series/s1");
+    assert_eq!(
+        tv.open(&left).await.status,
+        StatusCode::NOT_FOUND,
+        "nothing is left any more"
+    );
+}
+
+#[tokio::test]
+async fn while_the_server_is_away_the_answer_leads_back_to_the_question() {
+    let site = Site::new().await;
+    let tv = site.browser(TV);
+    let question = "/delete?item=e25";
+    let token = tv.open(question).await.all("value")[0].clone();
+    order(&site.server, json!({ "away": true }));
+    let answer = tv.post(question, &format!("shown={token}")).await;
+    assert_eq!(answer.leads_to(), question);
+    assert_eq!(
+        tv.open(question).await.status,
+        StatusCode::SERVICE_UNAVAILABLE
+    );
+}
+
+#[tokio::test]
+async fn nothing_offers_to_delete_what_can_not_be_deleted() {
+    let site = Site::new().await;
+    let tv = site.browser(TV);
+    site.server.library(|library| {
+        library.film("0").file.deletable = false;
+        library.series[0].deletable = false;
+        for season in &mut library.series[0].seasons {
+            season
+                .episodes
+                .iter_mut()
+                .for_each(|episode| episode.file.deletable = false);
+        }
+    });
+    // Film 7 is on a disk that is away.
+    for path in ["/film/0", "/film/7", "/series/s1", "/episode/e25"] {
+        assert!(!tv.open(path).await.body.contains("delete"), "{path}");
+    }
+    for path in [
+        "/series/s1/delete",
+        "/delete?series=s1",
+        "/delete?item=0",
+        "/delete?item=7",
+    ] {
+        let page = tv.open(path).await;
+        assert_eq!(page.status, StatusCode::FORBIDDEN, "{path}");
+        assert!(page.main().contains("can't be deleted now"));
+    }
+    assert!(
+        tv.open("/film/1")
+            .await
+            .body
+            .contains("href=\"/delete?item=1\"")
+    );
+}

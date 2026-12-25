@@ -1,0 +1,101 @@
+//! The page of a series.
+
+use media_browser_api::{Season, Series, TileKind};
+use topcoat::Result;
+use topcoat::context::{Cx, context};
+use topcoat::router::error::redirect;
+use topcoat::router::{page as route_page, path_param};
+use topcoat::view::{View, view};
+
+use super::parts::{Card, Heading, Shape, address, page, page_heading, row, up};
+use super::{Web, words};
+use crate::played::played;
+
+path_param!(pub id);
+
+#[route_page("/series/{id}")]
+pub async fn series_page(cx: &Cx) -> Result<impl View> {
+    let web: &Web = context(cx);
+    let series = web.client.series(id(cx)).await?;
+    if series.id != id(cx) {
+        return Err(redirect(address(TileKind::Series, &series.id)).into());
+    }
+    let episodes = || series.seasons.iter().flat_map(|season| &season.episodes);
+    // The last one opened on this device.
+    let start = played(cx)
+        .into_iter()
+        .find(|id| episodes().any(|episode| episode.file.id == *id));
+    let number = episodes().count();
+    let heading = Heading {
+        title: series.title.clone(),
+        meta: meta(&series, number),
+        text: String::new(),
+    };
+    let delete = series
+        .deletable
+        .then(|| format!("/series/{}/delete", series.id));
+    let title = series.title.clone();
+    let rows = series.seasons.into_iter().map(|season| {
+        let id = format!("season-{}", season.number);
+        (id, season_title(&season), cards(season, start.as_deref()))
+    });
+    let rows: Vec<_> = rows.collect();
+    Ok(view! {
+        page(
+            title: title.clone(),
+            up(address: "/series", name: "Series", delete: delete)
+            page_heading(own: heading, over: title)
+            <main>
+                if let Some(text) = series.text {
+                    <p class="about" id="about" tabindex="0">(text)</p>
+                }
+                for (id, title, cards) in rows {
+                    row(id: id, title: title, shape: Shape::Wide, cards: cards)
+                }
+            </main>
+        )
+    })
+}
+
+fn meta(series: &Series, episodes: usize) -> String {
+    let parts = [
+        series.year.map(|year| year.to_string()),
+        Some(words::count(series.seasons.len(), "season", "seasons")),
+        Some(words::count(episodes, "episode", "episodes")),
+        (!series.badges.is_empty()).then(|| series.badges.join(" ")),
+        (!series.genres.is_empty()).then(|| series.genres.join(", ")),
+    ];
+    parts.into_iter().flatten().collect::<Vec<_>>().join(" · ")
+}
+
+/// With the name a season has of its own, which often is just "Season 2" in some language.
+fn season_title(season: &Season) -> String {
+    let plain = words::season(season.number);
+    match &season.title {
+        Some(title) if season.number == 0 || title.contains(&season.number.to_string()) => {
+            title.clone()
+        }
+        Some(title) => format!("{plain} · {title}"),
+        None => plain,
+    }
+}
+
+fn cards(season: Season, start: Option<&str>) -> Vec<Card> {
+    let cards = season.episodes.into_iter().map(|episode| Card {
+        address: address(TileKind::Episode, &episode.file.id),
+        title: words::titled(&episode.place, episode.title.as_deref()),
+        time: episode
+            .file
+            .duration_seconds
+            .map(words::duration)
+            .unwrap_or_default(),
+        badges: episode.file.badges,
+        is_away: !episode.file.available,
+        text: episode.text.unwrap_or_default(),
+        is_start: start == Some(&*episode.file.id),
+        id: episode.file.id,
+        art: episode.art,
+        ..Card::default()
+    });
+    cards.collect()
+}

@@ -1,0 +1,36 @@
+[package]
+name = "media-browser-web"
+description = "The pages of a media library for TVs, phones, tablets and computers"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow = "1.0"
+blake3 = "1.8"
+bytes = "1.12"
+http-body-util = "0.1"
+hyper = "1.13"
+mdns-sd = "0.23"
+media-browser-api = { path = "../api" }
+media-browser-program = { path = "../program" }
+moka = { version = "0.12", features = ["sync"] }
+percent-encoding = "2.3"
+reqwest = { version = "0.13", default-features = false, features = ["gzip", "query", "rustls"] }
+rust_iso639 = "0.1"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+tokio = { version = "1.55", features = ["macros", "net", "rt-multi-thread", "time"] }
+# Still changes from version to version, so a new one is taken on purpose only.
+topcoat = { version = "=0.12.1", default-features = false, features = ["compression", "cookie", "router", "view"] }
+tower = { version = "0.5", features = ["util"] }
+tracing = "0.1"
+url = { version = "2.5", features = ["serde"] }
+
+[dev-dependencies]
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio"] }
+rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "pem"] }
+roxmltree = "0.21"
+tempfile = "3.27"
+tokio = { version = "1.55", features = ["io-std", "io-util", "process", "sync"] }

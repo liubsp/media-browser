@@ -1,0 +1,25 @@
+// Settings of media-browser-web, the pages for the devices. Start it with `--settings <this file>`, or name the file in
+// the environment variable MEDIA_BROWSER_SETTINGS.
+(
+    // Address and port to listen on. 0.0.0.0 accepts connections from every network the machine is on.
+    listen: "0.0.0.0:8080",
+
+    // The address this program reaches media-browser-server by. It may differ from the server's public_url, by which the
+    // players fetch the videos: here it may be a shorter way. With https:// the server's certificate is
+    // checked. When the program starts, it logs whether the server answers there.
+    server_url: "http://192.168.1.10:8090",
+
+    // How the TV app finds the pages by itself on its own network (mDNS): the name it shows, and the address of the pages.
+    // The address must work on every device, so it holds an IP address or a name from your DNS, and none that ends
+    // in .local. In a container this needs the host's network. `None` announces nothing; the address is then typed into
+    // the app once.
+    announce: Some((name: "Films", url: "http://192.168.1.20:8080")),
+
+    // `None` serves plain HTTP, for a proxy or for a network of your own. Otherwise a certificate with its whole chain, and its
+    // key. The devices must trust it. Renewed files are used within seconds.
+    tls: None,
+    // tls: Some((
+    //     certificate: "/etc/letsencrypt/live/films.example/fullchain.pem",
+    //     key: "/etc/letsencrypt/live/films.example/privkey.pem",
+    // )),
+)
