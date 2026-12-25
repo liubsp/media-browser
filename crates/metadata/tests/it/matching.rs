@@ -74,6 +74,24 @@ async fn a_second_name_the_provider_does_not_know_does_no_harm_when_the_length_f
 }
 
 #[tokio::test]
+async fn full_stops_part_the_words_of_a_name_that_also_holds_spaces() {
+    for (name, title) in [
+        ("Тихая гавань.The.Silent.Harbour", "The Silent Harbour"),
+        ("Der stille Hafen.Тихая.гавань", "Тихая гавань"),
+        ("The Secret of S.H.O.R.E.S", "The Secret of S.H.O.R.E.S."),
+        ("Harbour Nights 4.5", "Harbour Nights 4.5"),
+        ("Harbour Vol. 2", "Harbour Vol. 2"),
+    ] {
+        let clues = Clues {
+            running_time: minutes(104),
+            ..clues(&[name])
+        };
+        let found = found([film(title, 1988, 104)], &clues).await;
+        assert_eq!(found, is(title, 1988), "{name}");
+    }
+}
+
+#[tokio::test]
 async fn names_leading_to_different_films_give_no_match() {
     let entries = [
         film("The Silent Harbour", 1988, 104),

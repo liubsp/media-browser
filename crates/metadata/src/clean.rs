@@ -67,6 +67,11 @@ pattern!(
 );
 pattern!(BRACKETED_YEAR, r"[\[({]\s*((?:18|19|20|21)\d\d)\s*[\])}]");
 pattern!(BRACKETS, r"[\[({]([^\[\](){}]*)[\])}]");
+// A full stop right before a word, but not within `4.0`; acronyms come first, to be kept.
+pattern!(
+    STOP,
+    r"(?P<acronym>\b(?:\p{L}\.){2,}(?:\p{L}\b)?)|(?P<number>\d\.\d)|\.(?P<next>[\p{L}\p{N}(])"
+);
 pattern!(HUMP, r"(\p{Ll})(\p{Lu})");
 pattern!(YEAR_ATTACHED, r"(\p{L})((?:19|20)\d\d)\b");
 pattern!(NUMBER_ATTACHED, r"\b(\p{L}{4,})(\d{1,2})\b");
@@ -291,6 +296,11 @@ fn spaced(title: &str) -> String {
     if !title.contains(char::is_whitespace) {
         title = split_humps(&title);
     }
+    // `Крестный отец.The.Godfather`
+    let title = STOP.replace_all(&title, |found: &Captures| match found.name("next") {
+        Some(next) => format!(" {}", next.as_str()),
+        None => found[0].to_owned(),
+    });
     let title = YEAR_ATTACHED.replace_all(&title, "$1 $2");
     NUMBER_ATTACHED.replace_all(&title, "$1 $2").into_owned()
 }
