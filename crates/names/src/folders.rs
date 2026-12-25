@@ -129,7 +129,10 @@ impl Video<'_> {
         let found = pattern::TITLE_AND_DIGIT.captures(&name)?;
         let (title, season) = (found[1].to_owned(), found[2].parse().ok()?);
         let file = readable(self.stem);
-        let of_season = (counted || pattern::END_COUNT.is_match(&file))
+        let count = pattern::END_COUNT.captures(&file);
+        // `Coral 2/Coral.II.1979`
+        let end_count = count.is_some_and(|found| !pattern::YEAR.is_match(&found["first"]));
+        let of_season = (counted || end_count)
             && after_title(&file, &name).is_none()
             && read(self.stem).season().is_none_or(|own| own == season)
             && !is_part_of_work(folder);

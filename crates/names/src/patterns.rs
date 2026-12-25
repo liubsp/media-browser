@@ -66,7 +66,7 @@ patterns! {
     BRACKETED_YEAR = r"[(\[](19|20)\d\d[)\]]";
     /// A word that counts, or a sign that does behind a number.
     COUNTING_WORD = r"(?i)(?:^|[^\pL]|[一二三四五六七八九十])(?:(?:(?P<season><SEASON>)|(?P<episode><EPISODE>)|(?P<part><PART>)|(?P<book><BOOK>))(?:$|[^\pL])|(?P<season_sign>[季期])|(?P<episode_sign>[話话集回화회]))";
-    NUMBER_BEFORE = r"(?i)((?:^|[^\pL\pN]|第\s*)(\d{1,4}|[一二三四五六七八九十]))(st|nd|rd|th|[eè]me|\.\s|[ºª]|-?(?:й|я|ый|ая|ой))?[\s._-]*$";
+    NUMBER_BEFORE = r"(?i)((?:^|[^\pL\pN]|第\s*)(?:(?P<from>\d{1,3})\s?-\s?)?(?P<number>\d{1,4}|[一二三四五六七八九十]))(?P<ordinal>st|nd|rd|th|[eè]me|\.\s|[ºª]|-?(?:й|я|ый|ая|ой))?[\s._-]*$";
     NUMBER_AFTER = r"(?i)^(?:[\s._]{0,2}|-)(\d{1,4}|[ivx]{1,4}|one|two|three|four|five|six|seven|eight|nine|ten)(?:$|[^\pL\pN]|[ev]\d)";
     /// Words behind their number even without a full stop. `Area 51 Season 1` is no season 51.
     NUMBER_FIRST = r"(?i)^(сезон.*|сер[иі].*|эпизод|епізод|епизод|выпуск|випуск|se[zs].*|[ée]vad|r[ée]sz|epiz[oó]d|b[öo]l[üu]m|hooaeg|osa|jakso|kausi|[řr]ada|d[íi]l|diel|odc.*|seri[jy]a|[季期話话集回화회]|시즌|シーズン)$";
@@ -75,6 +75,9 @@ patterns! {
     /// Also "series" alone, or a film's `Serie`: a season only if a folder's name is nothing else.
     SERIES_WORD = r"(?i)^(series|s[eé]rie|s[eé]ria)$";
     BOOK_WORD = r"(?i)^(<BOOK>)$";
+    /// Words that say how many episodes there are, unless a range is before them.
+    PLURAL_WORD = r"(?i)^сер(ии|ий|ії)$";
+    CHAPTER_WORD = r"(?i)^(chap|cap|kap|глава)";
     CODE = r"(?i)(?:^|[^\pL\pN])(s\d{1,4}[\s._-]*ep?\d+(?:[\s._-]*s?\d*e\d+)*|\d{1,2}x\d{2,3}(?:x\d{2,3})*\b)";
     SEASON_CODE = r"(?i)(?:^|[^\pL\pN])(s(\d{1,4})(?:$|[^\pL\pN]|[\s._-]*e)|(\d{1,2})x\d\d)";
     SPECIALS_FOLDER = r"(?i)^specials$";
@@ -111,8 +114,9 @@ patterns! {
     MARK_START = r"(?i)^(?:the[\s._]+)?(<TRAILER>|teaser|featurette|bonus|(?P<making>making[\s._-]+of))(?P<separator>[\s._-]+)(?P<rest>.+)$";
     /// A mark behind a film's year or title, unless the file only comes with it.
     MARK_BEHIND = r"(?ix)(?:^|[^\pL\pN]) (?P<with> (?: with | incl(?:uding|\.)? | plus | and | mit | avec | con | [+&] ) [\s._-]+ )?
-        (?: (?P<clear> sample | (?:<TRAILER>)\pL{0,2} | (?:teaser|featurette|blooper|outtake)s? | тизер | making[\s._-]of | gag[\s._-]reel
-            | behind[\s._-]the[\s._-]scenes | deleted[\s._-]scenes? ) | interviews? | интервью | extras? | bonus | promo ) (?:$|[^\pL\pN])";
+        (?: sample | (?:<TRAILER>)\pL{0,2} | (?:teaser|featurette|blooper|outtake)s? | тизер | gag[\s._-]reel
+            | behind[\s._-]the[\s._-]scenes | deleted[\s._-]scenes?
+            | (?P<weak> interviews? | интервью | extras? | bonus | promo | making[\s._-]of ) ) (?:$|[^\pL\pN])";
     /// The end of a release name: a tag, a year, an episode's number, a closing bracket or a group.
     RELEASE_END = r"(?ix)( \d{3,4}[pi] | [xh][.\s]?26[45] | hevc | bluray | web | web-?dl | webrip | hdtv | (19|20)\d\d
         | e\d+ | [)\]] | -[a-z0-9]+ )$";
@@ -140,7 +144,7 @@ patterns! {
     GENERIC = r"(?i)^(video|movie|film|main|feature|untitled|clip|track|title|part|cd|dis[ck])([\s._-]*t?\d{1,3})?$";
     NOTHING_SAID = r"(?i)^(video|movie|film|main|feature|untitled|clip|track|title)$";
     /// The release tags that end a title.
-    TAG = r"(?i)[\s._(\[-]+(\d{3,4}[pi]|[48]k|uhd|blu-?ray|bd|bdrip|bdremux|brrip|web(?:[\s._-]+(?:[xh]\.?26[45]|hevc|\d{3,4}p))|web-?dl|web-?rip|hdtv|hdtvrip|hdrip|satrip|dvd|dvdrip|dvdscr|remux|xvid|divx|[xh]\.?26[45]|hevc|(?:cd|dis[ck])\d)\b";
+    TAG = r"(?i)[\s._(\[-]+(\d{3,4}[pi]|[48]k|uhd|blu-?ray|bd|bdrip|bdremux|brrip|web(?:[\s._-]+(?:[xh]\.?26[45]|hevc|\d{3,4}p))|web-?dl|web-?rip|hdtv|hdtvrip|hdrip|satrip|dvd|dvdrip|dvdscr|pdtv|remux|xvid|divx|[xh]\.?26[45]|hevc|(?:cd|dis[ck])\d)\b";
     TAG_GROUP = r"\[(?:[^\[\]]*[^\d\[\]][^\[\]]*)?\]|\{[^{}]*\}";
     /// With one left open, as in `Harbour (TV Movie 2011)` before the year.
     BRACKETS = r"\(([^()]*)\)|\[([^\[\]]*)\]|\{[^{}]*\}|[(\[][^)\]]*$";
@@ -156,7 +160,7 @@ patterns! {
     /// `07 Boats`, `1. Boats`: the place of a film in its collection.
     LEADING_COUNT = r"^(0\d[\s._-]+|\d{1,2}(\.\s+|\s+-\s+))";
     ANY_YEAR = r"(19|20)\d\d";
-    ACRONYM = r"(^|[\s._-])((?:\pL\.){2,}(?:\pL\b)?)";
+    ACRONYM = r"(^|[\s._(-])((?:\pL\.){2,}(?:\pL\b)?|\p{Lu}\.\p{Lu}\b)";
     /// A full stop that ends more than an abbreviation, which keeps its own: `Vol. 2`.
     SENTENCE_END = r"(\pL{4}|[)\]])\.$";
 

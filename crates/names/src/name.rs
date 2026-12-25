@@ -138,9 +138,15 @@ pub fn episode_title(behind: &str, spaceless: bool) -> Option<String> {
     let group = start(&pattern::RELEASE_GROUP).filter(|_| spaceless);
     let year = start(&pattern::BRACKETED_YEAR);
     let end = tag.into_iter().chain(year).chain(group).min();
-    // Unlike a film's, the title may be nothing but `REPACK`.
+    // Unlike a film's, the title may be nothing but `REPACK` or `FRENCH`.
     let mut title = format!("x {}", title_in(&behind[..end.unwrap_or(behind.len())]));
-    cut_edition(&mut title, tag.is_some());
+    let mut bare = title.clone();
+    cut_edition(&mut bare, true);
+    if tag.is_some() || bare == "x" {
+        title = bare;
+    } else {
+        cut_edition(&mut title, false);
+    }
     let title = title[1..].trim_start_matches(['-', ' ']);
     let nothing = title == "END" || pattern::YEAR.is_match(title);
     (!nothing && title.contains(char::is_alphanumeric)).then(|| title.to_owned())
@@ -198,8 +204,9 @@ fn without_brackets(text: &str) -> String {
 
 /// Whether brackets hold a name rather than a remark.
 fn is_name(inside: &str) -> bool {
+    let inside = spaced(inside);
     let read = hunch::hunch(&format!("/{inside}.mkv"));
-    read.title().is_some_and(|name| inside.starts_with(name)) && !is_country(inside)
+    read.title().is_some_and(|name| inside.starts_with(name)) && !is_country(&inside)
 }
 
 impl Reading {
@@ -244,15 +251,32 @@ pub fn readable(whole: &str) -> String {
 
 /// The name with spaces for the signs that stand for them.
 fn spaced(name: &str) -> String {
-    let name = if name.trim().contains(' ') {
-        name.to_owned()
-    } else {
-        // `The.Boats.of.C.O.R.A.L`
-        let kept = pattern::ACRONYM.replace_all(name, |found: &regex::Captures| {
-            format!("{}{} ", &found[1], found[2].replace('.', "\0"))
-        });
-        kept.replace('.', " ").replace('\0', ".")
-    };
+    // `The.Boats.of.C.O.R.A.L`
+    let name = name.trim();
+    let kept = pattern::ACRONYM.replace_all(name, |found: &regex::Captures| {
+        let behind = &name[found.get_match().end()..];
+        let space = if behind.starts_with(char::is_alphanumeric) {
+            " "
+        } else {
+            ""
+        };
+        format!("{}{}{space}", &found[1], found[2].replace('.', "\0"))
+    });
+    // Where the name has other spaces, `Vol. 2` and `4.0` keep theirs.
+    let dotted = !name.contains(' ');
+    let mut before = ' ';
+    let next = kept.chars().skip(1).chain([' ']);
+    let signs = kept.chars().zip(next).map(|(sign, next)| {
+        let number = before.is_ascii_digit() && next.is_ascii_digit();
+        let joins = before != '.' && (next.is_alphanumeric() || next == '(') && !number;
+        before = sign;
+        match sign {
+            '.' if dotted || joins => ' ',
+            '\0' => '.',
+            _ => sign,
+        }
+    });
+    let name: String = signs.collect();
     let words: Vec<&str> = name
         .split(|c: char| c == '_' || c.is_whitespace())
         .filter(|word| !word.is_empty())

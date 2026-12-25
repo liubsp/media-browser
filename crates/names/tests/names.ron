@@ -603,7 +603,7 @@
     ("Amber (1995) - bande-annonce.mkv", Extra),
     ("Amber (1995) Tráiler oficial.mkv", Extra),
     ("Amber (1995) zwiastun PL.mkv", Extra),
-    ("Amber (1995) Interview with the Crew.mkv", Extra),
+    ("Amber (1995) Interview with the Crew.mkv", Unknown("Amber (1995) Interview with the Crew")),
     ("Янтарь (2018)/Дополнительные материалы/Съемки.mkv", Extra),
     ("Amber (1995)/Proof/x.mkv", Extra),
     ("Amber (1995)/S/x.mkv", Extra),
@@ -672,4 +672,30 @@
     // Before the year such a word may end the title: only the film's folder tells a trailer from a film
     ("The Red Trailer (2014).mkv", Film("The Red Trailer", 2014)),
     ("Coral Tide (2014)/Coral_Tide_trailer_2014.mp4", Extra),
+    // A film's second name behind the year may hold a word for bonus material
+    ("Интервью с янтарём (1994) Interview with the Amber.mkv", Film("Интервью с янтарём", 1994)),
+    ("Интервью (2014) The Interview.mkv", Film("Интервью", 2014)),
+    ("Интервью (2014) Trailer.mkv", Extra),
+    ("Interview (2001) Teaser.mkv", Extra),
+    ("Wywiad z bursztynem (1994) Interview with the Amber.mkv", Unknown("Wywiad z bursztynem (1994) Interview with the Amber")),
+    ("Гавань (2010) The Making of a Harbour.mkv", Unknown("Гавань (2010) The Making of a Harbour")),
+    ("Harbour (2010) The Making of Harbour.mkv", Extra),
+    ("Гавань (2010) Interview.1080p.mkv", Extra),
+    ("Гавань (2010) Cast Interview.mkv", Extra),
+    // A full stop with a letter behind it is a space, though the name has others
+    ("Тихая гавань.The.Quiet.Harbour.S04E02.1080p.mkv", Episode("Тихая гавань The Quiet Harbour", None, 4, [2], None)),
+    ("Тихая гавань.The.Quiet.Harbour.1972.BDRip.mkv", Film("Тихая гавань The Quiet Harbour", 1972)),
+    ("[静かな港].The.Quiet.Harbour.2000.1080p.mkv", Film("(静かな港) The Quiet Harbour", 2000)),
+    ("Гавань (The.Harbour).1999.mkv", Film("Гавань (The Harbour)", 1999)),
+    ("C.O.R.A.L. Team Vol. 4.0 (2001).mkv", Film("C.O.R.A.L. Team Vol. 4.0", 2001)),
+    // "2 серии" says how many there are
+    ("Коралл (1975) 2 серии.mkv", Film("Коралл", 1975)),
+    ("Коралл/Коралл 1-2 серии.avi", Episode("Коралл", None, 1, [1, 2], None)),
+    ("Коралл 2 серии 1975.mkv", Film("Коралл 2 серии", 1975)),
+    // A year is no count, a chapter no piece of a film, a language no episode's title
+    ("Coral 2/Coral.II.1979.1080p.BluRay.mkv", Film("Coral II", 1979)),
+    ("Amber (2017)/Amber.Chapter.2.1080p.mkv", Unknown("Amber Chapter 2")),
+    ("Coral.S01E02.FRENCH.mkv", Episode("Coral", None, 1, [2], None)),
+    ("Coral.S01E02.DANiSH.PDTV.x264-GRP.mkv", Episode("Coral", None, 1, [2], None)),
+    ("Coral.S01E02.The.French.mkv", Episode("Coral", None, 1, [2], Some("The French"))),
 ]

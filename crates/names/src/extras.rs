@@ -1,5 +1,7 @@
 //! Which videos are samples, trailers and other bonus material.
 
+use std::ops::Range;
+
 use hunch::Property;
 
 use crate::folders::film_in;
@@ -97,7 +99,12 @@ impl Video<'_> {
         if folder.has_tight_mark(self.stem, numbered) {
             return Verdict::Bonus;
         }
-        if verdicts.contains(&Verdict::Bonus) || !numbered && self.is_marked_behind(own, &folder) {
+        let behind = if numbered {
+            Verdict::No
+        } else {
+            self.marked_behind(own, &folder)
+        };
+        if verdicts.contains(&Verdict::Bonus) || behind == Verdict::Bonus {
             return Verdict::Bonus;
         }
         if !numbered
@@ -112,7 +119,7 @@ impl Video<'_> {
                 return Verdict::Doubt;
             }
         }
-        if verdicts.contains(&Verdict::Doubt) {
+        if verdicts.contains(&Verdict::Doubt) || behind == Verdict::Doubt {
             return Verdict::Doubt;
         }
         // hunch also calls an original video, a special or a "final" without a number an extra, and takes "PV" for a
@@ -126,20 +133,52 @@ impl Video<'_> {
         }
     }
 
-    /// Whether a mark stands anywhere behind the film's year or its folder's title: `Harbour (2019) Trailer HD`. Words
-    /// that an ordinary title may hold count only where it surely is one film's.
-    fn is_marked_behind(&self, own: &Reading, folder: &Beside) -> bool {
+    /// What a mark anywhere behind the film's year or its folder's title means: `Harbour (2019) Trailer HD`.
+    fn marked_behind(&self, own: &Reading, folder: &Beside) -> Verdict {
         let of_year = behind_year(self.stem, own.year);
-        let of_title = after_title(self.stem, &folder.title);
-        let sure =
-            |clear: bool| clear || of_year.is_some() || folder.sure_year.is_some() || folder.season;
+        let title = &self.stem[..self.stem.len() - of_year.map_or(0, str::len)];
+        // `Интервью (2014) The Interview`: behind the year may stand the title in another language.
+        let marked_title = of_year.is_some() && pattern::MARK_BEHIND.is_match(title);
+        let sure = folder.sure_year.is_some() || folder.season;
+        let of_title = after_title(title, &folder.title);
         let of_title = of_title.filter(|_| of_year.is_none() || folder.sure_year.is_some());
-        of_year.into_iter().chain(of_title).any(|rest| {
-            pattern::MARK_BEHIND
-                .captures_iter(rest)
-                .any(|found| found.name("with").is_none() && sure(found.name("clear").is_some()))
-        })
+        let mut verdict = Verdict::No;
+        for (rest, by_year) in [(of_year, true), (of_title, false)] {
+            let Some(rest) = rest else { continue };
+            for found in pattern::MARK_BEHIND.captures_iter(rest) {
+                if found.name("with").is_some() {
+                    continue;
+                }
+                let Some(word) = found.name("weak") else {
+                    return Verdict::Bonus;
+                };
+                if by_year && marked_title {
+                    continue;
+                }
+                // Words that an ordinary title may hold: in the middle of others they may be its second name's.
+                let making = word.as_str().to_lowercase().starts_with("making");
+                let of_film = after_title(&rest[word.end()..], &own.title).is_some();
+                if by_year && !is_last(rest, word.range()) && !(making && of_film) {
+                    verdict = Verdict::Doubt;
+                } else if by_year || sure || making {
+                    return Verdict::Bonus;
+                }
+            }
+        }
+        verdict
     }
+}
+
+/// Whether a word ends the name, apart from languages and release tags. `The Interview` is a title, too.
+fn is_last(name: &str, word: Range<usize>) -> bool {
+    let mut behind = readable(&format!("x {}", &name[word.end..]));
+    cut_edition(&mut behind, true);
+    let before = name[..word.start].trim_matches(|c: char| !c.is_alphanumeric());
+    !behind[1..].contains(char::is_alphabetic) && !is_article(before)
+}
+
+fn is_article(text: &str) -> bool {
+    matches!(&*text.to_lowercase(), "the" | "a" | "an")
 }
 
 /// What a file lies beside, as far as its folder tells.
@@ -207,8 +246,7 @@ impl Beside {
         {
             return Verdict::Bonus;
         }
-        let article = matches!(&*rest.to_lowercase(), "the" | "a" | "an");
-        if own.year.is_some() || article {
+        if own.year.is_some() || is_article(rest) {
             Verdict::No
         } else {
             Verdict::Doubt

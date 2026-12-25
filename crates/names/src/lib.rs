@@ -18,7 +18,7 @@ use std::path::{Component, Path};
 use hunch::Property;
 
 use extras::Verdict;
-use marks::{Kind, is_numbered, marks, numbered};
+use marks::{is_numbered, marks, numbered};
 use name::{Reading, film_name, is_related, is_title, read, readable};
 use patterns as pattern;
 pub use variants::title_variants;
@@ -232,10 +232,10 @@ fn is_named_like(name: &str, folder: &folders::FolderFilm) -> bool {
     is_title(name, &folder.title) || name::after_title(name, &folder.title).is_some_and(is_its_year)
 }
 
-/// Whether a text is nothing but `Part 2`. "Part Two" is a film of its own.
+/// Whether a text is nothing but `Part 2`. "Part Two" and "Chapter 2" are films of their own.
 fn is_part(text: &str) -> bool {
     text.ends_with(|c: char| c.is_ascii_digit())
-        && matches!(&marks(text)[..], [mark] if mark.kind == Kind::Part && mark.at == (0..text.len()))
+        && matches!(&marks(text)[..], [mark] if mark.is_piece() && mark.at == (0..text.len()))
 }
 
 fn film(title: String, year: Option<u16>) -> Recognised {

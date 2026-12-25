@@ -20,6 +20,8 @@ pub struct Mark {
     pub kind: Kind,
     pub at: Range<usize>,
     pub number: u16,
+    /// The first of several episodes: `1-2 серии`.
+    first: Option<u16>,
     word: String,
 }
 
@@ -67,18 +69,34 @@ fn mark_at(name: &str, free: usize, word: Range<usize>, kind: Kind) -> Option<Ma
         Some(Mark {
             kind,
             number: digits.parse().ok().or_else(spelled)?,
+            first: None,
             at: at.start..at.end + all.map_or(0, |all| all.end()),
             word: text.to_lowercase(),
         })
     };
+    let plural = pattern::PLURAL_WORD.is_match(text);
     let before = pattern::NUMBER_BEFORE.captures(&name[free..word.start]);
     let before = before.and_then(|found| {
-        let start = free + found.get(1)?.start();
-        let ordinal = found.get(3).map(|sign| sign.as_str());
+        let (from, number) = (found.name("from"), found.name("number")?);
+        if plural && from.is_none() {
+            return None;
+        }
+        // `Sector 7-5 серия` has no range.
+        let first = from.filter(|_| plural);
+        let start = if from.is_some() && !plural {
+            number.start()
+        } else {
+            found.get(1)?.start()
+        };
+        let start = free + start;
+        let ordinal = found.name("ordinal").map(|sign| sign.as_str());
         // `4 season` as a whole name
         let alone = start == 0 && word.end == name.len();
-        (ordinal.is_some() || alone || pattern::NUMBER_FIRST.is_match(text))
-            .then(|| Some((mark(start..word.end, &found[2])?, ordinal)))?
+        (ordinal.is_some() || alone || pattern::NUMBER_FIRST.is_match(text)).then(|| {
+            let mut mark = mark(start..word.end, number.as_str())?;
+            mark.first = first.and_then(|first| first.as_str().parse().ok());
+            Some((mark, ordinal))
+        })?
     });
     let after = pattern::NUMBER_AFTER.captures(&name[word.end..]);
     let after = after.and_then(|found| {
@@ -87,9 +105,11 @@ fn mark_at(name: &str, free: usize, word: Range<usize>, kind: Kind) -> Option<Ma
         let near = text.len() > 1 || number.start() == 0;
         near.then(|| mark(word.start..word.end + number.end(), number.as_str()))?
     });
+    let year = after
+        .as_ref()
+        .is_some_and(|mark| (1900..2100).contains(&mark.number));
     match (before, after) {
         (Some((before, ordinal)), Some(after)) => {
-            let year = (1900..2100).contains(&after.number);
             let rest = name[after.at.end..].trim_start_matches([' ', '.', '_', '-']);
             let next = pattern::COUNTING_WORD.find(rest);
             let taken = next.is_some_and(|word| word.start() == 0);
@@ -101,6 +121,7 @@ fn mark_at(name: &str, free: usize, word: Range<usize>, kind: Kind) -> Option<Ma
                 after
             })
         }
+        (None, _) if plural && year => None,
         (before, after) => before.map(|(mark, _)| mark).or(after),
     }
 }
@@ -164,6 +185,11 @@ pub fn season_in(name: &str, folder: bool) -> Option<(u16, usize)> {
 }
 
 impl Mark {
+    /// Whether it numbers the pieces of one work, as a chapter does not.
+    pub fn is_piece(&self) -> bool {
+        self.kind == Kind::Part && !pattern::CHAPTER_WORD.is_match(&self.word)
+    }
+
     fn is_series(&self) -> bool {
         pattern::SERIES_WORD.is_match(&self.word)
     }
@@ -182,7 +208,10 @@ pub fn in_english(name: &str) -> String {
         let word = match mark.kind {
             Kind::Season if mark.is_season() => format!(" S{:02}", mark.number),
             Kind::Episode if !matches!(&*mark.word, "e" | "ep") => {
-                format!(" Episode {}", mark.number)
+                let first = mark
+                    .first
+                    .map_or(String::new(), |first| format!("{first}-"));
+                format!(" Episode {first}{}", mark.number)
             }
             _ => continue,
         };
