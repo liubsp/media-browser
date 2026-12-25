@@ -46,7 +46,7 @@ impl Api {
         api::Tile {
             id: item.id.to_string(),
             kind: kind(item),
-            title: item.title().to_owned(),
+            title: title(item),
             year: item.year(),
             duration_seconds: duration(item),
             badges: badges(item.technical.as_deref()),
@@ -63,7 +63,7 @@ impl Api {
         api::Tile {
             id: series.id.to_string(),
             kind: api::TileKind::Series,
-            title: series.name.clone(),
+            title: Some(series.name.clone()),
             year: series.year,
             duration_seconds: None,
             badges: series_badges(series),
@@ -133,13 +133,9 @@ impl Api {
         let shown = self.metadata.shown();
         let first = place.episodes.first().zip(item.series);
         let entry = first.and_then(|(number, id)| shown.episode(&id, place.season, *number));
-        let title = match &item.recognised {
-            Recognised::Episode { title, .. } => title.clone(),
-            _ => None,
-        };
         api::Episode {
             file: self.file(item),
-            title,
+            title: title(item),
             text: self.text(item),
             aired: entry.and_then(|episode| episode.aired.clone()),
             art: art(self.metadata.art_of(item)),
@@ -248,6 +244,14 @@ fn kind(item: &Item) -> api::TileKind {
         Recognised::Film { .. } => api::TileKind::Film,
         Recognised::Episode { .. } => api::TileKind::Episode,
         Recognised::Extra | Recognised::Unknown { .. } => api::TileKind::Video,
+    }
+}
+
+/// The name a page shows. An episode without a title has none: its file's name would pass for one.
+fn title(item: &Item) -> Option<String> {
+    match &item.recognised {
+        Recognised::Episode { title, .. } => title.clone(),
+        _ => Some(item.title().to_owned()),
     }
 }
 

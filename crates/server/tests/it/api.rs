@@ -89,7 +89,7 @@ async fn every_page_tells_what_there_is_and_every_video_its_permanent_link() {
     assert_eq!(urls, EPISODES.map(|path| shelf.link(&site.library, path)));
 
     let home = site.home().await;
-    assert_eq!((home.films, home.series), (films, tiles));
+    assert_eq!((&home.films, &home.series), (&films, &tiles));
     assert_eq!(
         home.recently_added.len(),
         3,
@@ -100,6 +100,16 @@ async fn every_page_tells_what_there_is_and_every_video_its_permanent_link() {
         .iter()
         .find(|tile| tile.kind == TileKind::Episode);
     assert_eq!(of_series.unwrap().episode.as_ref().unwrap().series, "Dark");
+
+    // An episode without a title says so, and its file's name isn't given out as one.
+    let second = &series.seasons[0].episodes[1];
+    assert_eq!(second.title, None);
+    let ids = [&first.file.id, &second.file.id, &films[0].id].map(String::as_str);
+    let tiles: Vec<Tile> = site
+        .json(&format!("/api/tiles?ids={}", ids.join(",")))
+        .await;
+    let titles_told: Vec<_> = tiles.iter().map(|tile| tile.title.as_deref()).collect();
+    assert_eq!(titles_told, [Some("Secrets"), None, Some("07")]);
 
     let found: Found = site.json("/api/search?q=secret").await;
     assert_eq!(

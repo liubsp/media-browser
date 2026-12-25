@@ -42,7 +42,8 @@ pub enum TileKind {
 pub struct Tile {
     pub id: String,
     pub kind: TileKind,
-    pub title: String,
+    /// `None` only for an episode without a title of its own: then its series and numbers name it.
+    pub title: Option<String>,
     pub year: Option<u16>,
     pub duration_seconds: Option<u64>,
     /// Such as `4K` and `HDR`.
@@ -146,6 +147,7 @@ pub struct Episode {
     pub file: File,
     #[serde(flatten)]
     pub place: Place,
+    /// `None` where it has none of its own: then its numbers name it.
     pub title: Option<String>,
     pub text: Option<String>,
     /// `YYYY-MM-DD`.
@@ -250,8 +252,8 @@ pub struct Refreshed {
 /// What would be deleted, for the question before it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Removal {
-    /// Of the film, episode, video or series.
-    pub title: String,
+    /// Of the film, episode, video or series; `None` for an episode without a title of its own.
+    pub title: Option<String>,
     pub videos: usize,
     /// With the subtitles and whatever else goes along.
     pub files: usize,

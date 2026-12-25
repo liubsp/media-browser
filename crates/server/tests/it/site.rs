@@ -163,8 +163,9 @@ impl Site {
     }
 }
 
+/// Without those of episodes that have none.
 pub fn titles(tiles: &[Tile]) -> Vec<String> {
-    tiles.iter().map(|tile| tile.title.clone()).collect()
+    tiles.iter().filter_map(|tile| tile.title.clone()).collect()
 }
 
 pub fn no_pictures() -> metadata::Options {
