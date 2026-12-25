@@ -36,27 +36,47 @@ impl Watch {
         let (root, path, changed) = (root.to_owned(), path.to_owned(), Arc::clone(changed));
         let started = std::thread::Builder::new()
             .name("watch".to_owned())
-            .spawn(move || match watch_folder(&root, &path, &changed, holds) {
-                Ok(watching) => {
-                    let _ = watcher.set(watching);
+            .spawn(move || {
+                if is_nfs(&path) {
                     tracing::info!(
-                        "the root {root:?} is watched: what this machine changes in it shows soon, and what other \
-                         machines change on a network disk at the next regular scan"
+                        "the root {root:?} is on NFS, which doesn't tell of changes: they show at the next regular \
+                         scan or when someone asks for one"
                     );
-                    // The scan may have passed what changed until now.
-                    changed.notify_one();
+                    return;
                 }
-                Err(error) => tracing::warn!(
-                    "the root {root:?} can't be watched, so changes in it show at the next regular scan or when \
-                     someone asks for one: {}",
-                    reason(&error)
-                ),
+                match watch_folder(&root, &path, &changed, holds) {
+                    Ok(watching) => {
+                        let _ = watcher.set(watching);
+                        tracing::info!(
+                            "the root {root:?} is watched: what this machine changes in it shows soon, and what \
+                             other machines change on a network disk at the next regular scan"
+                        );
+                        // The scan may have passed what changed until now.
+                        changed.notify_one();
+                    }
+                    Err(error) => tracing::warn!(
+                        "the root {root:?} can't be watched, so changes in it show at the next regular scan or when \
+                         someone asks for one: {}",
+                        reason(&error)
+                    ),
+                }
             });
         if let Err(error) = started {
             tracing::warn!("a root can't be watched: {error}");
         }
         watch
     }
+}
+
+/// A watch would list every folder there once more, and may ask about every file in it.
+#[cfg(target_os = "linux")]
+fn is_nfs(path: &Path) -> bool {
+    rustix::fs::statfs(path).is_ok_and(|disk| disk.f_type == rustix::fs::NFS_SUPER_MAGIC)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn is_nfs(_: &Path) -> bool {
+    false
 }
 
 fn watch_folder(
@@ -131,8 +151,10 @@ fn is_news(root: &Path, event: &Event, holds: &dyn Fn(&Path) -> bool) -> bool {
         if inside.iter().any(is_left_out) {
             return false;
         }
-        if matches!(kind(name), Kind::Video | Kind::Subtitle) {
-            return true;
+        match kind(name) {
+            Kind::Video | Kind::Subtitle => return true,
+            Kind::Other => return false,
+            Kind::Unknown => {}
         }
         match said {
             Said::File => false,

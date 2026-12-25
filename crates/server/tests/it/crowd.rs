@@ -217,15 +217,15 @@ async fn a_folder_with_an_odd_name_is_noticed() {
     let crowd = Crowd::new(10, 0);
     let library = crowd.shelf.open_with(crowd.options()).await;
     let shelf = &crowd.shelf;
-    shelf.add("elsewhere/Brazil.1985.jpg/Brazil.mkv");
-    shelf.rename("elsewhere/Brazil.1985.jpg", "Media/Brazil.1985.jpg");
+    shelf.add("elsewhere/Brazil.1985.x265/Brazil.mkv");
+    shelf.rename("elsewhere/Brazil.1985.x265", "Media/Brazil.1985.x265");
     until(&library, |library| library.films().len() == VIDEOS + 1).await;
-    shelf.rename("Media/Brazil.1985.jpg", "Media/Brazil.v1.zip");
+    shelf.rename("Media/Brazil.1985.x265", "Media/Brazil.v1.2160p");
     until(&library, |library| {
-        at(library, "Media/Brazil.v1.zip/Brazil.mkv").is_some()
+        at(library, "Media/Brazil.v1.2160p/Brazil.mkv").is_some()
     })
     .await;
-    std::fs::remove_dir_all(shelf.path("Media/Brazil.v1.zip")).unwrap();
+    std::fs::remove_dir_all(shelf.path("Media/Brazil.v1.2160p")).unwrap();
     until(&library, |library| library.films().len() == VIDEOS).await;
     // A finished download: the old name says nothing.
     std::fs::write(shelf.path("Media/Dune (2021).mkv.part"), "a film").unwrap();
