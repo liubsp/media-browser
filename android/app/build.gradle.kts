@@ -8,6 +8,11 @@ plugins {
 // `-PmediaBrowserSigning=<file>` or the environment variable ORG_GRADLE_PROJECT_mediaBrowserSigning.
 val signingFile = providers.gradleProperty("mediaBrowserSigning").orNull?.let { rootProject.file(it) }
 
+// One version for the programs and the app. Android refuses an update whose code is smaller.
+val appVersion = providers.fileContents(rootProject.layout.projectDirectory.file("../Cargo.toml")).asText.get()
+    .let { Regex("""(?m)^version = "(\d+)\.(\d+)\.(\d+)"$""").find(it) ?: error("no version in Cargo.toml") }
+    .groupValues.drop(1).map { it.toInt() }
+
 android {
     namespace = "io.github.mediabrowser"
     compileSdk = 36
@@ -17,8 +22,8 @@ android {
         applicationId = "io.github.mediabrowser"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = appVersion.let { (major, minor, patch) -> major * 1_000_000 + minor * 1_000 + patch }
+        versionName = appVersion.joinToString(".")
     }
 
     val releaseKey = signingFile?.let { file ->
