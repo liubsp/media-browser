@@ -17,6 +17,9 @@ use crate::stream::{subtitle_type, video_type};
 /// Where Windows and network storage keep deleted files.
 const TRASH: [&str; 2] = ["$RECYCLE.BIN", "#recycle"];
 
+/// At the top of Linux disks, where only root may read it.
+const LOST_AND_FOUND: &str = "lost+found";
+
 /// Endings that folders don't have. They only save questions where the system doesn't tell a file from a folder.
 const OTHER: &[&str] = &[
     "7z", "aac", "apk", "avif", "bak", "bin", "bmp", "bz2", "csv", "dat", "db", "dmg", "doc",
@@ -54,7 +57,9 @@ pub fn kind(name: &OsStr) -> Kind {
 
 /// Neither listed nor gone through.
 pub fn is_left_out(name: &OsStr) -> bool {
-    name.as_bytes().starts_with(b".") || TRASH.iter().any(|trash| name == *trash)
+    name.as_bytes().starts_with(b".")
+        || name == LOST_AND_FOUND
+        || TRASH.iter().any(|trash| name == *trash)
 }
 
 /// All paths begin inside the root.
@@ -63,7 +68,8 @@ pub enum Met {
     /// Something went between being listed and being looked at.
     Removal,
     /// What is there can't be told now: a folder that wasn't listed to its end counts as a whole.
-    Unreadable(PathBuf, io::Error),
+    /// `true` for a link that leads nowhere, where nothing can be missed.
+    Unreadable(PathBuf, io::Error, bool),
 }
 
 /// `progress` counts up while the disk answers.
@@ -77,7 +83,7 @@ pub fn walk(root: &Path, options: &Options, progress: &AtomicU64, mut met: impl 
                 continue;
             }
             Err(error) => {
-                met(Met::Unreadable(folder, error));
+                met(Met::Unreadable(folder, error, false));
                 continue;
             }
         };
@@ -96,7 +102,7 @@ pub fn walk(root: &Path, options: &Options, progress: &AtomicU64, mut met: impl 
                 }
                 Ok(Some(_)) => {}
                 Ok(None) => met(Met::Removal),
-                Err(error) => met(Met::Unreadable(inside, error)),
+                Err(Trouble { error, is_link }) => met(Met::Unreadable(inside, error, is_link)),
             }
         }
     }
@@ -139,8 +145,22 @@ fn list(
     Ok(entries)
 }
 
+struct Trouble {
+    error: io::Error,
+    is_link: bool,
+}
+
+impl From<io::Error> for Trouble {
+    fn from(error: io::Error) -> Self {
+        Self {
+            error,
+            is_link: false,
+        }
+    }
+}
+
 /// What is there, or `None` if nothing is any more. A link to nothing is an error.
-fn look(root: &Path, inside: &Path, options: &Options) -> io::Result<Option<Metadata>> {
+fn look(root: &Path, inside: &Path, options: &Options) -> Result<Option<Metadata>, Trouble> {
     let path = root.join(inside);
     (options.on_disk)(&path)?;
     let there = match std::fs::symlink_metadata(&path) {
@@ -150,13 +170,19 @@ fn look(root: &Path, inside: &Path, options: &Options) -> io::Result<Option<Meta
     if !there.is_symlink() {
         return Ok(Some(there));
     }
-    let there = std::fs::metadata(&path)?;
+    let there = std::fs::metadata(&path).map_err(|error| Trouble {
+        is_link: error.kind() == ErrorKind::NotFound,
+        error,
+    })?;
     let is_above = |folder: &Path| {
         let above = std::fs::metadata(root.join(folder));
         above.is_ok_and(|above| node(&above) == node(&there))
     };
     if there.is_dir() && inside.ancestors().skip(1).any(is_above) {
-        return Err(io::Error::other("it leads back to a folder it lies in"));
+        return Err(Trouble {
+            error: io::Error::other("it leads back to a folder it lies in"),
+            is_link: true,
+        });
     }
     Ok(Some(there))
 }

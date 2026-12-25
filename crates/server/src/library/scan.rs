@@ -165,6 +165,7 @@ impl Scanner {
                 folder,
                 files: HashMap::new(),
                 unreadable: HashSet::new(),
+                is_blind: false,
             },
             met_removal: false,
             problems: HashSet::new(),
@@ -183,7 +184,8 @@ impl Scanner {
                     seen.sight.files.insert(inside, file);
                 }
                 Met::Removal => seen.met_removal = true,
-                Met::Unreadable(inside, error) => {
+                Met::Unreadable(inside, error, is_link) => {
+                    seen.sight.is_blind |= !is_link;
                     let path = root.join(&inside);
                     seen.problems.insert(format!("{}: {error}", path.display()));
                     seen.sight.unreadable.insert(inside);
@@ -221,7 +223,7 @@ impl Scanner {
                 now
             },
             is_first,
-            is_mounted: state.folder.is_none_or(|known| known == folder),
+            is_mounted: state.folder.is_none_or(|known| known.1 == folder.1),
             places: gone_here.map(|record| record.inside.clone()).collect(),
         }
     }
@@ -277,7 +279,7 @@ impl Scanner {
             },
             listed: pending.appeared,
             appeared: pending.appeared,
-            stray: false,
+            stray: None,
             technical: None,
             probed: false,
         };

@@ -5,19 +5,17 @@
 //! better: a new file at a video's last place counts as that video in another version, and where several copies of one
 //! video are moved between disks or removed at once, they may get new links.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::os::unix::fs::PermissionsExt;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::time::{Duration, Instant};
 
-use axum::http::StatusCode;
-use media_browser_server::library::{Library, Options};
-use media_browser_server::link::MediaId;
-use media_browser_server::stream::MediaFiles;
-
+use media_browser_server::library::Options;
 use tokio::task::JoinSet;
 
-use crate::shelf::{Shelf, at, quick};
-use crate::support::{Server, serve_library};
+use self::world::{Video, World, bytes, root_of};
+use crate::shelf::quick;
+use crate::support::serve_library;
+
+mod world;
 
 /// The first two are on one disk. The third is on another, which keeps only every other second.
 const ROOTS: [&str; 3] = ["Media", "Shared", "More"];
@@ -25,291 +23,10 @@ const ROOTS: [&str; 3] = ["Media", "Shared", "More"];
 /// Marks the paths of files that lie where a disk isn't mounted.
 const STRAY: &str = "!";
 
-/// SplitMix64.
-struct Random(u64);
-
-impl Random {
-    fn next(&mut self) -> u64 {
-        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let mut z = self.0;
-        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        z ^ (z >> 31)
-    }
-
-    fn below(&mut self, limit: usize) -> usize {
-        (self.next() % limit as u64) as usize
-    }
-
-    fn one_in(&mut self, n: usize) -> bool {
-        self.below(n) == 0
-    }
-
-    fn pick<T: Clone>(&mut self, from: &[T]) -> Option<T> {
-        (!from.is_empty()).then(|| from[self.below(from.len())].clone())
-    }
-}
-
-type Content = usize;
-
-/// A file that is there.
-struct Video {
-    content: Content,
-    modified: SystemTime,
-    /// The link it has to answer under, once it was listed.
-    first: Option<String>,
-    /// Whether it was replaced since the last settling, and may not be moved too then.
-    is_replaced: bool,
-}
-
-/// What a link may give.
-#[derive(Default)]
-struct Given {
-    contents: BTreeSet<Content>,
-    /// Where its video was since it was last known.
-    places: BTreeSet<String>,
-}
-
-struct World {
-    seed: u64,
-    random: Random,
-    shelf: Shelf,
-    options: fn() -> Options,
-    library: Library,
-    server: Server,
-    videos: BTreeMap<String, Video>,
-    links: HashMap<String, Given>,
-    /// The contents that lay at each place since it was last known, and the last one before.
-    lain: HashMap<String, BTreeSet<Content>>,
-    contents: usize,
-    /// Contents that were there at a settling.
-    listed: BTreeSet<Content>,
-    /// Roots whose disk is away.
-    off: BTreeSet<&'static str>,
-    /// Whether one was away at any time since the last settling.
-    was_off: bool,
-    /// Copies of a content that went, or changed disks, since the last settling.
-    upset: HashMap<Content, usize>,
-    /// Contents that had several copies since the last settling.
-    several: BTreeSet<Content>,
-    /// The same as `upset` of roots that went away before a scan, which will see it once they are back.
-    unseen: HashMap<&'static str, (HashMap<Content, usize>, BTreeSet<Content>)>,
-    log: Vec<String>,
-    /// Whether the server is down, or can't write: then it isn't restarted.
-    is_limited: bool,
-}
-
-fn root_of(path: &str) -> &'static str {
-    let name = path.split('/').next().unwrap().trim_end_matches(STRAY);
-    ROOTS.into_iter().find(|root| *root == name).unwrap()
-}
-
-/// Of a file with this content: sizes repeat, as they do now and then.
-fn bytes(content: Content) -> String {
-    let text = format!("video {content} ");
-    let size = 40 + content % 37;
-    text.chars().cycle().take(size).collect()
-}
-
 impl World {
-    async fn new(seed: u64, options: fn() -> Options) -> Self {
-        let shelf = Shelf::new(&ROOTS);
-        let library = shelf.open_with(options()).await;
-        let server = serve_library(library.clone(), None).await;
-        Self {
-            seed,
-            random: Random(seed),
-            shelf,
-            options,
-            library,
-            server,
-            videos: BTreeMap::new(),
-            links: HashMap::new(),
-            lain: HashMap::new(),
-            contents: 0,
-            listed: BTreeSet::new(),
-            off: BTreeSet::new(),
-            was_off: false,
-            upset: HashMap::new(),
-            several: BTreeSet::new(),
-            unseen: HashMap::new(),
-            log: Vec::new(),
-            is_limited: false,
-        }
-    }
-
-    fn say(&mut self, what: String) {
-        self.log.push(what);
-    }
-
-    /// Complete at once, with its time.
-    fn write(&self, path: &str, content: Content, modified: SystemTime) {
-        let path = self.shelf.path(&path.replace(STRAY, ""));
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        let unfinished = path.with_file_name(".unfinished");
-        std::fs::write(&unfinished, bytes(content)).unwrap();
-        let file = std::fs::File::options()
-            .write(true)
-            .open(&unfinished)
-            .unwrap();
-        file.set_modified(modified).unwrap();
-        std::fs::rename(unfinished, path).unwrap();
-    }
-
-    fn some_time(&mut self) -> SystemTime {
-        let nanos = self.random.next() % 100_000_000_000_000;
-        UNIX_EPOCH + Duration::from_secs(1_700_000_000) + Duration::from_nanos(nanos)
-    }
-
-    /// A place where nothing lies, on a disk that is there.
-    fn free_place(&mut self) -> Option<String> {
-        let roots: Vec<_> = ROOTS
-            .into_iter()
-            .filter(|root| !self.off.contains(root))
-            .collect();
-        let root = self.random.pick(&roots)?;
-        let folder = self
-            .random
-            .pick(&["", "Severance/", "Severance/Season 1/", "new/"])?;
-        let name = self
-            .random
-            .pick(&["Alien", "brazil", "Contact", "Dune", "e01", "e02", "e03"])?;
-        let path = format!("{root}/{folder}{name}.mkv");
-        self.is_free(&path).then_some(path)
-    }
-
-    /// Also on disks that ignore case.
-    fn is_free(&self, path: &str) -> bool {
-        self.videos
-            .keys()
-            .all(|there| !there.eq_ignore_ascii_case(path))
-    }
-
-    fn some_video(&mut self) -> Option<String> {
-        let there = self
-            .videos
-            .keys()
-            .filter(|path| !self.off.contains(root_of(path)));
-        let there: Vec<String> = there.cloned().collect();
-        self.random.pick(&there)
-    }
-
-    /// A new file, which counts as another version of what was at its place.
-    fn written(&mut self, path: &str) -> (Content, SystemTime) {
-        self.contents += 1;
-        self.may_replace(path, self.contents);
-        (self.contents, self.some_time())
-    }
-
-    /// The video there may have been taken for any other copy of it, and so have that one's links.
-    fn may_replace(&mut self, path: &str, content: Content) {
-        let lain = self.lain.get(path).cloned().unwrap_or_default();
-        let stray = path.replacen('/', &format!("{STRAY}/"), 1);
-        for given in self.links.values_mut() {
-            if given.places.contains(path)
-                || given.places.contains(&stray)
-                || !given.contents.is_disjoint(&lain)
-            {
-                given.contents.insert(content);
-            }
-        }
-    }
-
-    fn has_inodes(&self) -> bool {
-        let there = std::fs::metadata(self.shelf.path("")).unwrap();
-        ((self.options)().node)(&there).is_some()
-    }
-
-    fn upset(&mut self, content: Content) {
-        *self.upset.entry(content).or_default() += 1;
-    }
-
-    /// Notes that the video at `from` may be at `to` now.
-    fn moves(&mut self, from: &str, to: &str) {
-        // Within a root, a scan sees both places, and the inode proves it.
-        if !self.has_inodes() || root_of(from) != root_of(to) {
-            self.upset(self.videos[from].content);
-        }
-        for given in self.links.values_mut() {
-            if given.places.contains(from) {
-                given.places.insert(to.to_owned());
-            }
-        }
-        self.note();
-        let content = self.videos[from].content;
-        if !self.listed.contains(&content) {
-            // Nobody knows that it comes from elsewhere.
-            self.may_replace(to, content);
-        }
-        if let Some(mut video) = self.videos.remove(from) {
-            if video.is_replaced {
-                video.first = None;
-            }
-            self.videos.insert(to.to_owned(), video);
-        }
-    }
-
-    /// Copies a file, with its time as far as the disk keeps it.
-    fn copy(&mut self, from: &str, to: &str) -> SystemTime {
-        let video = &self.videos[from];
-        let mut time = video.modified;
-        if root_of(to) == "More" {
-            let seconds = time.duration_since(UNIX_EPOCH).unwrap().as_secs();
-            time = UNIX_EPOCH + Duration::from_secs(seconds / 2 * 2);
-        }
-        let content = video.content;
-        self.write(to, content, time);
-        if !self.listed.contains(&content) {
-            // Both copies are new, and this one may be another version of what lay there.
-            self.may_replace(to, content);
-        }
-        // A new version that also lies elsewhere may be another video.
-        let video = self.videos.get_mut(from).unwrap();
-        if video.is_replaced {
-            video.first = None;
-        }
-        time
-    }
-
-    fn remove(&self, path: &str) {
-        self.shelf.remove(&path.replace(STRAY, ""));
-    }
-
-    fn copies(&self) -> HashMap<Content, usize> {
-        let mut copies = HashMap::new();
-        for video in self.videos.values() {
-            *copies.entry(video.content).or_default() += 1;
-        }
-        copies
-    }
-
-    /// Notes what lies where.
-    fn note(&mut self) {
-        self.several.extend(
-            self.copies()
-                .iter()
-                .filter(|(_, n)| **n > 1)
-                .map(|(c, _)| c),
-        );
-        for (path, video) in &self.videos {
-            self.lain
-                .entry(path.clone())
-                .or_default()
-                .insert(video.content);
-        }
-    }
-
-    fn rename(&self, from: &str, to: &str) {
-        self.shelf.rename(from, to);
-    }
-
-    fn crosses_disks(from: &str, to: &str) -> bool {
-        (root_of(from) == "More") != (root_of(to) == "More")
-    }
-
     async fn act(&mut self) {
         self.note();
-        let action = self.random.below(100);
+        let action = self.random.below(112);
         let video = self.some_video();
         match (action, video) {
             (0..14, _) | (14..86, None) => {
@@ -319,18 +36,7 @@ impl World {
                 if self.videos.len() > 15 {
                     return;
                 }
-                self.say(format!("add {path}"));
-                let (content, modified) = self.written(&path);
-                self.write(&path, content, modified);
-                self.videos.insert(
-                    path,
-                    Video {
-                        content,
-                        modified,
-                        first: None,
-                        is_replaced: false,
-                    },
-                );
+                self.add(path);
             }
             (14..38, Some(from)) => {
                 let Some(to) = self.free_place() else { return };
@@ -375,15 +81,7 @@ impl World {
                 self.say(format!("copy {from} {to}"));
                 let modified = self.copy(&from, &to);
                 let content = self.videos[&from].content;
-                self.videos.insert(
-                    to,
-                    Video {
-                        content,
-                        modified,
-                        first: None,
-                        is_replaced: false,
-                    },
-                );
+                self.videos.insert(to, Video::new(content, modified));
             }
             (62..68, Some(from)) => {
                 let Some(to) = self.free_place() else { return };
@@ -391,32 +89,8 @@ impl World {
                 self.move_by_copy(&from, &to).await;
             }
             (68..76, Some(path)) => {
-                self.say(format!("replace {path}"));
-                let had = self.videos[&path].content;
-                let (content, modified) = self.written(&path);
-                let is_moved = self.is_moved(&path);
-                let has_copies = self
-                    .videos
-                    .values()
-                    .filter(|video| video.content == had)
-                    .count()
-                    > 1
-                    || self.upset.contains_key(&had);
-                self.upset(had);
-                let mut video = self.videos.remove(&path).unwrap();
-                if is_moved || has_copies || video.is_replaced {
-                    video.first = None;
-                }
-                (video.content, video.modified, video.is_replaced) = (content, modified, true);
-                self.videos.insert(path.clone(), video);
-                if self.random.one_in(2) {
-                    self.write(&path, content, modified);
-                } else {
-                    // Into the same file.
-                    let file = self.shelf.path(&path);
-                    std::fs::write(&file, bytes(content)).unwrap();
-                    self.shelf.set_modified(&path, modified);
-                }
+                let in_place = self.random.one_in(2);
+                self.replace(&path, in_place);
             }
             (76..79, Some(from)) => {
                 let Some(to) = self.some_video() else { return };
@@ -430,10 +104,8 @@ impl World {
                 self.videos.insert(
                     to,
                     Video {
-                        content,
-                        modified,
-                        first: None,
                         is_replaced: true,
+                        ..Video::new(content, modified)
                     },
                 );
             }
@@ -451,10 +123,28 @@ impl World {
                 for _ in 0..self.random.below(3) {
                     Box::pin(self.act()).await;
                 }
-                self.library = self.shelf.open_with((self.options)()).await;
+                if self.random.one_in(3) {
+                    self.name_a_root_anew();
+                }
+                self.shift += self.random.next() % 2;
+                let options = (self.options)(self.shift);
+                self.library = self.shelf.open_with(options).await;
                 self.server = serve_library(self.library.clone(), None).await;
                 self.is_limited = false;
             }
+            (100..104, Some(from)) => {
+                let Some(to) = self.free_place() else { return };
+                if Self::crosses_disks(&from, &to) {
+                    return;
+                }
+                self.say(format!("edit {from}, rename it {to}, put another there"));
+                self.replace(&from, true);
+                self.moves(&from, &to);
+                self.rename(&from, &to);
+                self.add(from);
+            }
+            (104..109, _) => self.open_or_close(),
+            (109..112, _) if !self.is_limited => self.copy_a_root().await,
             (95..100, _) if !self.is_limited => {
                 self.is_limited = true;
                 self.say("no change can be written for a while".to_owned());
@@ -468,6 +158,133 @@ impl World {
             }
             _ => {}
         }
+    }
+
+    fn add(&mut self, path: String) {
+        self.say(format!("add {path}"));
+        let (content, modified) = self.written(&path);
+        self.write(&path, content, modified);
+        self.videos.insert(path, Video::new(content, modified));
+    }
+
+    fn replace(&mut self, path: &str, in_place: bool) {
+        self.say(format!("replace {path}, in place: {in_place}"));
+        let had = self.videos[path].content;
+        let (content, modified) = self.written(path);
+        let is_moved = self.is_moved(path);
+        let copies = self.videos.values().filter(|video| video.content == had);
+        let has_copies = copies.count() > 1 || self.upset.contains_key(&had);
+        self.upset(had);
+        let video = self.videos.get_mut(path).unwrap();
+        if is_moved || has_copies || video.is_replaced {
+            video.first = None;
+        }
+        (video.content, video.modified, video.is_replaced) = (content, modified, true);
+        video.is_same_file &= in_place;
+        video.had.insert(content);
+        if in_place {
+            std::fs::write(self.shelf.path(path), bytes(content)).unwrap();
+            self.shelf.set_modified(path, modified);
+        } else {
+            self.write(path, content, modified);
+        }
+    }
+
+    /// The settings name a root by another path, which leads to the same folder.
+    fn name_a_root_anew(&mut self) {
+        let index = self.random.below(ROOTS.len());
+        if self.off.contains(ROOTS[index]) {
+            return;
+        }
+        self.say(format!("another path for {}", ROOTS[index]));
+        let links = self.shelf.path("links");
+        std::fs::create_dir_all(&links).unwrap();
+        let folder = links.join(self.random.next().to_string());
+        std::fs::create_dir(&folder).unwrap();
+        let path = folder.join(ROOTS[index]);
+        std::os::unix::fs::symlink(self.shelf.path(ROOTS[index]), &path).unwrap();
+        self.shelf.settings.roots[index].path = path;
+        // Nothing there is a new version of what was known.
+        self.was_off = true;
+    }
+
+    /// Everything in a root is copied to a new disk, which takes its place.
+    async fn copy_a_root(&mut self) {
+        let root = ROOTS[self.random.below(ROOTS.len())];
+        if self.off.contains(root) || !self.closed.is_empty() {
+            return;
+        }
+        self.settle().await;
+        self.say(format!("all of {root} is copied to a new disk"));
+        self.library.close().await;
+        let old = format!("{root}.old");
+        self.rename(root, &old);
+        std::fs::create_dir(self.shelf.path(root)).unwrap();
+        for (path, video) in &self.videos {
+            if root_of(path) == root {
+                self.write(path, video.content, video.modified);
+            }
+        }
+        std::fs::remove_dir_all(self.shelf.path(&old)).unwrap();
+        let options = (self.options)(self.shift);
+        self.library = self.shelf.open_with(options).await;
+        self.server = serve_library(self.library.clone(), None).await;
+        self.settle().await;
+    }
+
+    fn open_or_close(&mut self) {
+        if let Some(folder) = self.closed.pop_first() {
+            self.say(format!("open {folder}"));
+            self.allow(&folder, 0o755);
+            self.returns(&folder);
+            return;
+        }
+        let folder = self
+            .random
+            .pick(&["Severance", "Severance/Season 1", "new"]);
+        let folder = format!("{}/{}", ROOTS[self.random.below(3)], folder.unwrap());
+        if self.off.contains(root_of(&folder)) || !self.shelf.path(&folder).exists() {
+            return;
+        }
+        // Some hide a video that was elsewhere, and another takes its place.
+        let hidden = self.some_video().filter(|from| {
+            let to = format!("{folder}/hidden.mkv");
+            !Self::crosses_disks(from, &to) && self.is_free(&to)
+        });
+        if let Some(from) = &hidden {
+            let to = format!("{folder}/hidden.mkv");
+            self.say(format!("rename {from} {to}"));
+            self.moves(from, &to);
+            self.rename(from, &to);
+        }
+        self.say(format!("close {folder}"));
+        self.allow(&folder, 0o000);
+        self.closed.insert(folder.clone());
+        self.goes(folder);
+        if let Some(from) = hidden.filter(|from| !self.is_closed(from)) {
+            self.add(from);
+        }
+    }
+
+    fn allow(&self, folder: &str, mode: u32) {
+        let permissions = PermissionsExt::from_mode(mode);
+        std::fs::set_permissions(self.shelf.path(folder), permissions).unwrap();
+    }
+
+    /// What happens while a root or a folder is away shows only when it is back.
+    fn goes(&mut self, what: String) {
+        self.note();
+        let since = (self.upset.clone(), self.several.clone());
+        self.unseen.insert(what, since);
+        self.was_off = true;
+    }
+
+    fn returns(&mut self, what: &str) {
+        let (upset, several) = self.unseen.remove(what).unwrap_or_default();
+        for (content, times) in upset {
+            *self.upset.entry(content).or_default() += times;
+        }
+        self.several.extend(several);
     }
 
     fn allow_writes(&self, allow: bool) {
@@ -505,11 +322,7 @@ impl World {
         if self.off.remove(root) {
             self.say(format!("mount {root}"));
             let _ = std::fs::remove_dir_all(self.shelf.path(root));
-            let (upset, several) = self.unseen.remove(root).unwrap_or_default();
-            for (content, times) in upset {
-                *self.upset.entry(content).or_default() += times;
-            }
-            self.several.extend(several);
+            self.returns(root);
             self.rename(&away, root);
             self.videos
                 .retain(|path, _| !path.starts_with(&format!("{root}{STRAY}/")));
@@ -519,7 +332,8 @@ impl World {
         let is_known = |(path, video): (&String, &Video)| {
             root_of(path) == root && video.first.is_some() && !self.is_moved(path)
         };
-        if !self.videos.iter().any(is_known) {
+        let has_closed = self.closed.iter().any(|folder| root_of(folder) == root);
+        if has_closed || !self.videos.iter().any(is_known) {
             return;
         }
         self.say(format!("unmount {root}"));
@@ -543,10 +357,7 @@ impl World {
         }
         self.rename(root, &away);
         self.off.insert(root);
-        self.note();
-        self.unseen
-            .insert(root, (self.upset.clone(), self.several.clone()));
-        self.was_off = true;
+        self.goes(root.to_owned());
         if self.random.one_in(3) {
             return;
         }
@@ -564,152 +375,14 @@ impl World {
                     }
                 }
                 self.write(&path, content, modified);
-                self.videos.insert(
-                    path,
-                    Video {
-                        content,
-                        modified,
-                        first: None,
-                        is_replaced: false,
-                    },
-                );
+                self.videos.insert(path, Video::new(content, modified));
             }
-        }
-    }
-
-    /// Asks for a video at any moment, as a player does.
-    async fn play(&mut self) {
-        let links: Vec<&String> = self.links.keys().collect();
-        let Some(link) = self.random.pick(&links).cloned() else {
-            return;
-        };
-        let path = link.strip_prefix("https://media.example").unwrap();
-        let reply = self.server.get(path, &[]).await;
-        if reply.status == StatusCode::OK {
-            let is_right = |content: &Content| bytes(*content).as_bytes() == reply.body;
-            let given = &self.links[&link];
-            let body = String::from_utf8_lossy(&reply.body);
-            assert!(
-                given.contents.iter().any(is_right),
-                "{link} plays {body}, not {:?}",
-                given.contents
-            );
-        }
-    }
-
-    /// Lets the library see everything, and compares.
-    async fn settle(&mut self) {
-        self.say("settle".to_owned());
-        self.library.rescan().await;
-        let id = |link: &str| -> MediaId { link.rsplit('/').nth(1).unwrap().parse().unwrap() };
-
-        self.note();
-        let copies = self.copies();
-        for (path, video) in &mut self.videos {
-            let root = root_of(path);
-            let is_stray = path.contains(STRAY);
-            let is_off = self.off.contains(root) && !is_stray;
-            let upset = self.upset.get(&video.content).copied().unwrap_or_default();
-            let excused = upset > 1 && self.several.contains(&video.content)
-                || video.is_replaced && self.was_off;
-            if excused {
-                video.first = None;
-            }
-            if let Some(first) = &video.first {
-                let file = self.library.file(&id(first));
-                let file = file.unwrap_or_else(|| panic!("{path} isn't found under {first}"));
-                // Another copy of the video may answer for it, or may have, on a disk that is away.
-                let there = file.path.strip_prefix(self.shelf.path("")).unwrap();
-                let there = root_of(there.to_str().unwrap());
-                let is_itself = file.path == self.shelf.path(&path.replace(STRAY, ""));
-                let is_away = !file.is_available && self.off.contains(there);
-                assert!(
-                    is_itself || is_away || copies[&video.content] > 1,
-                    "{path} {first}"
-                );
-                assert!(file.is_available || is_away, "{path} {first}");
-                if file.is_available {
-                    let body = std::fs::read(&file.path).unwrap();
-                    assert_eq!(
-                        String::from_utf8(body).unwrap(),
-                        bytes(video.content),
-                        "{path} {first}"
-                    );
-                }
-            }
-            if is_off {
-                continue;
-            }
-            let plain = path.replace(STRAY, "");
-            let item = at(&self.library, &plain);
-            // One that lies where a video of the missing disk belongs isn't listed.
-            let Some(item) = item.filter(|item| item.available) else {
-                assert!(is_stray, "{path} isn't listed");
-                continue;
-            };
-            let link = item.url(&self.shelf.settings.public_url);
-            self.links
-                .entry(link.clone())
-                .or_default()
-                .contents
-                .insert(video.content);
-            self.listed.insert(video.content);
-            video.first.get_or_insert(link);
-            video.is_replaced = false;
-        }
-
-        for (link, given) in &mut self.links {
-            let Some(file) = self.library.file(&id(link)) else {
-                continue;
-            };
-            let path = file
-                .path
-                .strip_prefix(self.shelf.path(""))
-                .unwrap()
-                .to_str()
-                .unwrap();
-            let mut path = path.to_owned();
-            if file.is_available {
-                let body = std::fs::read(&file.path);
-                let body = body.unwrap_or_else(|error| panic!("{link}, {path}: {error}"));
-                let body = String::from_utf8(body).unwrap();
-                let is_right = given.contents.iter().any(|content| bytes(*content) == body);
-                assert!(
-                    is_right,
-                    "{link} plays {body} at {path}, not {:?}",
-                    given.contents
-                );
-                if self.off.contains(root_of(&path)) {
-                    path = path.replacen('/', &format!("{STRAY}/"), 1);
-                }
-            }
-            given.places = BTreeSet::from([path]);
-        }
-        for (path, contents) in &mut self.lain {
-            if let Some(video) = self.videos.get(path) {
-                *contents = BTreeSet::from([video.content]);
-            } else {
-                // One that is elsewhere now went there.
-                contents.retain(|content| !copies.contains_key(content));
-            }
-        }
-        self.upset.clear();
-        self.several.clear();
-        self.was_off = !self.off.is_empty();
-    }
-}
-
-impl Drop for World {
-    fn drop(&mut self) {
-        if std::thread::panicking() {
-            let last = self.log.len().saturating_sub(60);
-            eprintln!("seed {}:\n{}", self.seed, self.log[last..].join("\n"));
         }
     }
 }
 
 /// Stops after the steps or the time.
-async fn run(seed: u64, options: fn() -> Options, steps: usize, time: Duration) -> usize {
+async fn run(seed: u64, options: fn(u64) -> Options, steps: usize, time: Duration) -> usize {
     let started = Instant::now();
     let mut world = World::new(seed, options).await;
     for step in 0..steps {
@@ -729,17 +402,20 @@ async fn run(seed: u64, options: fn() -> Options, steps: usize, time: Duration) 
     steps
 }
 
-fn with_inodes() -> Options {
+fn with_inodes(shift: u64) -> Options {
     Options {
+        // Nothing counts before it was seen twice.
+        settle: Duration::from_millis(3),
+        node: Box::new(move |file| Some((file.dev() + shift, file.ino()))),
         gather: Duration::from_millis(5),
         ..quick()
     }
 }
 
-fn without_inodes() -> Options {
+fn without_inodes(shift: u64) -> Options {
     Options {
-        node: |_| None,
-        ..with_inodes()
+        node: Box::new(|_| None),
+        ..with_inodes(shift)
     }
 }
 
@@ -767,7 +443,7 @@ async fn no_ordinary_action_breaks_a_link_for_long() {
         let left = time.saturating_sub(started.elapsed());
         let mut runs = JoinSet::new();
         for (seed, options) in (seed..).zip([
-            with_inodes as fn() -> Options,
+            with_inodes as fn(u64) -> Options,
             without_inodes,
             with_inodes,
             without_inodes,

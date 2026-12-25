@@ -86,7 +86,7 @@ pub struct Item {
     pub(super) node: Option<Node>,
     pub(super) listed: SystemTime,
     pub(super) appeared: SystemTime,
-    pub(super) stray: bool,
+    pub(super) stray: Option<u64>,
     pub(super) root_index: usize,
     /// The words it is found by.
     search: String,
@@ -316,8 +316,10 @@ pub(super) struct Catalogue {
 
 pub(super) struct RootState {
     pub name: String,
+    /// Where the settings say it is.
+    pub path: String,
     pub available: bool,
-    /// The folder it was at the last scan that found something, if there ever was one.
+    /// The folder it was at the last scan of that path that found something, if there ever was one.
     pub folder: Option<FolderId>,
     /// The number its disk had last. Network disks get another one with every mount.
     pub device: Option<u64>,
@@ -325,6 +327,10 @@ pub(super) struct RootState {
     pub paths: HashMap<PathBuf, MediaId>,
     /// When the last whole scan began that found it available.
     pub looked: Option<Instant>,
+    /// Whether that scan couldn't look everywhere.
+    pub is_blind: bool,
+    /// The places of new files that can't be the next version of the video that was there.
+    pub doubtful: HashSet<PathBuf>,
     /// Since when it isn't available.
     pub off_since: Option<Instant>,
     /// Whether a file in it can't be judged before other roots are looked at.

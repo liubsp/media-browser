@@ -7,6 +7,7 @@ mod probe;
 mod scan;
 mod scans;
 mod store;
+mod tables;
 mod walk;
 mod watch;
 
@@ -62,6 +63,7 @@ pub struct Looked {
     pub silent: Vec<String>,
 }
 
+type NodeOf = Box<dyn Fn(&Metadata) -> Option<(u64, u64)> + Send + Sync>;
 type OnDisk = Box<dyn Fn(&Path) -> io::Result<()> + Send + Sync>;
 
 /// What only tests change.
@@ -81,7 +83,7 @@ pub struct Options {
     /// How long a video that is gone keeps its link, in case it turns up again.
     pub remember: Duration,
     /// The device and inode of a file. A test pretends a disk without lasting inodes, or with another device number.
-    pub node: fn(&Metadata) -> Option<(u64, u64)>,
+    pub node: NodeOf,
     /// Whether listings tell files from folders. A test pretends a disk that gives names only.
     pub typed: bool,
     /// Asked before every listing of a folder and every look at a file, on the scan's thread: a test can hold up a disk
@@ -101,7 +103,7 @@ impl Default for Options {
             between_visits: Duration::from_secs(60),
             stall: Duration::from_secs(60),
             remember: Duration::from_secs(30 * 24 * 60 * 60),
-            node: |metadata| Some(scan::node(metadata)),
+            node: Box::new(|metadata| Some(scan::node(metadata))),
             typed: true,
             on_disk: Box::new(|_| Ok(())),
             on_request: Arc::new(|_| {}),
@@ -327,12 +329,19 @@ impl Library {
 
 impl MediaFiles for Library {
     fn file(&self, id: &MediaId) -> Option<MediaFile> {
-        let item = self.item(id)?;
-        let mut others = item.other_links.iter();
-        let other = others.find(|(other, _)| other == id);
+        let catalogue = self.0.read();
+        let video = catalogue.video(id)?;
+        let item = catalogue.items.get(&video);
+        let item = item.or_else(|| catalogue.copy_of(video))?;
+        // Its own names, also where a copy answers for it.
+        let (first, others) = match catalogue.gone.get(&video) {
+            Some(Gone { record, .. }) => (&record.link_name, &record.other_links),
+            None => (&item.link_name, &item.other_links),
+        };
+        let other = others.iter().find(|(other, _)| other == id);
         Some(MediaFile {
             path: item.path.clone(),
-            link_name: other.map_or(&item.link_name, |(_, name)| name).clone(),
+            link_name: other.map_or(first, |(_, name)| name).clone(),
             version: item.version,
             is_available: item.available,
             disk: self.0.disks[item.root_index].clone(),
@@ -463,6 +472,7 @@ impl Inner {
                 self.links.write(links::Change {
                     root: Some(RootRow {
                         name: state.name.clone(),
+                        path: state.path.clone(),
                         device: folder.0 as i64,
                         inode: folder.1 as i64,
                     }),
@@ -541,14 +551,20 @@ fn restore(
 ) -> anyhow::Result<(Catalogue, Finished)> {
     let now = SystemTime::now();
     let state = |root: &Root| {
+        let path: PathBuf = root.path.components().collect();
+        let path = path.to_string_lossy().into_owned();
         let row = stored.roots.iter().find(|row| row.name == root.name);
+        let row = row.filter(|row| row.path == path);
         RootState {
             name: root.name.clone(),
+            path,
             available: true,
             folder: row.map(|row| (row.device as u64, row.inode as u64)),
             device: row.map(|row| row.device as u64),
             paths: HashMap::new(),
             looked: None,
+            is_blind: false,
+            doubtful: HashSet::new(),
             off_since: None,
             waits: false,
         }

@@ -33,7 +33,8 @@ pub struct VideoRow {
     pub added: i64,
     pub listed: i64,
     pub appeared: i64,
-    pub stray: bool,
+    /// The inode of the folder it was seen in, if that wasn't the root's own.
+    pub stray: Option<i64>,
     /// Since when the file is gone.
     pub gone: Option<i64>,
 }
@@ -55,7 +56,7 @@ impl VideoRow {
             added: to_nanos(record.added),
             listed: to_nanos(record.listed),
             appeared: to_nanos(record.appeared),
-            stray: record.stray,
+            stray: record.stray.map(|inode| inode as i64),
             gone: gone.map(to_nanos),
         }
     }
@@ -84,7 +85,7 @@ impl VideoRow {
             added: from_nanos(self.added),
             listed: from_nanos(self.listed),
             appeared: from_nanos(self.appeared),
-            stray: self.stray,
+            stray: self.stray.map(|inode| inode as u64),
             technical: None,
             probed: false,
         })
@@ -97,6 +98,8 @@ impl VideoRow {
 pub struct RootRow {
     #[key]
     pub name: String,
+    /// Where it was then. Another path is another folder.
+    pub path: String,
     /// The folder it was then: what a disk that isn't mounted leaves is another.
     pub device: i64,
     pub inode: i64,
@@ -130,7 +133,7 @@ struct Links;
 
 impl Table for Links {
     const FILE: &str = "links.sqlite";
-    const VERSION: i64 = 1;
+    const VERSION: i64 = 2;
     const LOSS: &str = "Until then a restart may give renamed videos new links";
 
     type Stored = Stored;
@@ -173,6 +176,7 @@ impl Table for Links {
         }
         if let Some(root) = &change.root {
             RootRow::upsert_by_name(&root.name)
+                .path(&root.path)
                 .device(root.device)
                 .inode(root.inode)
                 .exec(db)

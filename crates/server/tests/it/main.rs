@@ -1,6 +1,7 @@
 //! The server's tests, as its users meet it: over HTTP, through links and settings files.
 
 mod crowd;
+mod doubts;
 mod lasting;
 mod library;
 mod links;

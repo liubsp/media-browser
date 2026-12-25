@@ -16,7 +16,7 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime};
 
 use super::catalogue::{Catalogue, FolderId, Item, Node, ROOTS_OWN, Version, set_available};
 use super::probe::Technical;
@@ -25,9 +25,6 @@ use crate::link::MediaId;
 /// A copy takes over the links of its original if it isn't older than this when the original goes. The links of older
 /// duplicates may be the ones in use.
 const FRESH_COPY: Duration = Duration::from_secs(24 * 60 * 60);
-
-/// 2026: a clock that says less wasn't set yet, as in small computers that just started.
-const CLOCK_IS_SET: Duration = Duration::from_secs(1_767_225_600);
 
 /// What is kept of a file, on the disk too.
 #[derive(Clone, Debug)]
@@ -47,8 +44,8 @@ pub struct Record {
     pub listed: SystemTime,
     /// When it last came from elsewhere, or came back.
     pub appeared: SystemTime,
-    /// Whether it lies where the root's disk should be mounted, and not on that disk.
-    pub stray: bool,
+    /// The inode of the folder it was seen in, if that was where the root's disk should be mounted and not that disk.
+    pub stray: Option<u64>,
     pub technical: Option<Arc<Technical>>,
     pub probed: bool,
 }
@@ -67,6 +64,21 @@ pub struct Sight {
     pub files: HashMap<PathBuf, File>,
     /// Folders and files that couldn't be read.
     pub unreadable: HashSet<PathBuf>,
+    /// Whether a video may lie where it couldn't look.
+    pub is_blind: bool,
+}
+
+/// The same beside what was known.
+struct Seen {
+    folder: FolderId,
+    began: Instant,
+    /// Where they were, the way they were.
+    present: Vec<MediaId>,
+    lost: Vec<MediaId>,
+    /// Those of the lost whose place can't be read.
+    hidden: HashSet<MediaId>,
+    /// New or changed ones.
+    files: BTreeMap<PathBuf, File>,
 }
 
 pub struct File {
@@ -111,6 +123,31 @@ impl Candidate {
     }
 }
 
+/// A file that isn't explained by a known video, as far as an edit or a copy leaves it.
+struct Loose {
+    path: PathBuf,
+    size: u64,
+    node: Option<Node>,
+}
+
+impl Loose {
+    fn new((path, file): (&PathBuf, &File)) -> Self {
+        Self {
+            path: path.clone(),
+            size: file.version.size,
+            node: file.node,
+        }
+    }
+}
+
+/// A lost or gone video, as it was at a place where a new file is.
+struct Former {
+    id: MediaId,
+    file: Loose,
+    /// The start of the last scan that found it.
+    seen: Option<Instant>,
+}
+
 /// Whether a video may be the file at a place, and whether that needs to hold for one video alone.
 type Evidence = (fn(&Candidate, &Path, &File) -> bool, bool);
 
@@ -141,56 +178,147 @@ impl Catalogue {
     pub fn finish_scan(&mut self, root: usize, sight: Sight, remember: Duration) -> Finished {
         let now = SystemTime::now();
         let mut done = Finished::default();
-        self.roots[root].device = Some(sight.folder.0);
+        let state = &mut self.roots[root];
+        (state.device, state.is_blind) = (Some(sight.folder.0), sight.is_blind);
+        let seen = self.compare(root, sight);
+        if self.is_disk(root, &seen) {
+            self.finish_disk(root, seen, now, &mut done);
+        } else {
+            self.finish_other_folder(root, seen, now, &mut done);
+        }
+        self.release_places(root, &mut done);
+        self.forget(now, remember, &mut done);
+        self.wake_waiting(root, &mut done);
+        done
+    }
+
+    fn compare(&self, root: usize, sight: Sight) -> Seen {
         let mut files = sight.files;
-        let (mut present, mut lost, mut hidden) = (Vec::new(), Vec::new(), HashSet::new());
+        let mut seen = Seen {
+            folder: sight.folder,
+            began: sight.began,
+            present: Vec::new(),
+            lost: Vec::new(),
+            hidden: HashSet::new(),
+            files: BTreeMap::new(),
+        };
         for id in self.ids_in(root) {
             let item = &self.items[&id];
             let is_here = |file: &File| file.version == item.version && file.node == item.node;
             if files.get(&item.inside).is_some_and(is_here) {
                 files.remove(&item.inside);
-                present.push(id);
+                seen.present.push(id);
                 continue;
             }
             let mut folders = item.inside.ancestors();
             if !sight.unreadable.is_empty() && folders.any(|f| sight.unreadable.contains(f)) {
-                hidden.insert(id);
+                seen.hidden.insert(id);
             }
-            lost.push(id);
+            seen.lost.push(id);
         }
-        let mut files: BTreeMap<PathBuf, File> = files
-            .into_iter()
-            .filter(|(_, file)| file.item.is_some())
-            .collect();
-        let mut pairs = self.recognise(root, &lost, &hidden, &files);
+        let files = files.into_iter().filter(|(_, file)| file.item.is_some());
+        seen.files = files.collect();
+        seen
+    }
 
-        let is_disks = |id: &MediaId| {
-            let item = self.items.get(id);
-            item.is_some_and(|item| item.root_index == root && !item.stray)
-        };
-        let is_other_folder = self.roots[root]
-            .folder
-            .is_some_and(|known| known != sight.folder);
-        let mut seen = present.iter().chain(pairs.iter().map(|(id, _)| id));
-        // Some disks get another number at every start, but then their videos are there.
-        let is_mounted =
-            !is_other_folder || seen.any(is_disks) || !self.ids_in(root).iter().any(is_disks);
-        if !is_mounted {
-            // Everything the disk holds stays as it is, and keeps its place.
-            files.retain(|path, _| self.at(root, path).is_none_or(|item| item.stray));
-            pairs.retain(|(_, path)| files.contains_key(path));
+    /// Whether the root's own disk was looked at, and not the folder it is mounted on or another disk.
+    fn is_disk(&self, root: usize, seen: &Seen) -> bool {
+        // Some disks get another number at every start.
+        let is_same = |known: FolderId| known.1 == seen.folder.1;
+        if self.roots[root].folder.is_none_or(is_same) {
+            return true;
         }
+        let mut disks: HashSet<MediaId> = self.ids_in(root).into_iter().collect();
+        disks.retain(|id| self.items[id].stray.is_none());
+        let pairs = self.recognise(root, seen);
+        let node = |id: &MediaId| self.items.get(id).and_then(|item| item.node);
+        let present = seen.present.iter().map(|id| (id, node(id)));
+        let moved = pairs.iter().map(|(id, path)| (id, seen.files[path].node));
+        let found = present.chain(moved).filter(|(id, _)| disks.contains(id));
+        let found: Vec<_> = found.collect();
+        // Copies have inodes of their own, so a few of them prove nothing.
+        let is_itself =
+            |(id, there): &(&MediaId, Option<Node>)| there.is_some() && *there == node(id);
+        found.iter().any(is_itself) || found.len() * 2 >= disks.len()
+    }
 
-        for id in present {
-            self.found(id, !is_mounted, &mut done);
+    fn finish_disk(&mut self, root: usize, mut seen: Seen, now: SystemTime, done: &mut Finished) {
+        let pairs = self.recognise(root, &seen);
+        self.settle_known(pairs, &mut seen, None, done);
+        self.hand_over(&mut seen.lost, now, done);
+        self.roots[root].waits = false;
+        // Without a folder that was the root before, or in another one, nothing is a new version of what was there.
+        let is_new = self.roots[root].folder.is_none();
+        if is_new {
+            for id in std::mem::take(&mut seen.lost) {
+                self.lose(id, now, done);
+            }
+            self.vacate(root, done);
+        }
+        let former = self.at_old_places(root, &seen);
+        self.doubt(root, &former, &seen.files);
+        self.wait_for_unfinished(&mut seen);
+        let twins = self.ask_about_twins(root, &seen.files, done);
+        if !is_new {
+            self.replace(root, &mut seen, former, &twins, done);
+        }
+        self.settle_rest(seen.lost, seen.files, None, now, done);
+
+        let state = &mut self.roots[root];
+        done.changed |= !std::mem::replace(&mut state.available, true);
+        (state.looked, state.off_since) = (Some(seen.began), None);
+    }
+
+    /// Everything that the disk holds, or that was seen in yet another folder, stays as it is and keeps its place.
+    fn finish_other_folder(
+        &mut self,
+        root: usize,
+        mut seen: Seen,
+        now: SystemTime,
+        done: &mut Finished,
+    ) {
+        let stray = Some(seen.folder.1);
+        let mut kept = HashSet::new();
+        for id in self.ids_in(root) {
+            if let Some(item) = self.items.get_mut(&id)
+                && item.stray != stray
+            {
+                kept.insert(id);
+                done.changed |= set_available(item, false);
+            }
+        }
+        seen.present.retain(|id| !kept.contains(id));
+        seen.lost.retain(|id| !kept.contains(id));
+        let is_free = |path: &Path| self.at(root, path).is_none_or(|item| item.stray == stray);
+        seen.files.retain(|path, _| is_free(path));
+
+        let pairs = self.recognise(root, &seen);
+        self.settle_known(pairs, &mut seen, stray, done);
+        self.roots[root].waits = false;
+        self.wait_for_unfinished(&mut seen);
+        self.ask_about_twins(root, &seen.files, done);
+        self.settle_rest(seen.lost, seen.files, stray, now, done);
+        self.switch_off(root, done);
+    }
+
+    /// Those that were found, in their places or in new ones, and those whose place can't be read.
+    fn settle_known(
+        &mut self,
+        pairs: Vec<(MediaId, PathBuf)>,
+        seen: &mut Seen,
+        stray: Option<u64>,
+        done: &mut Finished,
+    ) {
+        for id in &seen.present {
+            self.found(*id, stray, done);
         }
         let recognised: HashSet<MediaId> = pairs.iter().map(|(id, _)| *id).collect();
-        lost.retain(|id| !recognised.contains(id));
+        seen.lost.retain(|id| !recognised.contains(id));
         // All leave their old places before any takes its new one.
         let moved: Vec<(Item, Record, bool)> = pairs
             .into_iter()
             .filter_map(|(id, path)| {
-                let item = files.remove(&path)?.item?;
+                let item = seen.files.remove(&path)?.item?;
                 let was_gone = self.gone.contains_key(&id);
                 Some((item, self.take(id)?, was_gone))
             })
@@ -199,43 +327,34 @@ impl Catalogue {
             if !was_gone {
                 item.appeared = video.appeared;
             }
-            item.stray = !is_mounted;
+            item.stray = stray;
             item.take_over(video);
-            self.insert(item, &mut done);
+            self.insert(item, done);
         }
-
-        for id in &lost {
-            let is_kept = hidden.contains(id) || !is_mounted && !self.items[id].stray;
-            if is_kept && let Some(item) = self.items.get_mut(id) {
+        let hidden = &seen.hidden;
+        for id in seen.lost.extract_if(.., |id| hidden.contains(id)) {
+            if let Some(item) = self.items.get_mut(&id) {
                 done.changed |= set_available(item, false);
             }
         }
-        lost.retain(|id| !hidden.contains(id) && (is_mounted || self.items[id].stray));
-        if is_mounted {
-            self.hand_over(&mut lost, now, &mut done);
-        }
-        self.settle_places(root, &mut files, &mut lost, is_mounted, &mut done);
-        for id in lost {
-            self.lose(id, now, &mut done);
-        }
-        for (_, file) in files {
-            if let Some(mut item) = file.item {
-                item.stray = !is_mounted;
-                self.add(item, &mut done);
-            }
-        }
+    }
 
-        self.release_places(root, &mut done);
-        self.forget(now, remember, &mut done);
-        if is_mounted {
-            let state = &mut self.roots[root];
-            done.changed |= !std::mem::replace(&mut state.available, true);
-            (state.looked, state.off_since) = (Some(sight.began), None);
-        } else {
-            self.switch_off(root, &mut done);
+    /// What is left is gone, or new.
+    fn settle_rest(
+        &mut self,
+        lost: Vec<MediaId>,
+        files: BTreeMap<PathBuf, File>,
+        stray: Option<u64>,
+        now: SystemTime,
+        done: &mut Finished,
+    ) {
+        for id in lost {
+            self.lose(id, now, done);
         }
-        self.wake_waiting(root, &mut done);
-        done
+        for mut item in files.into_values().filter_map(|file| file.item) {
+            item.stray = stray;
+            self.add(item, done);
+        }
     }
 
     /// The root's entries stay, marked unavailable.
@@ -265,36 +384,15 @@ impl Catalogue {
         done.ask.extend(waiting.map(|(index, _)| index));
     }
 
-    /// A file that is no known video.
-    pub fn add(&mut self, mut item: Item, done: &mut Finished) {
-        let is_free = |id: &MediaId| {
-            !self.items.contains_key(id)
-                && !self.gone.contains_key(id)
-                && !self.others.contains_key(id)
-        };
-        // The id of its path may belong to a video that was there before and has moved.
-        let mut ids = (0..).map(|n| MediaId::nth(&item.root, &item.inside, n));
-        if let Some(id) = ids.find(is_free) {
-            item.id = id;
-            item.link_name.clone_from(&item.file_name);
-            self.insert(item, done);
-        }
-    }
-
     /// Puts together the lost and gone videos and the files, by the best evidence first.
-    fn recognise(
-        &self,
-        root: usize,
-        lost: &[MediaId],
-        hidden: &HashSet<MediaId>,
-        files: &BTreeMap<PathBuf, File>,
-    ) -> Vec<(MediaId, PathBuf)> {
+    fn recognise(&self, root: usize, seen: &Seen) -> Vec<(MediaId, PathBuf)> {
+        let files = &seen.files;
         if files.is_empty() {
             return Vec::new();
         }
         let sizes: HashSet<u64> = files.values().map(|file| file.version.size).collect();
         let mut videos: HashMap<u64, Vec<Candidate>> = HashMap::new();
-        let missing = lost.iter().map(|id| {
+        let missing = seen.lost.iter().map(|id| {
             let item = &self.items[id];
             Candidate {
                 id: *id,
@@ -302,7 +400,7 @@ impl Catalogue {
                 node: item.node,
                 place: Some(item.inside.clone()),
                 gone: None,
-                hidden: hidden.contains(id),
+                hidden: seen.hidden.contains(id),
             }
         });
         let gone = self
@@ -424,55 +522,28 @@ impl Catalogue {
         }
     }
 
-    /// Leaves in `files` those that are new videos, and in `lost` the videos that are gone. A new file at a video's
-    /// place is that video in another version, if the video can't be anywhere else.
-    fn settle_places(
-        &mut self,
-        root: usize,
-        files: &mut BTreeMap<PathBuf, File>,
-        lost: &mut Vec<MediaId>,
-        is_mounted: bool,
-        done: &mut Finished,
-    ) {
-        self.roots[root].waits = false;
-        // While a file is written, what was at its place stays listed.
-        lost.retain(|id| {
+    /// While a file is written, what was at its place stays listed.
+    fn wait_for_unfinished(&self, seen: &mut Seen) {
+        let files = &mut seen.files;
+        seen.lost.retain(|id| {
             let there = files.get(&self.items[id].inside);
             there.is_none_or(|file| self.is_complete(file))
         });
         files.retain(|_, file| self.is_complete(file));
-        if files.is_empty() {
-            return;
-        }
+    }
 
-        let mut places: HashMap<PathBuf, &Gone> = HashMap::new();
-        for gone in self.gone.values() {
-            let record = &gone.record;
-            if *record.root == self.roots[root].name && files.contains_key(&record.inside) {
-                let latest = places.entry(record.inside.clone()).or_insert(gone);
-                if latest.since < gone.since {
-                    *latest = gone;
-                }
-            }
-        }
-        let mut open: HashMap<u64, Vec<Version>> = HashMap::new();
-        for file in files.values() {
-            open.entry(file.version.size)
-                .or_default()
-                .push(file.version);
-        }
-        let is_open = |version: &Version| {
-            let alike = open.get(&version.size).into_iter().flatten();
-            alike.into_iter().any(|other| version.is_like(other))
-        };
-        let last_scan = self.roots[root].looked;
-        let mut replaced = Vec::new();
-        let mut waiting = Vec::new();
-        for (path, file) in &*files {
-            let mut is_other_video = false;
+    /// The new files that may be known videos, moved here or copied. The scan of such a video's root shows whether it is
+    /// missing there.
+    fn ask_about_twins(
+        &self,
+        root: usize,
+        files: &BTreeMap<PathBuf, File>,
+        done: &mut Finished,
+    ) -> HashSet<PathBuf> {
+        let mut twins = HashSet::new();
+        for (path, file) in files {
             for (id, _) in self.alike(&file.version) {
-                is_other_video = true;
-                // It may be that video, moved here: then the scan of its root shows that it is missing there.
+                twins.insert(path.clone());
                 let Some(twin) = self.items.get(&id) else {
                     continue;
                 };
@@ -482,24 +553,90 @@ impl Catalogue {
                     done.ask.insert(twin.root_index);
                 }
             }
-            if !is_mounted {
-                continue;
+        }
+        twins
+    }
+
+    /// The new files that lie where a video of the root was that is lost or gone, and those videos.
+    fn at_old_places(&self, root: usize, seen: &Seen) -> Vec<Former> {
+        let mut places: HashMap<&Path, &Gone> = HashMap::new();
+        for gone in self.gone.values() {
+            let record = &gone.record;
+            if *record.root == self.roots[root].name && seen.files.contains_key(&record.inside) {
+                let latest = places.entry(&record.inside).or_insert(gone);
+                if latest.since < gone.since {
+                    *latest = gone;
+                }
             }
-            let here = self.at(root, path).filter(|item| lost.contains(&item.id));
-            let video = match (here, places.get(path)) {
-                (Some(item), _) => (item.id, item.version, last_scan),
-                (None, Some(gone)) => (gone.record.id, gone.record.version, gone.seen),
-                (None, None) => continue,
+        }
+        let former = |path: &PathBuf| {
+            let here = self
+                .at(root, path)
+                .filter(|item| seen.lost.contains(&item.id));
+            let (id, size, node, last_seen) = match (here, places.get(path.as_path())) {
+                (Some(item), _) => {
+                    let last_scan = self.roots[root].looked;
+                    (item.id, item.version.size, item.node, last_scan)
+                }
+                (None, Some(Gone { record, seen, .. })) => {
+                    let node = self.node_in(root, Some(root), record.node);
+                    (record.id, record.version.size, node, *seen)
+                }
+                (None, None) => return None,
             };
-            let (id, version, seen) = video;
-            if is_other_video || is_open(&version) {
+            let path = path.clone();
+            Some(Former {
+                id,
+                file: Loose { path, size, node },
+                seen: last_seen,
+            })
+        };
+        seen.files.keys().filter_map(former).collect()
+    }
+
+    /// Notes the places where something hints that the old video is still somewhere, or that the new file is another
+    /// known one. The hint lasts until the new file is decided, since a video that is moved again may be missed later.
+    fn doubt(&mut self, root: usize, former: &[Former], files: &BTreeMap<PathBuf, File>) {
+        let loose: Vec<Loose> = files.iter().map(Loose::new).collect();
+        let is_doubtful = |old: &&Former| {
+            let path = &old.file.path;
+            let new = Loose::new((path, &files[path]));
+            self.is_elsewhere(root, old.id, &old.file, &loose)
+                || self.is_elsewhere(root, old.id, &new, &[])
+        };
+        let doubtful = former.iter().filter(is_doubtful);
+        let doubtful: Vec<_> = doubtful.map(|old| old.file.path.clone()).collect();
+        let known = &mut self.roots[root].doubtful;
+        known.retain(|path| files.contains_key(path));
+        known.extend(doubtful);
+    }
+
+    /// A new file at a video's place is that video in another version, but only if nothing hints that the video is still
+    /// somewhere: a link that ends does less harm than one that plays another video.
+    fn replace(
+        &mut self,
+        root: usize,
+        seen: &mut Seen,
+        former: Vec<Former>,
+        twins: &HashSet<PathBuf>,
+        done: &mut Finished,
+    ) {
+        let (files, lost) = (&mut seen.files, &mut seen.lost);
+        let mut replaced = Vec::new();
+        let mut waiting = Vec::new();
+        for old in former {
+            let (id, path) = (old.id, old.file.path);
+            let Some(file) = files.get(&path) else {
+                continue;
+            };
+            if twins.contains(&path) || self.roots[root].doubtful.contains(&path) {
                 continue;
             }
-            match self.elsewhere(root, seen, file.since) {
-                Elsewhere::No => replaced.push((id, path.clone())),
+            match self.elsewhere(root, old.seen, file.since) {
+                Elsewhere::No => replaced.push((id, path)),
                 Elsewhere::Ask(roots) => {
                     done.ask.extend(roots);
-                    waiting.push((id, path.clone()));
+                    waiting.push((id, path));
                 }
                 Elsewhere::Perhaps => {}
             }
@@ -522,6 +659,20 @@ impl Catalogue {
         }
     }
 
+    /// Whether anything but the video `id` may be the same file as this one, edited or copied with a time of its own.
+    fn is_elsewhere(&self, root: usize, id: MediaId, file: &Loose, loose: &[Loose]) -> bool {
+        let is_same = |size: u64, node: Option<Node>| {
+            size == file.size || node.is_some() && node == file.node
+        };
+        let mut others = self.items.values().filter(|item| item.id != id);
+        others.any(|item| {
+            let node = self.node_in(root, Some(item.root_index), item.node);
+            is_same(item.version.size, node)
+        }) || loose
+            .iter()
+            .any(|other| other.path != file.path && is_same(other.size, other.node))
+    }
+
     /// Just like a video we know, down to the time, it is complete too.
     fn is_complete(&self, file: &File) -> bool {
         file.is_settled
@@ -530,20 +681,12 @@ impl Catalogue {
                 .any(|(_, version)| version == file.version)
     }
 
-    /// All videos that a file with this version may be, those that are gone included.
-    pub fn alike(&self, version: &Version) -> impl Iterator<Item = (MediaId, Version)> {
-        let same_size = self.by_size.get(&version.size).into_iter().flatten();
-        let versions = same_size.filter_map(|id| {
-            let here = self.items.get(id).map(|item| item.version);
-            let version = here.or_else(|| Some(self.gone.get(id)?.record.version))?;
-            Some((*id, version))
-        });
-        versions.filter(|(_, other)| version.is_like(other))
-    }
-
     /// Whether a video that isn't where it was in `root` may be in another root. `seen` is the last scan that found it,
     /// `since` when another file was first at its place.
     fn elsewhere(&self, root: usize, seen: Option<Instant>, since: Instant) -> Elsewhere {
+        if self.roots.iter().any(|root| root.is_blind) {
+            return Elsewhere::Perhaps;
+        }
         let mut ask = BTreeSet::new();
         for (index, other) in self.roots.iter().enumerate() {
             if index == root {
@@ -564,133 +707,12 @@ impl Catalogue {
             Elsewhere::Ask(ask)
         }
     }
-
-    pub fn at(&self, root: usize, inside: &Path) -> Option<&Arc<Item>> {
-        self.items.get(self.roots[root].paths.get(inside)?)
-    }
-
-    fn ids_in(&self, root: usize) -> Vec<MediaId> {
-        self.roots[root].paths.values().copied().collect()
-    }
-
-    /// It is where it was.
-    fn found(&mut self, id: MediaId, stray: bool, done: &mut Finished) {
-        let Some(item) = self.items.get_mut(&id) else {
-            return;
-        };
-        done.changed |= set_available(item, true);
-        if item.stray != stray {
-            Arc::make_mut(item).stray = stray;
-            done.touched.insert(id);
-        }
-    }
-
-    pub fn insert(&mut self, item: Item, done: &mut Finished) {
-        done.changed = true;
-        done.touched.insert(item.id);
-        let paths = &mut self.roots[item.root_index].paths;
-        paths.insert(item.inside.clone(), item.id);
-        self.index(&item.record());
-        self.items.insert(item.id, Arc::new(item));
-    }
-
-    fn lose(&mut self, id: MediaId, now: SystemTime, done: &mut Finished) {
-        let seen = self
-            .items
-            .get(&id)
-            .and_then(|item| self.roots[item.root_index].looked);
-        if let Some(record) = self.take(id) {
-            done.changed = true;
-            done.touched.insert(id);
-            self.index(&record);
-            let gone = Gone {
-                record,
-                since: now,
-                seen,
-            };
-            self.gone.insert(id, gone);
-        }
-    }
-
-    /// Takes a video out, whether it is there or gone.
-    fn take(&mut self, id: MediaId) -> Option<Record> {
-        let record = if let Some(gone) = self.gone.remove(&id) {
-            gone.record
-        } else {
-            let item = self.items.remove(&id)?;
-            let paths = &mut self.roots[item.root_index].paths;
-            // Another video may lie there by now.
-            if paths.get(&item.inside) == Some(&id) {
-                paths.remove(&item.inside);
-            }
-            item.record()
-        };
-        let size = record.version.size;
-        if let Some(alike) = self.by_size.get_mut(&size) {
-            alike.remove(&id);
-            if alike.is_empty() {
-                self.by_size.remove(&size);
-            }
-        }
-        for (other, _) in &record.other_links {
-            self.others.remove(other);
-        }
-        Some(record)
-    }
-
-    /// Finds a video, there or gone, by its size and its other links.
-    pub fn index(&mut self, video: &Record) {
-        self.by_size
-            .entry(video.version.size)
-            .or_default()
-            .insert(video.id);
-        for (other, _) in &video.other_links {
-            self.others.insert(*other, video.id);
-        }
-    }
-
-    /// Where another video came to lie, a video that is gone has no claim any more: what comes there next replaces the
-    /// other.
-    fn release_places(&mut self, root: usize, done: &mut Finished) {
-        let new = done.touched.iter().filter_map(|id| self.items.get(id));
-        let new = new.filter(|item| item.root_index == root);
-        let places: HashSet<&Path> = new.map(|item| item.inside.as_path()).collect();
-        if places.is_empty() {
-            return;
-        }
-        for (id, gone) in &mut self.gone {
-            let record = &mut gone.record;
-            if *record.root == self.roots[root].name && places.contains(&*record.inside) {
-                record.inside = PathBuf::new();
-                done.touched.insert(*id);
-            }
-        }
-    }
-
-    fn forget(&mut self, now: SystemTime, remember: Duration, done: &mut Finished) {
-        let is_set = |time: SystemTime| time >= UNIX_EPOCH + CLOCK_IS_SET;
-        let mut expired = Vec::new();
-        for (id, gone) in &mut self.gone {
-            if is_set(now) && !is_set(gone.since) {
-                gone.since = now;
-                done.touched.insert(*id);
-            }
-            let age = now.duration_since(gone.since);
-            if age.is_ok_and(|age| age > remember) {
-                expired.push(*id);
-            }
-        }
-        for id in expired {
-            self.take(id);
-            done.touched.insert(id);
-        }
-    }
 }
 
 enum Elsewhere {
     No,
     /// These roots have to be looked at first.
     Ask(BTreeSet<usize>),
-    /// On a disk that went away meanwhile.
+    /// On a disk that went away meanwhile, or where nobody could look.
     Perhaps,
 }

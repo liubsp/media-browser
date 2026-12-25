@@ -239,7 +239,7 @@ async fn a_new_number_for_the_disk_changes_no_link() {
     shelf.rename("Media/one.mkv", "Media/three.mkv");
     shelf.rename("Media/two.mkv", "Media/four.mkv");
     let options = Options {
-        node: |metadata| Some((metadata.dev() + 1, metadata.ino())),
+        node: Box::new(|metadata| Some((metadata.dev() + 1, metadata.ino()))),
         ..quick()
     };
     let library = shelf.open_with(options).await;

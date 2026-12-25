@@ -260,7 +260,7 @@ async fn films_that_cannot_be_told_apart_get_new_links() {
     }
     let library = shelf
         .open_with(Options {
-            node: |_| None,
+            node: Box::new(|_| None),
             ..quick()
         })
         .await;
