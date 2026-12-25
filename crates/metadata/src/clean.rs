@@ -139,7 +139,7 @@ pattern!(COUNTRY, r"^(.*\S)\s+(US|UK|USA|GB|AU|NZ|CA)$");
 pattern!(TWO_NAMES, r"(?i)\s+(?:aka|a\.k\.a\.?|a k a)\s+|\s*[/|~]\s*");
 pattern!(SUBTITLE, r"\s+[-–—]+\s+|\s*:\s+");
 
-/// Words of a single-word folder that sorts films rather than naming one.
+/// Words of a single-word folder that sorts videos rather than naming one.
 const SHELVES: [&str; 22] = [
     "movie",
     "movies",
@@ -165,7 +165,7 @@ const SHELVES: [&str; 22] = [
     "disc",
 ];
 
-/// Whether `title` is a folder's name that sorts films.
+/// Whether `title` is the name of a folder that sorts videos.
 pub(crate) fn is_shelf(title: &str) -> bool {
     SHELVES.contains(&title.trim().to_lowercase().as_str())
 }

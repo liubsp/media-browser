@@ -42,7 +42,9 @@ pub async fn find(provider: &impl Provider, clues: &Clues) -> Result<Option<Matc
         return hunt.complete(entry, score).await.map(Some);
     }
     for query in searches(clues) {
-        for candidate in provider.search(&query).await? {
+        let found = provider.search(&query).await?;
+        debug!("{what:?}: {} results for {query}", found.len());
+        for candidate in found {
             hunt.add(candidate);
         }
         hunt.look_closer().await?;
@@ -53,7 +55,11 @@ pub async fn find(provider: &impl Provider, clues: &Clues) -> Result<Option<Matc
     if let Verdict::Clear(at) = hunt.verdict(true) {
         return hunt.take(at, what).await.map(Some);
     }
-    hunt.explain_nothing(what);
+    info!(
+        "nothing convincing for {what:?} among {} entries",
+        hunt.seen.len()
+    );
+    hunt.explain_others(what);
     Ok(None)
 }
 
@@ -264,6 +270,7 @@ impl<P: Provider> Hunt<'_, P> {
             entry.year().unwrap_or_default(),
             seen.score
         );
+        self.explain_others(what);
         self.complete(entry, seen.score).await
     }
 
@@ -274,20 +281,27 @@ impl<P: Provider> Hunt<'_, P> {
         Ok(Match { entry, score })
     }
 
-    fn explain_nothing(&self, what: &str) {
+    /// Tells of the entries not taken: the nearest ones, and how many could have come close but were never looked at.
+    fn explain_others(&self, what: &str) {
         let mut ranked: Vec<&Seen> = self.seen.iter().collect();
         ranked.sort_by_key(|seen| Reverse(seen.score.points()));
-        info!(
-            "nothing convincing for {what:?} among {} entries",
-            ranked.len()
-        );
         for seen in ranked.iter().take(3) {
+            let state = if seen.score.is_enough() {
+                "convinces but for its rivals"
+            } else {
+                "doesn't convince"
+            };
             debug!(
-                "{what:?} may be {:?} ({}): {}",
+                "{what:?}: {:?} ({}) {state}, {}",
                 seen.candidate.title,
                 seen.candidate.year.unwrap_or_default(),
                 seen.score
             );
+        }
+        let unseen = |seen: &&Seen| seen.entry.is_none() && !seen.is_gone && seen.promise >= ENOUGH;
+        let unseen = self.seen.iter().filter(unseen).count();
+        if unseen > 0 {
+            debug!("{what:?}: {unseen} other results were not looked at closely");
         }
     }
 }

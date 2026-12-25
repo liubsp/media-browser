@@ -4,7 +4,7 @@ use crate::clean::{self, Name, is_shelf, split_humps};
 use crate::text::words;
 use crate::{Clues, EntryKind, Kind, Query};
 
-/// No film or series is worth more searches than this.
+/// No video is worth more searches than this.
 pub const MAX_SEARCHES: usize = 12;
 
 /// How many of them are kept for shortened titles.
@@ -165,7 +165,7 @@ fn with_umlauts(text: &str) -> String {
         .fold(text.to_owned(), |text, (from, to)| text.replace(from, to))
 }
 
-/// The title with its numbers from 2 written as in `names`. A first film has none, and a title may begin with one.
+/// The title with its numbers from 2 written as in `names`. The first of several has none, and a title may begin with one.
 fn with_numbers(text: &str, names: &[&str]) -> String {
     let spelled = text.split_whitespace().enumerate().map(|(at, word)| {
         let number: usize = word.trim_start_matches('0').parse().unwrap_or(0);

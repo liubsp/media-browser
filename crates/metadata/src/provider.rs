@@ -68,6 +68,18 @@ pub struct Query {
     pub kind: EntryKind,
 }
 
+/// `film "Heat" of 1995`
+impl fmt::Display for Query {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let kind = match self.kind {
+            EntryKind::Film => "film",
+            EntryKind::Series => "series",
+        };
+        write!(f, "{kind} {:?}", self.title)?;
+        self.year.map_or(Ok(()), |year| write!(f, " of {year}"))
+    }
+}
+
 /// An entry as far as it is known: a search tells less than the entry's own page.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Candidate {

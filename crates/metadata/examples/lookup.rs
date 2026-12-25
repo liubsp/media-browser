@@ -4,8 +4,11 @@
 //! TMDB_KEY=... cargo run -p media-browser-metadata --example lookup < names.txt
 //! ```
 //!
-//! Each line holds a name as a file or folder has it. After a `|` may follow the length in minutes and, for a series,
-//! an episode that is there: `Heat 1995 | 170`, `The Office US | 22 3x17`.
+//! Each line holds a name as a file or folder has it, and maybe further ones, such as the title inside the file, after
+//! a `;`. After a `|` may follow the length in minutes and, for a series, an episode that is there:
+//! `Heat 1995 | 170`, `mtrx ; The Matrix | 136`, `The Office US | 22 3x17`.
+//!
+//! It shows every search with the number of its results, why the entry was taken, and what spoke against the others.
 
 use std::io::stdin;
 use std::time::Duration;
@@ -23,7 +26,10 @@ fn clues(line: &str) -> Clues {
         })
         .collect();
     Clues {
-        titles: vec![name.trim().to_owned()],
+        titles: name
+            .split(';')
+            .map(|title| title.trim().to_owned())
+            .collect(),
         year: None,
         kind: if episodes.is_empty() {
             Kind::Unsure
@@ -53,8 +59,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         if line.trim().is_empty() {
             continue;
         }
-        match find(&tmdb, &clues(&line)).await? {
-            Some(found) => {
+        match find(&tmdb, &clues(&line)).await {
+            Ok(Some(found)) => {
                 let year = found.entry.year().unwrap_or_default();
                 println!(
                     "{line}\n    -> {} ({year}), {:?}\n",
@@ -62,7 +68,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     found.entry.id()
                 );
             }
-            None => println!("{line}\n    -> nothing\n"),
+            Ok(None) => println!("{line}\n    -> nothing\n"),
+            Err(error) => println!("{line}\n    -> failed: {error}\n"),
         }
     }
     Ok(())

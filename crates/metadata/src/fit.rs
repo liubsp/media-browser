@@ -217,7 +217,7 @@ fn compare_words(
                 .all(|&at| at >= main || !title[at].is_telling());
         let numbers: Vec<u32> = missing.iter().filter_map(|&at| title[at].number).collect();
         cost += if numbers.iter().any(|number| *number != 1) {
-            // Another part of a series of films.
+            // Another sequel.
             DIFFERENT
         } else if is_subtitle && is_numbered {
             // `Terminator 2` names the film as well as `Terminator 2: Judgment Day`.
@@ -263,7 +263,7 @@ fn compare_words(
         let explained = |at: usize| {
             let is_followed =
                 (at + 1..name.len()).any(|at| stands_for[at].is_some() && name[at].is_telling());
-            // The first film of several has no number of its own. `3 - The Return of the King` tells a place in a
+            // The first of several has no number of its own. `3 - The Return of the King` tells a place in a
             // collection.
             name[at]
                 .number

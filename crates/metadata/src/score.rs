@@ -2,6 +2,10 @@
 //!
 //! The points are set so that a title that fits word for word is just enough by itself. A title that fits less needs
 //! the year, the running time or the episodes to speak for the entry, and what speaks against it can outweigh a title.
+//! Nothing makes up for words that only one of the two titles has and that nothing explains.
+//!
+//! Many entries share a title. So a length that doesn't fit closely isn't enough, whatever the points, unless something
+//! else tells them apart: the exact year, the country, a second name, a long title or the number of a sequel.
 
 use std::fmt;
 use std::time::Duration;

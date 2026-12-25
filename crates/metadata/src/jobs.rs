@@ -299,7 +299,7 @@ struct Run<'a, S, P, C> {
 impl<S: JobStore, P: Provider + 'static, C: Clock + Clone> Run<'_, S, P, C> {
     /// Starts what is due, then waits for whatever comes first: a job's end, a new job, or the next one due.
     async fn step(&mut self) -> Result<(), S::Error> {
-        // One picture at least comes in between, or the first thousand films would be shown without any for long.
+        // One picture at least comes in between, or a new library would be shown without any for long.
         for (source, most) in [
             (Source::Pictures, 1),
             (Source::Entries, AT_ONCE),
