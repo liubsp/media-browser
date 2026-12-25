@@ -335,14 +335,15 @@ async fn a_series_removed_during_a_scan_goes_as_a_whole() {
 
     // As another program would, once the scan has seen the first half.
     let seasons = AtomicUsize::new(0);
-    let on_folder = move |folder: &Path| {
+    let on_disk = move |folder: &Path| {
         let above = folder.parent().unwrap();
         if above.ends_with("Doomed") && seasons.fetch_add(1, Ordering::Relaxed) == 2 {
             std::fs::remove_dir_all(above).unwrap();
         }
+        Ok(())
     };
     let options = Options {
-        on_folder: Box::new(on_folder),
+        on_disk: Box::new(on_disk),
         ..quick()
     };
     let library = Library::open(&shelf.settings, options).await.unwrap();
@@ -417,7 +418,7 @@ async fn a_film_appears_once_it_is_copied() {
 static STUCK: Mutex<bool> = Mutex::new(false);
 static FREED: Condvar = Condvar::new();
 
-fn wait_while_stuck(folder: &Path) {
+fn wait_while_stuck(folder: &Path) -> std::io::Result<()> {
     if folder
         .file_name()
         .unwrap()
@@ -428,6 +429,7 @@ fn wait_while_stuck(folder: &Path) {
         let stuck = STUCK.lock().unwrap();
         drop(FREED.wait_while(stuck, |stuck| *stuck).unwrap());
     }
+    Ok(())
 }
 
 struct Stuck;
@@ -461,7 +463,7 @@ async fn a_hanging_disk_holds_up_neither_the_start_nor_other_roots_nor_streams()
     shelf.add("More/Contact (1997).mkv");
     let options = Options {
         stall: Duration::from_millis(300),
-        on_folder: Box::new(wait_while_stuck),
+        on_disk: Box::new(wait_while_stuck),
         ..quick()
     };
     let library = Library::open(&shelf.settings, options).await.unwrap();
@@ -478,4 +480,23 @@ async fn a_hanging_disk_holds_up_neither_the_start_nor_other_roots_nor_streams()
 
     drop(stuck);
     until(&library, |library| library.films()[0].available).await;
+}
+
+#[tokio::test]
+async fn links_are_followed_but_not_in_circles() {
+    let shelf = Shelf::new(&["Media"]);
+    shelf.add(ALIEN);
+    shelf.add("elsewhere/Severance/s01e01.mkv");
+    shelf.add("elsewhere/Brazil.mkv");
+    let link = |to: &str, from: &str| {
+        std::os::unix::fs::symlink(shelf.path(to), shelf.path(from)).unwrap();
+    };
+    link("elsewhere/Severance", "Media/Severance");
+    link("elsewhere/Brazil.mkv", "Media/Brazil (1985).mkv");
+    link("elsewhere/nothing.mkv", "Media/Broken (2000).mkv");
+    link("Media", "elsewhere/Severance/back");
+    let library = shelf.open().await;
+    assert_eq!(film_titles(&library), ["Alien", "Brazil"]);
+    assert_eq!(library.series().len(), 1);
+    assert_eq!(library.recently_added(10).len(), 3);
 }

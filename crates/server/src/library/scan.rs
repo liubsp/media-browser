@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::fs::Metadata;
-use std::io::{self, ErrorKind};
+use std::io;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -10,21 +10,17 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use tokio::sync::Notify;
-use walkdir::{DirEntry, WalkDir};
 
 use super::catalogue::{FolderId, Item, Node, Version, file_name, from_nanos, to_nanos};
 use super::identity::{File, Record, Sight};
+use super::walk::{self, Met};
 use super::watch::Watch;
 use super::{Inner, Options};
 use crate::link::MediaId;
 use crate::settings::Root;
-use crate::stream::film_type;
 
 /// New files are shown at least this often during a long scan.
 const SHOW_EVERY: Duration = Duration::from_millis(200);
-
-/// Where Windows and network storage keep deleted files.
-const TRASH: [&str; 2] = ["$RECYCLE.BIN", "#recycle"];
 
 /// How often a scan starts over because files were removed under it.
 const WALKS: usize = 3;
@@ -142,7 +138,7 @@ impl Scanner {
     /// Goes through all folders. Files that are certain to be new films are shown on the way.
     fn walk(&mut self, folder: FolderId) -> Walk {
         let known = self.known(folder);
-        let mut walk = Walk {
+        let mut seen = Walk {
             sight: Sight {
                 began: Instant::now(),
                 folder,
@@ -154,59 +150,31 @@ impl Scanner {
         };
         let mut new = Vec::new();
         let mut shown: Option<Instant> = None;
-        let entries = WalkDir::new(&self.root.path).follow_links(true).into_iter();
-        for entry in entries.filter_entry(|entry| !is_left_out(entry)) {
-            self.progress.fetch_add(1, Ordering::Relaxed);
-            let (path, metadata) = match entry {
-                Ok(entry) => {
-                    if entry.file_type().is_dir() {
-                        (self.options.on_folder)(entry.path());
-                    }
-                    if !is_film(&entry) {
-                        continue;
-                    }
-                    let metadata = std::fs::metadata(entry.path());
-                    let path = entry.into_path();
-                    let metadata = metadata.map_err(|error| {
-                        let said = format!("{}: {error}", path.display());
-                        (error.kind(), said)
-                    });
-                    (Some(path), metadata)
-                }
-                Err(error) => {
-                    let kind = error.io_error().map_or(ErrorKind::Other, io::Error::kind);
-                    let path = error.path().map(Path::to_owned);
-                    (path, Err((kind, error.to_string())))
-                }
-            };
-            // Without a path it could be anywhere.
-            let inside = path
-                .as_deref()
-                .and_then(|path| path.strip_prefix(&self.root.path).ok());
-            let inside = inside.unwrap_or(Path::new("")).to_owned();
-            match metadata {
-                Ok(metadata) => {
+        let (root, options) = (self.root.path.clone(), Arc::clone(&self.options));
+        let progress = Arc::clone(&self.progress);
+        walk::walk(&root, &options, &progress, |met| {
+            match met {
+                Met::Video(inside, metadata) => {
                     let mut file = self.look_at(&inside, &metadata, &known);
                     if self.is_surely_new(&inside, &file, &known) {
                         new.extend(file.item.take());
                     }
-                    walk.sight.files.insert(inside, file);
+                    seen.sight.files.insert(inside, file);
                 }
-                Err((ErrorKind::NotFound, _)) if path.as_deref().is_some_and(is_gone) => {
-                    walk.met_removal = true;
-                }
-                Err((_, problem)) => {
-                    walk.sight.unreadable.insert(inside);
-                    walk.problems.insert(problem);
+                Met::Removal => seen.met_removal = true,
+                Met::Unreadable(inside, error) => {
+                    let path = root.join(&inside);
+                    seen.problems.insert(format!("{}: {error}", path.display()));
+                    seen.sight.unreadable.insert(inside);
                 }
             }
             if !new.is_empty() && shown.is_none_or(|shown| shown.elapsed() > SHOW_EVERY) {
                 self.show(std::mem::take(&mut new), folder);
                 shown = Some(Instant::now());
             }
-        }
+        });
         self.show(new, folder);
-        walk
+        seen
     }
 
     /// Unless the disk went meanwhile: then they may lie where it was mounted.
@@ -318,8 +286,10 @@ impl Scanner {
                 return true;
             }
             self.progress.fetch_add(1, Ordering::Relaxed);
+            let path = self.root.path.join(inside);
             // One that is gone is the next scan's business.
-            let Ok(metadata) = std::fs::metadata(self.root.path.join(inside)) else {
+            let looked = (self.options.on_disk)(&path).and_then(|()| std::fs::metadata(&path));
+            let Ok(metadata) = looked else {
                 return false;
             };
             let now = Pending::new(&metadata);
@@ -354,7 +324,13 @@ impl Scanner {
             .is_none_or(|watch| watch.folder != folder)
         {
             let (name, path) = (&self.root.name, &self.root.path);
-            self.watch = Some(Watch::new(name, path, folder, &self.changed));
+            let (inner, index) = (Arc::clone(&self.inner), self.index);
+            let holds = move |inside: &Path| {
+                let catalogue = inner.read();
+                let mut known = catalogue.roots[index].paths.keys();
+                known.any(|video| video.starts_with(inside))
+            };
+            self.watch = Some(Watch::new(name, path, folder, &self.changed, holds));
         }
         Ok(folder)
     }
@@ -367,23 +343,6 @@ pub fn version(metadata: &Metadata) -> Version {
     }
 }
 
-fn node(metadata: &Metadata) -> Node {
+pub fn node(metadata: &Metadata) -> Node {
     (metadata.dev(), metadata.ino())
-}
-
-/// Whether other programs removed what a folder just listed. A link to nothing is still there.
-fn is_gone(path: &Path) -> bool {
-    let there = std::fs::symlink_metadata(path);
-    there.is_err_and(|error| error.kind() == ErrorKind::NotFound)
-}
-
-/// The root itself may be hidden, nothing in it.
-fn is_left_out(entry: &DirEntry) -> bool {
-    let name = entry.file_name();
-    entry.depth() > 0
-        && (name.as_encoded_bytes().starts_with(b".") || TRASH.iter().any(|trash| name == *trash))
-}
-
-fn is_film(entry: &DirEntry) -> bool {
-    entry.file_type().is_file() && film_type(&entry.file_name().to_string_lossy()).is_some()
 }

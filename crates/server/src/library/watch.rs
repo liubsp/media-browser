@@ -1,14 +1,15 @@
-//! Tells when something in a root changes, where the system can. Network mounts mostly can't: the regular scans find
-//! everything anyway, only later.
+//! Tells when something in a root changes, where the system can. It knows nothing of what other machines change on a
+//! network disk: the regular scans find that.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
-use notify::event::{AccessKind, AccessMode, ModifyKind};
-use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
+use notify::event::{AccessKind, AccessMode, CreateKind, ModifyKind, RemoveKind};
+use notify::{ErrorKind, Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use tokio::sync::Notify;
 
 use super::catalogue::FolderId;
+use super::walk::{Kind, is_left_out, kind};
 
 pub struct Watch {
     /// The folder that is watched. A disk mounted over it, or mounted again, is another.
@@ -19,38 +20,38 @@ pub struct Watch {
 
 impl Watch {
     /// Setting it up means going through all folders, which can take long on a slow disk. That happens beside the scan,
-    /// which it must not hold up.
-    pub fn new(root: &str, path: &Path, folder: FolderId, changed: &Arc<Notify>) -> Self {
+    /// which it must not hold up. `holds` says whether videos are known in a folder of the root.
+    pub fn new(
+        root: &str,
+        path: &Path,
+        folder: FolderId,
+        changed: &Arc<Notify>,
+        holds: impl Fn(&Path) -> bool + Send + 'static,
+    ) -> Self {
         let watcher = Arc::new(OnceLock::new());
         let watch = Self {
             folder,
             _watcher: Arc::clone(&watcher),
         };
         let (root, path, changed) = (root.to_owned(), path.to_owned(), Arc::clone(changed));
-        let started = std::thread::Builder::new().name("watch".to_owned()).spawn(move || {
-            let news = Arc::clone(&changed);
-            let made = notify::recommended_watcher(move |event: notify::Result<Event>| {
-                // After an error events may be missing.
-                if event.is_ok_and(|event| !is_news(&event)) {
-                    return;
-                }
-                news.notify_one();
-            });
-            let watching = made.and_then(|mut watcher| {
-                watcher.watch(&path, RecursiveMode::Recursive)?;
-                Ok(watcher)
-            });
-            match watching {
+        let started = std::thread::Builder::new()
+            .name("watch".to_owned())
+            .spawn(move || match watch_folder(&root, &path, &changed, holds) {
                 Ok(watching) => {
                     let _ = watcher.set(watching);
+                    tracing::info!(
+                        "the root {root:?} is watched: what this machine changes in it shows soon, and what other \
+                         machines change on a network disk at the next regular scan"
+                    );
                     // The scan may have passed what changed until now.
                     changed.notify_one();
                 }
-                Err(error) => tracing::info!(
-                    "the root {root:?} can't be watched, so changes wait for the next scan: {error}"
+                Err(error) => tracing::warn!(
+                    "the root {root:?} can't be watched, so changes in it show at the next regular scan or when \
+                     someone asks for one: {}",
+                    reason(&error)
                 ),
-            }
-        });
+            });
         if let Err(error) = started {
             tracing::warn!("a root can't be watched: {error}");
         }
@@ -58,12 +59,89 @@ impl Watch {
     }
 }
 
-/// Whether files may have come, gone or been finished. A file being written says so again and again, which is no news:
-/// it waits until it settles.
-fn is_news(event: &Event) -> bool {
-    match event.kind {
-        EventKind::Access(kind) => kind == AccessKind::Close(AccessMode::Write),
-        EventKind::Modify(ModifyKind::Data(_) | ModifyKind::Metadata(_)) => false,
-        _ => true,
+fn watch_folder(
+    root: &str,
+    path: &Path,
+    changed: &Arc<Notify>,
+    holds: impl Fn(&Path) -> bool + Send + 'static,
+) -> notify::Result<RecommendedWatcher> {
+    // As the system names it in what it tells.
+    let path = path.canonicalize()?;
+    let (inside, name, changed) = (path.clone(), root.to_owned(), Arc::clone(changed));
+    let mut is_full = false;
+    let mut watcher = notify::recommended_watcher(move |event: notify::Result<Event>| {
+        match event {
+            Ok(event) if !is_news(&inside, &event, &holds) => return,
+            Ok(_) => {}
+            // Some news may be missing.
+            Err(error) => {
+                if matches!(error.kind, ErrorKind::MaxFilesWatch) && !is_full {
+                    is_full = true;
+                    tracing::warn!(
+                        "new folders in the root {name:?} can't be watched, so changes in them show at the next \
+                         regular scan or when someone asks for one: {}",
+                        reason(&error)
+                    );
+                }
+            }
+        }
+        changed.notify_one();
+    })?;
+    watcher.watch(&path, RecursiveMode::Recursive)?;
+    Ok(watcher)
+}
+
+fn reason(error: &notify::Error) -> String {
+    match error.kind {
+        ErrorKind::MaxFilesWatch => "it has more folders than Linux lets programs watch. The limit is \
+                                     fs.inotify.max_user_watches, which sysctl raises on the machine itself, not \
+                                     in a container"
+            .to_owned(),
+        _ => error.to_string(),
     }
+}
+
+/// Whether videos or subtitles may have come, gone or been finished. A file being written says so again and again,
+/// which is no news: it waits until it settles.
+fn is_news(root: &Path, event: &Event, holds: &dyn Fn(&Path) -> bool) -> bool {
+    /// What the system says the thing is.
+    enum Said {
+        File,
+        Folder,
+        Nothing,
+    }
+    let said = match event.kind {
+        EventKind::Modify(ModifyKind::Data(_) | ModifyKind::Metadata(_)) => return false,
+        EventKind::Access(AccessKind::Close(AccessMode::Write)) => Said::File,
+        EventKind::Access(_) => return false,
+        EventKind::Create(CreateKind::File) | EventKind::Remove(RemoveKind::File) => Said::File,
+        EventKind::Create(CreateKind::Folder) | EventKind::Remove(RemoveKind::Folder) => {
+            Said::Folder
+        }
+        _ => Said::Nothing,
+    };
+    let matters = |path: &PathBuf| {
+        let Ok(inside) = path.strip_prefix(root) else {
+            return true;
+        };
+        let Some(name) = inside.file_name() else {
+            // The root itself.
+            return true;
+        };
+        if inside.iter().any(is_left_out) {
+            return false;
+        }
+        if matches!(kind(name), Kind::Video | Kind::Subtitle) {
+            return true;
+        }
+        match said {
+            Said::File => false,
+            Said::Folder => true,
+            Said::Nothing => match path.symlink_metadata() {
+                Ok(there) => !there.is_file(),
+                Err(_) => holds(inside),
+            },
+        }
+    };
+    event.need_rescan() || event.paths.is_empty() || event.paths.iter().any(matters)
 }

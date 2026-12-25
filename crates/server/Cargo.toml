@@ -19,6 +19,7 @@ natord = "1.0"
 notify = "9.0"
 percent-encoding = "2.3"
 ron = "0.12"
+rustix = { version = "1.1", features = ["fs"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 socket2 = { version = "0.6", features = ["all"] }
@@ -30,7 +31,6 @@ tracing = "0.1"
 tracing-subscriber = "0.3"
 unicode-normalization = "0.1"
 url = { version = "2.5", features = ["serde"] }
-walkdir = "3.1"
 
 [dev-dependencies]
 http-body-util = "0.1"

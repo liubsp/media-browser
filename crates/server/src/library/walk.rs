@@ -1,0 +1,162 @@
+//! Goes through a root's folders and asks the disk as little as it can, since it may be behind a slow network: one
+//! listing per folder and one look at each video, nothing for any other file.
+
+use std::ffi::{OsStr, OsString};
+use std::fs::Metadata;
+use std::io::{self, ErrorKind};
+use std::os::unix::ffi::OsStrExt;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use rustix::fs::{Dir, FileType, Mode, OFlags};
+
+use super::Options;
+use super::scan::node;
+use crate::stream::{film_type, subtitle_type};
+
+/// Where Windows and network storage keep deleted files.
+const TRASH: [&str; 2] = ["$RECYCLE.BIN", "#recycle"];
+
+/// Endings that folders don't have. They only save questions where the system doesn't tell a file from a folder.
+const OTHER: &[&str] = &[
+    "7z", "aac", "apk", "avif", "bak", "bin", "bmp", "bz2", "csv", "dat", "db", "dmg", "doc",
+    "docx", "epub", "exe", "flac", "gif", "gz", "heic", "htm", "html", "ico", "idx", "ini", "iso",
+    "jpeg", "jpg", "js", "json", "log", "m3u", "m4a", "md", "md5", "mka", "mobi", "mp3", "msi",
+    "nfo", "nzb", "ogg", "opus", "part", "pdf", "png", "ppt", "pptx", "py", "rar", "raw", "sfv",
+    "sh", "sqlite", "sub", "sup", "svg", "tar", "tif", "tiff", "tmp", "torrent", "txt", "url",
+    "wav", "webp", "xls", "xlsx", "xml", "xz", "yaml", "yml", "zip", "zst",
+];
+
+/// What a name says about a file.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Video,
+    Subtitle,
+    /// Neither, for certain.
+    Other,
+    /// It may as well be a folder's: those have dots in their names too.
+    Unknown,
+}
+
+pub fn kind(name: &OsStr) -> Kind {
+    let name = name.to_string_lossy();
+    let ending = name.rsplit_once('.').map(|(_, ending)| ending);
+    if film_type(&name).is_some() {
+        Kind::Video
+    } else if subtitle_type(&name).is_some() {
+        Kind::Subtitle
+    } else if ending.is_some_and(|ending| OTHER.iter().any(|o| ending.eq_ignore_ascii_case(o))) {
+        Kind::Other
+    } else {
+        Kind::Unknown
+    }
+}
+
+/// Neither listed nor gone through.
+pub fn is_left_out(name: &OsStr) -> bool {
+    name.as_bytes().starts_with(b".") || TRASH.iter().any(|trash| name == *trash)
+}
+
+/// All paths begin inside the root.
+pub enum Met {
+    Video(PathBuf, Metadata),
+    /// Something went between being listed and being looked at.
+    Removal,
+    /// What is there can't be told now: a folder that wasn't listed to its end counts as a whole.
+    Unreadable(PathBuf, io::Error),
+}
+
+/// `progress` counts up while the disk answers.
+pub fn walk(root: &Path, options: &Options, progress: &AtomicU64, mut met: impl FnMut(Met)) {
+    let mut folders = vec![PathBuf::new()];
+    while let Some(folder) = folders.pop() {
+        let entries = match list(&root.join(&folder), options, progress) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == ErrorKind::NotFound => {
+                met(Met::Removal);
+                continue;
+            }
+            Err(error) => {
+                met(Met::Unreadable(folder, error));
+                continue;
+            }
+        };
+        for (name, is_folder) in entries {
+            let inside = folder.join(&name);
+            if is_folder {
+                folders.push(inside);
+                continue;
+            }
+            let looked = look(root, &inside, options);
+            progress.fetch_add(1, Ordering::Relaxed);
+            match looked {
+                Ok(Some(there)) if there.is_dir() => folders.push(inside),
+                Ok(Some(there)) if there.is_file() && kind(&name) == Kind::Video => {
+                    met(Met::Video(inside, there));
+                }
+                Ok(Some(_)) => {}
+                Ok(None) => met(Met::Removal),
+                Err(error) => met(Met::Unreadable(inside, error)),
+            }
+        }
+    }
+}
+
+/// Whatever may be a video or a folder, and whether it is certain to be a folder.
+fn list(
+    folder: &Path,
+    options: &Options,
+    progress: &AtomicU64,
+) -> io::Result<Vec<(OsString, bool)>> {
+    (options.on_disk)(folder)?;
+    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC;
+    let listing = Dir::new(rustix::fs::open(folder, flags, Mode::empty())?)?;
+    let mut entries = Vec::new();
+    for entry in listing {
+        progress.fetch_add(1, Ordering::Relaxed);
+        let entry = entry?;
+        let name = OsStr::from_bytes(entry.file_name().to_bytes());
+        if is_left_out(name) {
+            continue;
+        }
+        let told = if options.typed {
+            entry.file_type()
+        } else {
+            FileType::Unknown
+        };
+        let may_matter = match told {
+            FileType::Directory => true,
+            FileType::RegularFile => kind(name) == Kind::Video,
+            FileType::Symlink | FileType::Unknown => {
+                matches!(kind(name), Kind::Video | Kind::Unknown)
+            }
+            _ => false,
+        };
+        if may_matter {
+            entries.push((name.to_owned(), told == FileType::Directory));
+        }
+    }
+    Ok(entries)
+}
+
+/// What is there, or `None` if nothing is any more. A link to nothing is an error.
+fn look(root: &Path, inside: &Path, options: &Options) -> io::Result<Option<Metadata>> {
+    let path = root.join(inside);
+    (options.on_disk)(&path)?;
+    let there = match std::fs::symlink_metadata(&path) {
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+        there => there?,
+    };
+    if !there.is_symlink() {
+        return Ok(Some(there));
+    }
+    let there = std::fs::metadata(&path)?;
+    let is_above = |folder: &Path| {
+        let above = std::fs::metadata(root.join(folder));
+        above.is_ok_and(|above| node(&above) == node(&there))
+    };
+    if there.is_dir() && inside.ancestors().skip(1).any(is_above) {
+        return Err(io::Error::other("it leads back to a folder it lies in"));
+    }
+    Ok(Some(there))
+}

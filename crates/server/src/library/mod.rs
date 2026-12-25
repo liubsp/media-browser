@@ -7,9 +7,11 @@ mod probe;
 mod scan;
 mod scans;
 mod store;
+mod walk;
 mod watch;
 
 use std::collections::{HashMap, HashSet};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
@@ -45,6 +47,8 @@ const LOOK_LIMIT: Duration = Duration::from_secs(5);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LibraryChanged;
 
+type OnDisk = Box<dyn Fn(&Path) -> io::Result<()> + Send + Sync>;
+
 /// What only tests change.
 pub struct Options {
     /// How long a new or changed file has to stay the same before it counts as complete.
@@ -61,8 +65,11 @@ pub struct Options {
     pub remember: Duration,
     /// Whether to go by inodes. A test pretends a disk without lasting ones.
     pub inodes: bool,
-    /// Called for every folder a scan meets, on the scan's thread: a test can hold up a disk here.
-    pub on_folder: Box<dyn Fn(&Path) + Send + Sync>,
+    /// Whether listings tell files from folders. A test pretends a disk that gives names only.
+    pub typed: bool,
+    /// Asked before every listing of a folder and every look at a file, on the scan's thread: a test can hold up a disk
+    /// here, or let it fail.
+    pub on_disk: OnDisk,
 }
 
 impl Default for Options {
@@ -75,7 +82,8 @@ impl Default for Options {
             stall: Duration::from_secs(60),
             remember: Duration::from_secs(30 * 24 * 60 * 60),
             inodes: true,
-            on_folder: Box::new(|_| {}),
+            typed: true,
+            on_disk: Box::new(|_| Ok(())),
         }
     }
 }

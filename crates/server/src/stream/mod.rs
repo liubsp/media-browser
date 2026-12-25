@@ -55,7 +55,7 @@ pub fn film_type(name: &str) -> Option<&'static str> {
     })
 }
 
-fn subtitle_type(name: &str) -> Option<&'static str> {
+pub fn subtitle_type(name: &str) -> Option<&'static str> {
     Some(match extension(name)?.as_str() {
         "srt" => "application/x-subrip",
         "ass" | "ssa" => "text/x-ssa",

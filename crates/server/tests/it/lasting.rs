@@ -385,15 +385,16 @@ async fn a_disk_that_goes_during_a_scan_keeps_its_films() {
 
     let (root, away) = (shelf.path("Media"), shelf.path("away"));
     let is_there = AtomicBool::new(true);
-    let on_folder = move |folder: &Path| {
+    let on_disk = move |folder: &Path| {
         if folder == root && is_there.swap(false, Ordering::Relaxed) {
             std::fs::rename(&root, &away).unwrap();
             std::fs::create_dir(&root).unwrap();
             std::fs::write(root.join("Stray.mkv"), "stray").unwrap();
         }
+        Ok(())
     };
     let options = Options {
-        on_folder: Box::new(on_folder),
+        on_disk: Box::new(on_disk),
         ..quick()
     };
     let library = shelf.open_with(options).await;

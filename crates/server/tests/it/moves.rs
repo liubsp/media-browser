@@ -168,7 +168,7 @@ async fn a_film_moved_during_a_scan_keeps_its_link() {
 
         let [old_path, new_path] = [&old, &new].map(|path| shelf.path(path));
         let was_there = AtomicBool::new(false);
-        let on_folder = move |folder: &Path| {
+        let on_disk = move |folder: &Path| {
             if old_path.parent() == Some(folder) {
                 was_there.store(true, Ordering::Relaxed);
             } else if new_path.parent() == Some(folder)
@@ -177,9 +177,10 @@ async fn a_film_moved_during_a_scan_keeps_its_link() {
             {
                 std::fs::rename(&old_path, &new_path).unwrap();
             }
+            Ok(())
         };
         let options = Options {
-            on_folder: Box::new(on_folder),
+            on_disk: Box::new(on_disk),
             ..quick()
         };
         let library = shelf.open_with(options).await;
