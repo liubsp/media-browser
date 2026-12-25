@@ -45,6 +45,8 @@ pub struct MediaFile {
     pub version: library::Version,
     /// `false` while its disk is gone.
     pub is_available: bool,
+    /// Whether the library shows it, and so looks what becomes of it.
+    pub is_listed: bool,
     /// Where whatever reads the file waits.
     pub disk: Disk,
 }
@@ -100,7 +102,8 @@ async fn answer(state: &AppState, method: &Method, uri: &Uri, headers: &HeaderMa
         state.files.look_for(&id).await;
         opened = open(state, &id, &name).await;
         // One that is still listed was edited or replaced a moment ago, and plays again once it settled.
-        if matches!(opened, Err(Failure::Moved)) && state.files.file(&id).is_some() {
+        let is_listed = || state.files.file(&id).is_some_and(|file| file.is_listed);
+        if matches!(opened, Err(Failure::Moved)) && is_listed() {
             opened = Err(Failure::Unavailable);
         }
     }

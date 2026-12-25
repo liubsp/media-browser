@@ -19,6 +19,14 @@
     // another disk under the same name. If the name changes, players lose the places where videos stopped, unless the
     // server still has its data and recognises the videos.
     // Give every disk that is mounted by itself its own root. While it is gone, its videos stay listed as unavailable.
+    // A text file `.mediaignore` at the top of a folder says what the library leaves out, in the syntax of .gitignore:
+    //     # A comment
+    //     Kids/
+    //     *trailer*
+    //     !Dune trailer.mp4
+    //     Ponyo \[2008\].mkv
+    // Capitals count, and brackets that belong to a name need a backslash. A change shows within about 15 seconds,
+    // without a restart. Nothing is deleted, and what is let in again has the same link as before.
     roots: [
         (name: "Media", path: "/srv/media"),
     ],

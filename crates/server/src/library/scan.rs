@@ -13,8 +13,9 @@ use tokio::sync::Notify;
 
 use super::catalogue::{FolderId, Item, Node, ROOTS_OWN, Version, file_name, from_nanos, to_nanos};
 use super::identity::{File, Record, Sight};
+use super::ignored::{Rules, RulesFile};
 use super::walk::{self, Met};
-use super::watch::Watch;
+use super::watch::{About, Watch};
 use super::{Inner, Options};
 use crate::link::MediaId;
 use crate::settings::Root;
@@ -35,6 +36,9 @@ pub struct Scanner {
     pub progress: Arc<AtomicU64>,
     pub changed: Arc<Notify>,
     watch: Option<Watch>,
+    rules: RulesFile,
+    /// When to look at the rules again.
+    rules_due: Instant,
     /// Files that aren't listed the way they are.
     pending: HashMap<PathBuf, Pending>,
     /// The last scan's problems, so that each is logged once.
@@ -94,6 +98,8 @@ impl Pending {
 impl Scanner {
     pub fn new(inner: Arc<Inner>, options: Arc<Options>, index: usize, root: Root) -> Self {
         Self {
+            rules: RulesFile::new(&root.path),
+            rules_due: Instant::now() + options.between_rules,
             inner,
             options,
             index,
@@ -125,6 +131,7 @@ impl Scanner {
                 Ok(folder) => folder,
                 Err(error) => return self.inner.root_gone(self.index, &error.to_string()),
             };
+            self.look_at_rules(folder);
             let walk = self.walk(folder);
             walks += 1;
             // A disk that goes in the middle takes its files with it one by one.
@@ -145,7 +152,7 @@ impl Scanner {
         let videos = files.len();
         self.inner
             .scanned(self.index, walk.sight, self.options.remember);
-        if is_first && self.next_look().is_some() {
+        if is_first && self.last_look().is_some() {
             tracing::info!(
                 "the root {:?}: {videos} videos found, which show once they stayed the same for {:?}",
                 self.root.name,
@@ -174,7 +181,8 @@ impl Scanner {
         let mut shown: Option<Instant> = None;
         let (root, options) = (self.root.path.clone(), Arc::clone(&self.options));
         let progress = Arc::clone(&self.progress);
-        walk::walk(&root, &options, &progress, |met| {
+        let rules = self.known_rules();
+        walk::walk(&root, &rules, &options, &progress, |met| {
             match met {
                 Met::Video(inside, metadata) => {
                     let mut file = self.look_at(&inside, &metadata, &known);
@@ -205,6 +213,35 @@ impl Scanner {
         if !new.is_empty() && self.look_at_root().is_ok_and(|now| now == folder) {
             self.inner.add(new);
         }
+    }
+
+    fn known_rules(&self) -> Arc<Rules> {
+        Arc::clone(&self.inner.read().roots[self.index].rules)
+    }
+
+    /// Lets the root's rules count if they changed, and says whether they did.
+    fn look_at_rules(&mut self, folder: FolderId) -> bool {
+        self.rules_due = Instant::now() + self.options.between_rules;
+        let is_own = {
+            let state = &self.inner.read().roots[self.index];
+            state.folder.is_none_or(|known| known.1 == folder.1)
+        };
+        // The folder below a disk that isn't mounted, or another disk, says nothing about this one's rules.
+        if !is_own {
+            self.rules.read_again();
+            return false;
+        }
+        let known = self.known_rules();
+        let Some(text) = self.rules.new_text(&known.text, &self.options) else {
+            return false;
+        };
+        if self.look_at_root().ok() != Some(folder) {
+            self.rules.read_again();
+            return false;
+        }
+        self.inner
+            .set_rules(self.index, Rules::new(&self.root.path, text));
+        true
     }
 
     fn known(&self, folder: FolderId) -> Known {
@@ -302,8 +339,20 @@ impl Scanner {
             && catalogue.alike(&file.version).next().is_none()
     }
 
-    /// Looks again at the files that may have settled by now. What they are shows only beside all others.
+    /// Looks at the rules, and again at the files that may have settled by now. What they are shows only beside all
+    /// others.
     pub fn look_again(&mut self) {
+        if Instant::now() >= self.rules_due {
+            self.rules_due = Instant::now() + self.options.between_rules;
+            let is_available = self.inner.read().roots[self.index].available;
+            self.progress.fetch_add(1, Ordering::Relaxed);
+            if is_available
+                && let Ok(folder) = self.look_at_root()
+                && self.look_at_rules(folder)
+            {
+                self.scan();
+            }
+        }
         let settle = self.options.settle;
         let mut has_settled = false;
         self.pending.retain(|inside, pending| {
@@ -331,9 +380,10 @@ impl Scanner {
     }
 
     /// When to call `look_again`.
-    pub fn next_look(&self) -> Option<Instant> {
+    pub fn next_look(&self) -> Instant {
         let open = self.pending.values().filter(|pending| pending.is_open);
-        Some(open.map(|pending| pending.since).min()? + self.options.settle)
+        let settled = open.map(|pending| pending.since + self.options.settle);
+        settled.min().unwrap_or(self.rules_due).min(self.rules_due)
     }
 
     /// When every file that waits now will have been looked at again.
@@ -356,12 +406,15 @@ impl Scanner {
         {
             let (name, path) = (&self.root.name, &self.root.path);
             let (inner, index) = (Arc::clone(&self.inner), self.index);
-            let holds = move |inside: &Path| {
+            let about = move |inside: &Path| {
                 let catalogue = inner.read();
-                let mut known = catalogue.roots[index].paths.keys();
-                known.any(|video| video.starts_with(inside))
+                let state = &catalogue.roots[index];
+                About {
+                    is_left_out: state.rules.hide(inside),
+                    holds_videos: state.paths.keys().any(|video| video.starts_with(inside)),
+                }
             };
-            self.watch = Some(Watch::new(name, path, folder, &self.changed, holds));
+            self.watch = Some(Watch::new(name, path, folder, &self.changed, about));
         }
         Ok(folder)
     }

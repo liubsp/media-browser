@@ -75,7 +75,9 @@ impl Crowd {
         let asked = Arc::clone(&self.asked);
         Options {
             on_disk: Box::new(move |path| {
-                asked.lock().unwrap().push(path.to_owned());
+                if !path.ends_with(".mediaignore") {
+                    asked.lock().unwrap().push(path.to_owned());
+                }
                 Ok(())
             }),
             gather: Duration::from_millis(5),

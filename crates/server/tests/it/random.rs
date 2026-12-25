@@ -26,7 +26,7 @@ const STRAY: &str = "!";
 impl World {
     async fn act(&mut self) {
         self.note();
-        let action = self.random.below(112);
+        let action = self.random.below(115);
         let video = self.some_video();
         match (action, video) {
             (0..14, _) | (14..86, None) => {
@@ -144,6 +144,7 @@ impl World {
                 self.add(from);
             }
             (104..109, _) => self.open_or_close(),
+            (112..115, _) if !self.is_limited => self.hide_or_show().await,
             (109..112, _) if !self.is_limited => self.copy_a_root().await,
             (95..100, _) if !self.is_limited => {
                 self.is_limited = true;
@@ -233,7 +234,10 @@ impl World {
     }
 
     fn open_or_close(&mut self) {
-        if let Some(folder) = self.closed.pop_first() {
+        let is_closed = |folder: &String| !self.ignored.contains(folder);
+        let closed = self.closed.iter().find(|folder| is_closed(folder));
+        if let Some(folder) = closed.cloned() {
+            self.closed.remove(&folder);
             self.say(format!("open {folder}"));
             self.allow(&folder, 0o755);
             self.returns(&folder);
@@ -243,7 +247,11 @@ impl World {
             .random
             .pick(&["Severance", "Severance/Season 1", "new"]);
         let folder = format!("{}/{}", ROOTS[self.random.below(3)], folder.unwrap());
-        if self.off.contains(root_of(&folder)) || !self.shelf.path(&folder).exists() {
+        if self.off.contains(root_of(&folder))
+            || !self.shelf.path(&folder).exists()
+            || self.is_closed(&folder)
+            || self.closed.iter().any(|closed| closed.starts_with(&folder))
+        {
             return;
         }
         // Some hide a video that was elsewhere, and another takes its place.
@@ -264,6 +272,38 @@ impl World {
         if let Some(from) = hidden.filter(|from| !self.is_closed(from)) {
             self.add(from);
         }
+    }
+
+    /// By a line in the root's `.mediaignore`.
+    async fn hide_or_show(&mut self) {
+        if let Some(folder) = self.ignored.pop_first() {
+            self.say(format!("show {folder}"));
+            self.closed.remove(&folder);
+            self.returns(&folder);
+            self.write_rules(root_of(&folder));
+            return;
+        }
+        let folder = self
+            .random
+            .pick(&["Severance", "Severance/Season 1", "new"]);
+        let folder = format!("{}/{}", ROOTS[self.random.below(3)], folder.unwrap());
+        if self.off.contains(root_of(&folder)) || !self.closed.is_empty() {
+            return;
+        }
+        // Afterwards nobody looks where a video went that was moved just before.
+        self.settle().await;
+        self.say(format!("hide {folder}"));
+        self.closed.insert(folder.clone());
+        self.ignored.insert(folder.clone());
+        self.write_rules(root_of(&folder));
+        self.goes(folder);
+    }
+
+    fn write_rules(&self, root: &str) {
+        let folders = self.ignored.iter().filter(|folder| root_of(folder) == root);
+        let lines: Vec<&str> = folders.map(|folder| &folder[root.len()..]).collect();
+        let rules = lines.join("\n");
+        self.shelf.write(&format!("{root}/.mediaignore"), rules);
     }
 
     fn allow(&self, folder: &str, mode: u32) {

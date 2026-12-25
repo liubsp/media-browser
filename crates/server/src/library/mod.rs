@@ -3,6 +3,7 @@
 
 mod catalogue;
 mod identity;
+mod ignored;
 mod probe;
 mod scan;
 mod scans;
@@ -29,6 +30,7 @@ pub use self::probe::{Hdr, Technical, Track};
 
 use self::catalogue::{Catalogue, RootState, from_nanos};
 use self::identity::{Finished, Gone, Record, Sight};
+use self::ignored::Rules;
 use self::scan::Scanner;
 pub(crate) use self::scan::version;
 use self::scans::Scans;
@@ -78,6 +80,8 @@ pub struct Options {
     pub probe_limit: Duration,
     /// The least time between two scans because somebody opens the library.
     pub between_visits: Duration,
+    /// How often a root's `.mediaignore` is looked at.
+    pub between_rules: Duration,
     /// A disk that doesn't answer for this long counts as gone.
     pub stall: Duration,
     /// How long a video that is gone keeps its link, in case it turns up again.
@@ -101,6 +105,7 @@ impl Default for Options {
             ffprobe: "ffprobe".into(),
             probe_limit: Duration::from_secs(60),
             between_visits: Duration::from_secs(60),
+            between_rules: Duration::from_secs(10),
             stall: Duration::from_secs(60),
             remember: Duration::from_secs(30 * 24 * 60 * 60),
             node: Box::new(|metadata| Some(scan::node(metadata))),
@@ -332,7 +337,9 @@ impl MediaFiles for Library {
         let catalogue = self.0.read();
         let video = catalogue.video(id)?;
         let item = catalogue.items.get(&video);
+        let item = item.or_else(|| catalogue.ignored.get(&video));
         let item = item.or_else(|| catalogue.copy_of(video))?;
+        let is_listed = catalogue.items.contains_key(&item.id);
         // Its own names, also where a copy answers for it.
         let (first, others) = match catalogue.gone.get(&video) {
             Some(Gone { record, .. }) => (&record.link_name, &record.other_links),
@@ -343,7 +350,13 @@ impl MediaFiles for Library {
             path: item.path.clone(),
             link_name: other.map_or(first, |(_, name)| name).clone(),
             version: item.version,
-            is_available: item.available,
+            // Of one that is left out nobody notes whether it is there.
+            is_available: if is_listed {
+                item.available
+            } else {
+                catalogue.roots[item.root_index].available
+            },
+            is_listed,
             disk: self.0.disks[item.root_index].clone(),
         })
     }
@@ -464,17 +477,20 @@ impl Inner {
         let state = &mut catalogue.roots[root];
         if state.available {
             // An empty root may be a disk that isn't mounted yet: its first videos are still to come.
-            if state.folder != Some(folder) && !state.paths.is_empty() {
+            let is_disk = !state.paths.is_empty() || !state.rules.text.is_empty();
+            if (state.folder != Some(folder) || !state.is_stored) && is_disk {
                 if state.folder.is_none() {
                     tracing::info!("the root {:?} was scanned: {videos} videos", state.name);
                 }
                 state.folder = Some(folder);
+                state.is_stored = true;
                 self.links.write(links::Change {
                     root: Some(RootRow {
                         name: state.name.clone(),
                         path: state.path.clone(),
                         device: folder.0 as i64,
                         inode: folder.1 as i64,
+                        rules: state.rules.text.clone(),
                     }),
                     ..links::Change::default()
                 });
@@ -492,6 +508,19 @@ impl Inner {
         self.settle(catalogue, done);
         self.probes.scanned(root);
         self.work.send_replace(());
+    }
+
+    fn set_rules(&self, root: usize, rules: Rules) {
+        let mut catalogue = self.write();
+        let mut done = Finished::default();
+        catalogue.set_rules(root, rules, &mut done);
+        let count = catalogue.ignored.values();
+        let count = count.filter(|item| item.root_index == root).count();
+        let name = &catalogue.roots[root].name;
+        tracing::info!(
+            "the root {name:?} has other rules in its .mediaignore: {count} known videos are left out"
+        );
+        self.settle(catalogue, done);
     }
 
     /// Its entries stay, marked unavailable.
@@ -514,7 +543,9 @@ impl Inner {
             let mut links = links::Change::default();
             let mut readings = readings::Change::default();
             for id in done.touched {
-                let (record, gone) = if let Some(item) = catalogue.items.get(&id) {
+                let item = catalogue.items.get(&id);
+                let item = item.or_else(|| catalogue.ignored.get(&id));
+                let (record, gone) = if let Some(item) = item {
                     (&item.record(), None)
                 } else if let Some(gone) = catalogue.gone.get(&id) {
                     (&gone.record, Some(gone.since))
@@ -554,10 +585,13 @@ fn restore(
         let path: PathBuf = root.path.components().collect();
         let path = path.to_string_lossy().into_owned();
         let row = stored.roots.iter().find(|row| row.name == root.name);
+        let rules = row.map(|row| row.rules.clone()).unwrap_or_default();
         let row = row.filter(|row| row.path == path);
         RootState {
             name: root.name.clone(),
             path,
+            rules: Arc::new(Rules::new(&root.path, rules)),
+            is_stored: true,
             available: true,
             folder: row.map(|row| (row.device as u64, row.inode as u64)),
             device: row.map(|row| row.device as u64),
@@ -574,6 +608,7 @@ fn restore(
         roots: roots.iter().map(state).collect(),
         items: HashMap::new(),
         gone: HashMap::new(),
+        ignored: HashMap::new(),
         others: HashMap::new(),
         by_size: HashMap::new(),
     };
@@ -627,6 +662,9 @@ fn restore(
     let mut unchanged = Finished::default();
     for item in items {
         catalogue.insert(item, &mut unchanged);
+    }
+    for root in 0..roots.len() {
+        catalogue.hide(root, &mut unchanged);
     }
     Ok((catalogue, touched))
 }

@@ -15,6 +15,7 @@ use unicode_normalization::char::is_combining_mark;
 use url::Url;
 
 use super::identity::{Gone, Record};
+use super::ignored::Rules;
 use super::probe::Technical;
 use crate::link::{InvalidMediaId, MediaId, media_url};
 use crate::settings::Root;
@@ -308,6 +309,8 @@ pub(super) struct Catalogue {
     pub items: HashMap<MediaId, Arc<Item>>,
     /// Videos that vanished and may turn up again, elsewhere or under another name.
     pub gone: HashMap<MediaId, Gone>,
+    /// Videos that their root's rules leave out. Their links go on, whatever becomes of the files: nobody looks there.
+    pub ignored: HashMap<MediaId, Arc<Item>>,
     /// The videos, there or gone, that other links lead to.
     pub others: HashMap<MediaId, MediaId>,
     /// The videos, there or gone, by their size.
@@ -319,6 +322,10 @@ pub(super) struct RootState {
     /// Where the settings say it is.
     pub path: String,
     pub available: bool,
+    /// What it leaves out.
+    pub rules: Arc<Rules>,
+    /// Whether the store has these rules.
+    pub is_stored: bool,
     /// The folder it was at the last scan of that path that found something, if there ever was one.
     pub folder: Option<FolderId>,
     /// The number its disk had last. Network disks get another one with every mount.
@@ -338,10 +345,13 @@ pub(super) struct RootState {
 }
 
 impl Catalogue {
-    /// The video a link leads to, if it is there or was until lately.
+    /// The video a link leads to, if it is there, was until lately or is left out.
     pub fn video(&self, id: &MediaId) -> Option<MediaId> {
         let id = *self.others.get(id).unwrap_or(id);
-        (self.items.contains_key(&id) || self.gone.contains_key(&id)).then_some(id)
+        let is_known = self.items.contains_key(&id)
+            || self.gone.contains_key(&id)
+            || self.ignored.contains_key(&id);
+        is_known.then_some(id)
     }
 
     fn in_root(&self, root: usize) -> impl Iterator<Item = &Arc<Item>> {

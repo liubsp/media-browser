@@ -7,6 +7,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use super::catalogue::{Catalogue, Item, Version, set_available};
 use super::identity::{Finished, Gone, Record};
+use super::ignored::Rules;
 use crate::link::MediaId;
 
 /// 2026: a clock that says less wasn't set yet, as in small computers that just started.
@@ -18,6 +19,7 @@ impl Catalogue {
         let is_free = |id: &MediaId| {
             !self.items.contains_key(id)
                 && !self.gone.contains_key(id)
+                && !self.ignored.contains_key(id)
                 && !self.others.contains_key(id)
         };
         // The id of its path may belong to a video that was there before and has moved.
@@ -29,11 +31,12 @@ impl Catalogue {
         }
     }
 
-    /// All videos that a file with this version may be, those that are gone included.
+    /// All videos that a file with this version may be, those that are gone or left out included.
     pub fn alike(&self, version: &Version) -> impl Iterator<Item = (MediaId, Version)> {
         let same_size = self.by_size.get(&version.size).into_iter().flatten();
         let versions = same_size.filter_map(|id| {
-            let here = self.items.get(id).map(|item| item.version);
+            let here = self.items.get(id).or_else(|| self.ignored.get(id));
+            let here = here.map(|item| item.version);
             let version = here.or_else(|| Some(self.gone.get(id)?.record.version))?;
             Some((*id, version))
         });
@@ -87,10 +90,47 @@ impl Catalogue {
         }
     }
 
-    /// Takes a video out, whether it is there or gone.
+    /// Hides what the rules leave out and shows again what they don't, without a look at the disk.
+    pub fn set_rules(&mut self, root: usize, rules: Rules, done: &mut Finished) {
+        let state = &mut self.roots[root];
+        state.rules = Arc::new(rules);
+        state.is_stored = false;
+        self.hide(root, done);
+        let rules = Arc::clone(&self.roots[root].rules);
+        let is_in = |_: &MediaId, item: &mut Arc<Item>| {
+            item.root_index == root && !rules.hide(&item.inside)
+        };
+        let shown: Vec<_> = self.ignored.extract_if(is_in).collect();
+        for (id, mut item) in shown {
+            let paths = &mut self.roots[root].paths;
+            paths.insert(item.inside.clone(), id);
+            set_available(&mut item, self.roots[root].available);
+            self.items.insert(id, item);
+            done.changed = true;
+        }
+    }
+
+    pub fn hide(&mut self, root: usize, done: &mut Finished) {
+        let rules = Arc::clone(&self.roots[root].rules);
+        for id in self.ids_in(root) {
+            // What was seen in another folder goes with the look at this one.
+            let is_out = |item: &Arc<Item>| item.stray.is_none() && rules.hide(&item.inside);
+            if self.items.get(&id).is_some_and(is_out)
+                && let Some(item) = self.items.remove(&id)
+            {
+                self.roots[root].paths.remove(&item.inside);
+                self.ignored.insert(id, item);
+                done.changed = true;
+            }
+        }
+    }
+
+    /// Takes a video out, whether it is there, gone or left out.
     pub fn take(&mut self, id: MediaId) -> Option<Record> {
         let record = if let Some(gone) = self.gone.remove(&id) {
             gone.record
+        } else if let Some(item) = self.ignored.remove(&id) {
+            item.record()
         } else {
             let item = self.items.remove(&id)?;
             let paths = &mut self.roots[item.root_index].paths;
@@ -156,8 +196,13 @@ impl Catalogue {
     /// A copy of a video that is gone, which answers for its links.
     pub fn copy_of(&self, id: MediaId) -> Option<&Arc<Item>> {
         let alike = self.alike(&self.gone.get(&id)?.record.version);
-        let copies = alike.filter_map(|(id, _)| self.items.get(&id));
-        copies.max_by_key(|item| (item.available, item.appeared, item.id))
+        let copies = alike.filter_map(|(id, _)| {
+            let shown = self.items.get(&id).map(|item| (true, item));
+            shown.or_else(|| Some((false, self.ignored.get(&id)?)))
+        });
+        let best = copies
+            .max_by_key(|(is_shown, item)| (item.available, *is_shown, item.appeared, item.id));
+        best.map(|(_, item)| item)
     }
 
     pub fn forget(&mut self, now: SystemTime, remember: Duration, done: &mut Finished) {
@@ -179,7 +224,10 @@ impl Catalogue {
             done.touched.insert(id);
             // Its links go on for as long as the copy is there.
             if let (Some(copy), Some(gone)) = (copy, gone)
-                && let Some(item) = self.items.get_mut(&copy)
+                && let Some(item) = match self.items.get_mut(&copy) {
+                    None => self.ignored.get_mut(&copy),
+                    shown => shown,
+                }
             {
                 let item = Arc::make_mut(item);
                 item.other_links.push((gone.id, gone.link_name));

@@ -103,6 +103,8 @@ pub struct RootRow {
     /// The folder it was then: what a disk that isn't mounted leaves is another.
     pub device: i64,
     pub inode: i64,
+    /// Its `.mediaignore` as it was read last, which counts until it can be read again.
+    pub rules: Vec<u8>,
 }
 
 /// The address the links began with at the last start.
@@ -179,6 +181,7 @@ impl Table for Links {
                 .path(&root.path)
                 .device(root.device)
                 .inode(root.inode)
+                .rules(root.rules.clone())
                 .exec(db)
                 .await?;
         }

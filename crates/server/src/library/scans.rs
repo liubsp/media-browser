@@ -226,12 +226,15 @@ pub async fn keep_scanning(mut scanner: Scanner, interval: Duration) {
         // A slow disk that changes all the time isn't scanned all the time.
         let gather = scanner.options.gather.max(4 * took);
         while Instant::now() < next_scan {
-            let looks = scanner.next_look().into_iter().chain(open.next());
-            let next_look = looks.min().unwrap_or(next_scan);
+            let next_look = open.next().unwrap_or(next_scan).min(scanner.next_look());
             tokio::select! {
                 () = sleep_until(next_scan.into()) => {}
                 () = sleep_until(next_look.into()), if next_look < next_scan => {
                     let began = Instant::now();
+                    let is_available = |scanner: &Scanner| {
+                        scanner.inner.read().roots[scanner.index].available
+                    };
+                    let was_available = is_available(&scanner);
                     let Some(back) = on_disk(&disk, scanner, Scanner::look_again).await else {
                         return;
                     };
@@ -239,7 +242,7 @@ pub async fn keep_scanning(mut scanner: Scanner, interval: Duration) {
                     if let Some(settled) = open.settled(began) {
                         scans.done.send_modify(|done| done.settled = settled);
                     }
-                    if !scanner.inner.read().roots[scanner.index].available {
+                    if was_available && !is_available(&scanner) {
                         // The disk hung, and answers again.
                         break;
                     }

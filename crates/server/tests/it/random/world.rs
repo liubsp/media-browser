@@ -101,6 +101,8 @@ pub struct World {
     pub was_off: bool,
     /// Folders that can't be listed now.
     pub closed: BTreeSet<String>,
+    /// Those of them that a `.mediaignore` leaves out.
+    pub ignored: BTreeSet<String>,
     /// All contents that were there since the last settling.
     pub around: BTreeSet<Content>,
     /// New files at the last place of a link whose own video can still be found elsewhere. It must not play them.
@@ -153,6 +155,7 @@ impl World {
             off: BTreeSet::new(),
             was_off: false,
             closed: BTreeSet::new(),
+            ignored: BTreeSet::new(),
             around: BTreeSet::new(),
             withheld: Vec::new(),
             upset: HashMap::new(),
@@ -391,6 +394,11 @@ impl World {
         self.note();
         let copies = self.copies();
         let closed = std::mem::take(&mut self.closed);
+        let is_ignored = |path: &str| {
+            self.ignored
+                .iter()
+                .any(|folder| Path::new(path).starts_with(folder))
+        };
         let is_closed = |path: &str| {
             closed
                 .iter()
@@ -414,7 +422,8 @@ impl World {
             if let Some(first) = &video.first {
                 let file = self.library.file(&id(first));
                 let file = match file {
-                    None if is_closed(path) => continue,
+                    // One that is left out goes on playing.
+                    None if is_closed(path) && !is_ignored(path) => continue,
                     file => file.unwrap_or_else(|| panic!("{path} isn't found under {first}")),
                 };
                 // Another copy of the video may answer for it, or may have, on a disk that is away.

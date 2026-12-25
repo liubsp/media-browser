@@ -112,7 +112,7 @@ struct Candidate {
     place: Option<PathBuf>,
     /// None for one that only this scan misses.
     gone: Option<SystemTime>,
-    /// Its place can't be read, so it may well be there still.
+    /// Its place can't be read or is left out, so it may well be there still.
     hidden: bool,
 }
 
@@ -230,6 +230,11 @@ impl Catalogue {
         }
         let mut disks: HashSet<MediaId> = self.ids_in(root).into_iter().collect();
         disks.retain(|id| self.items[id].stray.is_none());
+        // With all of its videos left out nothing tells.
+        let mut ignored = self.ignored.values();
+        if disks.is_empty() && ignored.any(|item| item.root_index == root) {
+            return false;
+        }
         let pairs = self.recognise(root, seen);
         let node = |id: &MediaId| self.items.get(id).and_then(|item| item.node);
         let present = seen.present.iter().map(|id| (id, node(id)));
@@ -384,7 +389,7 @@ impl Catalogue {
         done.ask.extend(waiting.map(|(index, _)| index));
     }
 
-    /// Puts together the lost and gone videos and the files, by the best evidence first.
+    /// Puts together the lost, gone and left out videos and the files, by the best evidence first.
     fn recognise(&self, root: usize, seen: &Seen) -> Vec<(MediaId, PathBuf)> {
         let files = &seen.files;
         if files.is_empty() {
@@ -414,7 +419,15 @@ impl Catalogue {
                 gone: Some(*since),
                 hidden: false,
             });
-        for video in missing.chain(gone) {
+        let ignored = self.ignored.values().map(|item| Candidate {
+            id: item.id,
+            version: item.version,
+            node: self.node_in(root, Some(item.root_index), item.node),
+            place: None,
+            gone: None,
+            hidden: true,
+        });
+        for video in missing.chain(gone).chain(ignored) {
             if sizes.contains(&video.version.size) {
                 videos.entry(video.version.size).or_default().push(video);
             }
@@ -664,7 +677,8 @@ impl Catalogue {
         let is_same = |size: u64, node: Option<Node>| {
             size == file.size || node.is_some() && node == file.node
         };
-        let mut others = self.items.values().filter(|item| item.id != id);
+        let others = self.items.values().chain(self.ignored.values());
+        let mut others = others.filter(|item| item.id != id);
         others.any(|item| {
             let node = self.node_in(root, Some(item.root_index), item.node);
             is_same(item.version.size, node)

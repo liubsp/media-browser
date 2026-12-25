@@ -68,6 +68,10 @@ impl Shelf {
         std::fs::remove_file(self.path(path)).unwrap();
     }
 
+    pub fn remove_folder(&self, path: &str) {
+        std::fs::remove_dir_all(self.path(path)).unwrap();
+    }
+
     /// Opens the library and waits for a scan.
     pub async fn open(&self) -> Library {
         self.open_with(quick()).await

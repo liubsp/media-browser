@@ -18,15 +18,22 @@ pub struct Watch {
     _watcher: Arc<OnceLock<RecommendedWatcher>>,
 }
 
+/// What the library knows of a path.
+pub struct About {
+    /// Whether the root's rules leave it out.
+    pub is_left_out: bool,
+    pub holds_videos: bool,
+}
+
 impl Watch {
     /// Setting it up means going through all folders, which can take long on a slow disk. That happens beside the scan,
-    /// which it must not hold up. `holds` says whether videos are known in a folder of the root.
+    /// which it must not hold up. `about` tells what the library knows of a path inside the root.
     pub fn new(
         root: &str,
         path: &Path,
         folder: FolderId,
         changed: &Arc<Notify>,
-        holds: impl Fn(&Path) -> bool + Send + 'static,
+        about: impl Fn(&Path) -> About + Send + 'static,
     ) -> Self {
         let watcher = Arc::new(OnceLock::new());
         let watch = Self {
@@ -44,7 +51,7 @@ impl Watch {
                     );
                     return;
                 }
-                match watch_folder(&root, &path, &changed, holds) {
+                match watch_folder(&root, &path, &changed, about) {
                     Ok(watching) => {
                         let _ = watcher.set(watching);
                         tracing::info!(
@@ -83,7 +90,7 @@ fn watch_folder(
     root: &str,
     path: &Path,
     changed: &Arc<Notify>,
-    holds: impl Fn(&Path) -> bool + Send + 'static,
+    about: impl Fn(&Path) -> About + Send + 'static,
 ) -> notify::Result<RecommendedWatcher> {
     // As the system names it in what it tells.
     let path = path.canonicalize()?;
@@ -91,7 +98,7 @@ fn watch_folder(
     let mut is_full = false;
     let mut watcher = notify::recommended_watcher(move |event: notify::Result<Event>| {
         match event {
-            Ok(event) if !is_news(&inside, &event, &holds) => return,
+            Ok(event) if !is_news(&inside, &event, &about) => return,
             Ok(_) => {}
             // Some news may be missing.
             Err(error) => {
@@ -123,7 +130,7 @@ fn reason(error: &notify::Error) -> String {
 
 /// Whether videos or subtitles may have come, gone or been finished. A file being written says so again and again,
 /// which is no news: it waits until it settles.
-fn is_news(root: &Path, event: &Event, holds: &dyn Fn(&Path) -> bool) -> bool {
+fn is_news(root: &Path, event: &Event, about: &dyn Fn(&Path) -> About) -> bool {
     /// What the system says the thing is.
     enum Said {
         File,
@@ -151,17 +158,23 @@ fn is_news(root: &Path, event: &Event, holds: &dyn Fn(&Path) -> bool) -> bool {
         if inside.iter().any(is_left_out) {
             return false;
         }
-        match kind(name) {
-            Kind::Video | Kind::Subtitle => return true,
-            Kind::Other => return false,
-            Kind::Unknown => {}
+        let kind = kind(name);
+        if kind == Kind::Other {
+            return false;
+        }
+        let known = about(inside);
+        if known.is_left_out {
+            return false;
+        }
+        if matches!(kind, Kind::Video | Kind::Subtitle) {
+            return true;
         }
         match said {
             Said::File => false,
             Said::Folder => true,
             Said::Nothing => match path.symlink_metadata() {
                 Ok(there) => !there.is_file(),
-                Err(_) => holds(inside),
+                Err(_) => known.holds_videos,
             },
         }
     };

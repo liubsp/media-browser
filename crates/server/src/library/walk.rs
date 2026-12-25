@@ -11,6 +11,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use rustix::fs::{Dir, FileType, Mode, OFlags};
 
 use super::Options;
+use super::ignored::Rules;
 use super::scan::node;
 use crate::stream::{subtitle_type, video_type};
 
@@ -72,8 +73,14 @@ pub enum Met {
     Unreadable(PathBuf, io::Error, bool),
 }
 
-/// `progress` counts up while the disk answers.
-pub fn walk(root: &Path, options: &Options, progress: &AtomicU64, mut met: impl FnMut(Met)) {
+/// Nothing that the rules leave out is asked about, let alone looked into. `progress` counts up while the disk answers.
+pub fn walk(
+    root: &Path,
+    rules: &Rules,
+    options: &Options,
+    progress: &AtomicU64,
+    mut met: impl FnMut(Met),
+) {
     let mut folders = vec![PathBuf::new()];
     while let Some(folder) = folders.pop() {
         let entries = match list(&root.join(&folder), options, progress) {
@@ -89,13 +96,22 @@ pub fn walk(root: &Path, options: &Options, progress: &AtomicU64, mut met: impl 
         };
         for (name, is_folder) in entries {
             let inside = folder.join(&name);
-            if is_folder {
+            let is_out = |is_folder| rules.match_entry(&inside, is_folder);
+            let is_out_anyway = match is_folder {
+                Some(is_folder) => is_out(is_folder),
+                None => is_out(true) && is_out(false),
+            };
+            if is_out_anyway {
+                continue;
+            }
+            if is_folder == Some(true) {
                 folders.push(inside);
                 continue;
             }
             let looked = look(root, &inside, options);
             progress.fetch_add(1, Ordering::Relaxed);
             match looked {
+                Ok(Some(there)) if is_folder.is_none() && is_out(there.is_dir()) => {}
                 Ok(Some(there)) if there.is_dir() => folders.push(inside),
                 Ok(Some(there)) if there.is_file() && kind(&name) == Kind::Video => {
                     met(Met::Video(inside, there));
@@ -108,12 +124,12 @@ pub fn walk(root: &Path, options: &Options, progress: &AtomicU64, mut met: impl 
     }
 }
 
-/// Whatever may be a video or a folder, and whether it is certain to be a folder.
+/// Whatever may be a video or a folder, and whether it is a folder, where the listing tells.
 fn list(
     folder: &Path,
     options: &Options,
     progress: &AtomicU64,
-) -> io::Result<Vec<(OsString, bool)>> {
+) -> io::Result<Vec<(OsString, Option<bool>)>> {
     (options.on_disk)(folder)?;
     let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC;
     let listing = Dir::new(rustix::fs::open(folder, flags, Mode::empty())?)?;
@@ -139,7 +155,12 @@ fn list(
             _ => false,
         };
         if may_matter {
-            entries.push((name.to_owned(), told == FileType::Directory));
+            let is_folder = match told {
+                FileType::Directory => Some(true),
+                FileType::RegularFile => Some(false),
+                _ => None,
+            };
+            entries.push((name.to_owned(), is_folder));
         }
     }
     Ok(entries)
