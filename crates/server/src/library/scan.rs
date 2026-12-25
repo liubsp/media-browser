@@ -11,7 +11,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use tokio::sync::Notify;
 
-use super::catalogue::{FolderId, Item, Node, Version, file_name, from_nanos, to_nanos};
+use super::catalogue::{FolderId, Item, Node, ROOTS_OWN, Version, file_name, from_nanos, to_nanos};
 use super::identity::{File, Record, Sight};
 use super::walk::{self, Met};
 use super::watch::Watch;
@@ -25,7 +25,7 @@ const SHOW_EVERY: Duration = Duration::from_millis(200);
 /// How often a scan starts over because files were removed under it.
 const WALKS: usize = 3;
 
-/// Scans one root. Everything here waits for the disk, so it runs on a blocking thread.
+/// Scans one root. Everything here waits for the disk, so it runs on a thread of its own.
 pub struct Scanner {
     pub inner: Arc<Inner>,
     pub options: Arc<Options>,
@@ -50,6 +50,8 @@ struct Walk {
 
 /// What decides about showing files during a scan, as it was when the scan began.
 struct Known {
+    /// The number of the root's disk.
+    device: u64,
     /// When the scan began.
     now: SystemTime,
     /// When what it finds appeared.
@@ -68,16 +70,18 @@ struct Pending {
     /// When the system noted the last change, which a program can't set back as it can the file's time.
     changed: (i64, i64),
     since: Instant,
+    appeared: SystemTime,
     /// Whether it still has to be looked at again.
     is_open: bool,
 }
 
 impl Pending {
-    fn new(metadata: &Metadata) -> Self {
+    fn new(metadata: &Metadata, appeared: SystemTime) -> Self {
         Self {
             version: version(metadata),
             changed: (metadata.ctime(), metadata.ctime_nsec()),
             since: Instant::now(),
+            appeared,
             is_open: true,
         }
     }
@@ -105,6 +109,16 @@ impl Scanner {
     /// Looks at everything in the root.
     pub fn scan(&mut self) {
         let started = Instant::now();
+        let (is_first, was_looked_at) = {
+            let state = &self.inner.read().roots[self.index];
+            (state.folder.is_none(), state.looked.is_some())
+        };
+        if is_first && !was_looked_at {
+            tracing::info!(
+                "looking through the root {:?} for the first time",
+                self.root.name
+            );
+        }
         let mut walks = 0;
         let walk = loop {
             let folder = match self.look_at_root() {
@@ -131,6 +145,13 @@ impl Scanner {
         let videos = files.len();
         self.inner
             .scanned(self.index, walk.sight, self.options.remember);
+        if is_first && self.next_look().is_some() {
+            tracing::info!(
+                "the root {:?}: {videos} videos found, which show once they stayed the same for {:?}",
+                self.root.name,
+                self.options.settle
+            );
+        }
         let took = started.elapsed();
         tracing::debug!("the root {:?}: {videos} videos in {took:?}", self.root.name);
     }
@@ -192,6 +213,7 @@ impl Scanner {
         let is_first = state.folder.is_none();
         let now = SystemTime::now();
         Known {
+            device: folder.0,
             now,
             appeared: if catalogue.is_new && state.looked.is_none() {
                 UNIX_EPOCH
@@ -204,11 +226,14 @@ impl Scanner {
         }
     }
 
-    /// A new or changed file has to stay the same for long enough before it counts as complete. In a library seen for the
-    /// first time the time of its last change is believed instead, so that thousands of old files don't wait.
+    /// A new or changed file has to stay the same for long enough before it counts as complete. Its time says nothing: the
+    /// clock of a network disk may be minutes behind ours.
     fn look_at(&mut self, inside: &Path, metadata: &Metadata, known: &Known) -> File {
         let version = version(metadata);
-        let node = self.options.inodes.then(|| node(metadata));
+        let node = (self.options.node)(metadata).map(|(device, inode)| {
+            let is_own = device == known.device;
+            (if is_own { ROOTS_OWN } else { device }, inode)
+        });
         let here = self
             .inner
             .read()
@@ -228,14 +253,12 @@ impl Scanner {
         let settle = self.options.settle;
         let now = known.now;
         let modified = from_nanos(version.modified);
-        let is_old = now.duration_since(modified).is_ok_and(|age| age >= settle);
-        let fresh = Pending::new(metadata);
+        let fresh = Pending::new(metadata, known.appeared);
         let pending = self.pending.entry(inside.to_owned()).or_insert(fresh);
         if !pending.is_same(&fresh) {
             *pending = fresh;
         }
-        let is_settled =
-            pending.since.elapsed() >= settle || known.is_first && here.is_none() && is_old;
+        let is_settled = pending.since.elapsed() >= settle;
         pending.is_open = !is_settled;
 
         let record = Record {
@@ -252,8 +275,8 @@ impl Scanner {
             } else {
                 now
             },
-            listed: known.appeared,
-            appeared: known.appeared,
+            listed: pending.appeared,
+            appeared: pending.appeared,
             stray: false,
             technical: None,
             probed: false,
@@ -292,7 +315,7 @@ impl Scanner {
             let Ok(metadata) = looked else {
                 return false;
             };
-            let now = Pending::new(&metadata);
+            let now = Pending::new(&metadata, pending.appeared);
             if pending.is_same(&now) {
                 has_settled = true;
             } else {
@@ -311,13 +334,19 @@ impl Scanner {
         Some(open.map(|pending| pending.since).min()? + self.options.settle)
     }
 
+    /// When every file that waits now will have been looked at again.
+    pub fn last_look(&self) -> Option<Instant> {
+        let open = self.pending.values().filter(|pending| pending.is_open);
+        Some(open.map(|pending| pending.since).max()? + self.options.settle)
+    }
+
     /// Which folder the root is now, watched from here on.
     fn look_at_root(&mut self) -> io::Result<FolderId> {
         let metadata = self.root.path.metadata()?;
         if !metadata.is_dir() {
             return Err(io::Error::other("it is not a folder"));
         }
-        let folder = node(&metadata);
+        let folder = (self.options.node)(&metadata).unwrap_or_else(|| node(&metadata));
         if self
             .watch
             .as_ref()

@@ -7,6 +7,7 @@ use std::fs::{File, Metadata};
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
+use std::time::Duration;
 
 use axum::body::Body;
 use axum::extract::State;
@@ -16,12 +17,16 @@ use axum::http::header::{
 use axum::http::{HeaderMap, Method, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use percent_encoding::percent_decode_str;
-use tokio::task::spawn_blocking;
+use tokio::time::timeout;
 
 use self::body::{FileBody, Source, Version};
 use self::range::Selected;
+use crate::disk::Disk;
 use crate::link::MediaId;
 use crate::{AppState, library};
+
+/// How long a disk may take to open a file, which includes spinning up.
+const OPEN_LIMIT: Duration = Duration::from_secs(20);
 
 /// The files that have a link. Only a file it knows, or a subtitle file beside one, can be opened: no path from a
 /// request reaches the disk.
@@ -40,6 +45,8 @@ pub struct MediaFile {
     pub version: library::Version,
     /// `false` while its disk is gone.
     pub is_available: bool,
+    /// Where whatever reads the file waits.
+    pub disk: Disk,
 }
 
 /// The content type of a film's file, or `None` where the name isn't a film's.
@@ -131,8 +138,12 @@ async fn open(state: &AppState, id: &MediaId, name: &str) -> Result<Opened, Fail
         return Err(Failure::Unavailable);
     }
     let name = name.to_owned();
-    let opened = spawn_blocking(move || Opened::new(film, &name)).await;
-    opened.unwrap_or_else(|died| Err(Failure::Error(io::Error::other(died))))
+    let (disk, path) = (film.disk.clone(), film.path.clone());
+    let opened = disk.run(path, move || Opened::new(film, &name));
+    match timeout(OPEN_LIMIT, opened).await {
+        Ok(opened) => opened?,
+        Err(_) => Err(Failure::Unavailable),
+    }
 }
 
 fn regular(metadata: &Metadata) -> io::Result<()> {
@@ -169,16 +180,18 @@ impl Opened {
             let content_type = film_type(&film.path.to_string_lossy());
             let opened = Self::open(
                 film.path.clone(),
+                film.disk.clone(),
                 content_type.unwrap_or("application/octet-stream"),
             )?;
             // It may be another file by now.
             is_film(&opened.source.file.metadata()?)?;
             return Ok(opened);
         };
-        Self::open(subtitles_beside(&film, requested)?, content_type)
+        let path = subtitles_beside(&film, requested)?;
+        Self::open(path, film.disk.clone(), content_type)
     }
 
-    fn open(path: PathBuf, content_type: &'static str) -> Result<Self, Failure> {
+    fn open(path: PathBuf, disk: Disk, content_type: &'static str) -> Result<Self, Failure> {
         // Before opening, since opening a pipe waits for its other end; after, since it may be another file by then.
         regular(&std::fs::metadata(&path)?)?;
         let file = File::open(&path)?;
@@ -190,6 +203,7 @@ impl Opened {
                 file,
                 version,
                 path,
+                disk,
             },
             content_type,
         })

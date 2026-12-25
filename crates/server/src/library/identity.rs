@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use super::catalogue::{Catalogue, FolderId, Item, Node, Version, set_available};
+use super::catalogue::{Catalogue, FolderId, Item, Node, ROOTS_OWN, Version, set_available};
 use super::probe::Technical;
 use crate::link::MediaId;
 
@@ -141,6 +141,7 @@ impl Catalogue {
     pub fn finish_scan(&mut self, root: usize, sight: Sight, remember: Duration) -> Finished {
         let now = SystemTime::now();
         let mut done = Finished::default();
+        self.roots[root].device = Some(sight.folder.0);
         let mut files = sight.files;
         let (mut present, mut lost, mut hidden) = (Vec::new(), Vec::new(), HashSet::new());
         for id in self.ids_in(root) {
@@ -310,7 +311,7 @@ impl Catalogue {
             .map(|Gone { record, since, .. }| Candidate {
                 id: record.id,
                 version: record.version,
-                node: record.node,
+                node: self.node_in(root, self.root_named(&record.root), record.node),
                 place: (*record.root == self.roots[root].name).then(|| record.inside.clone()),
                 gone: Some(*since),
                 hidden: false,
@@ -354,6 +355,24 @@ impl Catalogue {
         pairs
     }
 
+    fn root_named(&self, name: &str) -> Option<usize> {
+        self.roots.iter().position(|root| root.name == name)
+    }
+
+    /// The node of a film in the root `of`, as a file in `root` would have it.
+    fn node_in(&self, root: usize, of: Option<usize>, node: Option<Node>) -> Option<Node> {
+        let (device, inode) = node?;
+        if of == Some(root) {
+            return node;
+        }
+        let device = match device {
+            ROOTS_OWN => self.roots[of?].device?,
+            device => device,
+        };
+        let is_own = self.roots[root].device == Some(device);
+        Some((if is_own { ROOTS_OWN } else { device }, inode))
+    }
+
     /// Moving a folder between disks copies all of it before it deletes anything, so a scan in between lists the copy as
     /// a film of its own. Once the original goes, the copy is that film. Its own link goes on answering.
     fn hand_over(&mut self, lost: &mut Vec<MediaId>, now: SystemTime, done: &mut Finished) {
@@ -368,7 +387,8 @@ impl Catalogue {
                 item.appeared >= film.listed && age < FRESH_COPY
             };
             let is_itself = |item: &Item| {
-                item.node.is_some() && item.node == film.node && item.version == film.version
+                let node = self.node_in(film.root_index, Some(item.root_index), item.node);
+                node.is_some() && node == film.node && item.version == film.version
             };
             // Which of several lost films something is a copy of shows only by its inode.
             let is_only = alike.iter().filter(|item| is_lost(item)).count() == 1;

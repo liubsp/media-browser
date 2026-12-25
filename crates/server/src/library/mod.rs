@@ -11,6 +11,7 @@ mod walk;
 mod watch;
 
 use std::collections::{HashMap, HashSet};
+use std::fs::Metadata;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
@@ -33,6 +34,7 @@ use self::scans::Scans;
 use self::store::Writer;
 use self::store::links::{self, FilmRow, RootRow};
 use self::store::readings::{self, Reading, Readings};
+use crate::disk::Disk;
 use crate::link::MediaId;
 use crate::settings::{Root, Settings};
 use crate::stream::{MediaFile, MediaFiles};
@@ -43,9 +45,22 @@ const CLOSE_LIMIT: Duration = Duration::from_secs(2);
 /// How long a request for a film that isn't where it was waits for a look at the disks.
 const LOOK_LIMIT: Duration = Duration::from_secs(5);
 
+/// How many threads requests and ffprobe's checks may take of each root, where each waits for the disk.
+const REQUESTS_AT_ONCE: usize = 8;
+
 /// Something in the library changed: ask it again. A receiver that fell behind missed nothing else.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LibraryChanged;
+
+/// What a scan that somebody asked for found.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Looked {
+    /// How many videos there are that weren't, and how many aren't any more. One that moved is neither.
+    pub came: usize,
+    pub went: usize,
+    /// The names of the roots whose disk didn't answer or is gone.
+    pub silent: Vec<String>,
+}
 
 type OnDisk = Box<dyn Fn(&Path) -> io::Result<()> + Send + Sync>;
 
@@ -59,31 +74,37 @@ pub struct Options {
     pub ffprobe: PathBuf,
     /// How long ffprobe may take for one file.
     pub probe_limit: Duration,
+    /// The least time between two scans because somebody opens the library.
+    pub between_visits: Duration,
     /// A disk that doesn't answer for this long counts as gone.
     pub stall: Duration,
     /// How long a film that is gone keeps its link, in case it turns up again.
     pub remember: Duration,
-    /// Whether to go by inodes. A test pretends a disk without lasting ones.
-    pub inodes: bool,
+    /// The device and inode of a file. A test pretends a disk without lasting inodes, or with another device number.
+    pub node: fn(&Metadata) -> Option<(u64, u64)>,
     /// Whether listings tell files from folders. A test pretends a disk that gives names only.
     pub typed: bool,
     /// Asked before every listing of a folder and every look at a file, on the scan's thread: a test can hold up a disk
     /// here, or let it fail.
     pub on_disk: OnDisk,
+    /// Called before a request or a check for ffprobe reads a file, on its thread.
+    pub on_request: Arc<dyn Fn(&Path) + Send + Sync>,
 }
 
 impl Default for Options {
     fn default() -> Self {
         Self {
-            settle: Duration::from_secs(30),
+            settle: Duration::from_secs(10),
             gather: Duration::from_secs(1),
             ffprobe: "ffprobe".into(),
             probe_limit: Duration::from_secs(60),
+            between_visits: Duration::from_secs(60),
             stall: Duration::from_secs(60),
             remember: Duration::from_secs(30 * 24 * 60 * 60),
-            inodes: true,
+            node: |metadata| Some(scan::node(metadata)),
             typed: true,
             on_disk: Box::new(|_| Ok(())),
+            on_request: Arc::new(|_| {}),
         }
     }
 }
@@ -102,6 +123,8 @@ struct Inner {
     work: latest::Sender<()>,
     /// Of each root.
     scans: Vec<Scans>,
+    disks: Vec<Disk>,
+    between_visits: Duration,
     tasks: Mutex<JoinSet<()>>,
 }
 
@@ -133,6 +156,8 @@ impl Library {
             started.elapsed()
         );
 
+        let options = Arc::new(options);
+        let disk = |_| Disk::new(REQUESTS_AT_ONCE, Arc::clone(&options.on_request));
         let inner = Arc::new(Inner {
             catalogue: RwLock::new(catalogue),
             links,
@@ -141,10 +166,11 @@ impl Library {
             probes: probe::Queue::default(),
             work: latest::channel(()).0,
             scans: settings.roots.iter().map(|_| Scans::default()).collect(),
+            disks: settings.roots.iter().map(disk).collect(),
+            between_visits: options.between_visits,
             tasks: Mutex::default(),
         });
         inner.settle(inner.write(), touched);
-        let options = Arc::new(options);
         let interval = Duration::from_secs(60 * u64::from(settings.scan_interval_minutes));
         let mut tasks = JoinSet::new();
         for (index, root) in settings.roots.iter().enumerate() {
@@ -184,6 +210,74 @@ impl Library {
             scans.ask();
         }
         self.answers().await;
+    }
+
+    /// Asks for a scan because somebody opens the library. It returns at once, and does nothing for a root that is being
+    /// scanned or was less than a minute ago.
+    pub fn look_soon(&self) {
+        for scans in &self.0.scans {
+            scans.ask_if_rested(self.0.between_visits);
+        }
+    }
+
+    /// Asks for a scan because somebody wants it now. It is asked for even if nobody awaits what is returned, which tells
+    /// when it is done: new files were then seen unchanged for long enough, except those that still grow. All who ask
+    /// before the scan begins share it.
+    pub fn look_now(&self) -> impl Future<Output = Looked> + Send + 'static {
+        let library = self.clone();
+        let before = library.present();
+        let scans = library.0.scans.iter();
+        let asked: Vec<u64> = scans.map(Scans::ask).collect();
+        async move {
+            let mut answers = JoinSet::new();
+            for (root, number) in asked.into_iter().enumerate() {
+                let inner = Arc::clone(&library.0);
+                answers.spawn(async move { (root, inner.scans[root].settles(number).await) });
+            }
+            let mut silent = HashSet::new();
+            while let Some(answer) = answers.join_next().await {
+                silent.extend(
+                    answer
+                        .ok()
+                        .filter(|(_, is_done)| !is_done)
+                        .map(|(root, _)| root),
+                );
+            }
+            // What was found may have raised a question about another root.
+            for (root, scans) in library.0.scans.iter().enumerate() {
+                if !silent.contains(&root) && !scans.answers(scans.asked()).await {
+                    silent.insert(root);
+                }
+            }
+            let names = {
+                let catalogue = library.0.read();
+                let roots = catalogue.roots.iter().enumerate();
+                silent.extend(
+                    roots
+                        .clone()
+                        .filter(|(_, r)| !r.available)
+                        .map(|(root, _)| root),
+                );
+                let named = roots.filter(|(root, _)| silent.contains(root));
+                named.map(|(_, root)| root.name.clone()).collect()
+            };
+            let now = library.present();
+            let only_in = |one: &HashMap<MediaId, usize>, other: &HashMap<MediaId, usize>| {
+                let one = one.iter().filter(|(_, root)| !silent.contains(*root));
+                one.filter(|(id, _)| !other.contains_key(*id)).count()
+            };
+            Looked {
+                came: only_in(&now, &before),
+                went: only_in(&before, &now),
+                silent: names,
+            }
+        }
+    }
+
+    /// The videos that are there, and their roots.
+    fn present(&self) -> HashMap<MediaId, usize> {
+        let items = self.items().into_iter().filter(|item| item.available);
+        items.map(|item| (item.id, item.root_index)).collect()
     }
 
     /// Films and videos of unknown kind, by title.
@@ -241,6 +335,7 @@ impl MediaFiles for Library {
             link_name: other.map_or(&item.link_name, |(_, name)| name).clone(),
             version: item.version,
             is_available: item.available,
+            disk: self.0.disks[item.root_index].clone(),
         })
     }
 
@@ -360,7 +455,7 @@ impl Inner {
         let state = &mut catalogue.roots[root];
         if state.available {
             // An empty root may be a disk that isn't mounted yet: its first films are still to come.
-            if state.folder != Some(folder) && videos > 0 {
+            if state.folder != Some(folder) && !state.paths.is_empty() {
                 if state.folder.is_none() {
                     tracing::info!("the root {:?} was scanned: {videos} videos", state.name);
                 }
@@ -451,6 +546,7 @@ fn restore(
             name: root.name.clone(),
             available: true,
             folder: row.map(|row| (row.device as u64, row.inode as u64)),
+            device: row.map(|row| row.device as u64),
             paths: HashMap::new(),
             looked: None,
             off_since: None,

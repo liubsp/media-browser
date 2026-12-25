@@ -1,14 +1,15 @@
 //! When a root is scanned: at the start and regularly, when something in it changes, and when someone asks.
 
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::pin::pin;
+use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use tokio::sync::watch;
-use tokio::task::spawn_blocking;
 use tokio::time::{sleep_until, timeout};
 
 use super::scan::Scanner;
+use crate::disk::Disk;
 
 /// A root that is gone is looked for this often, if the regular scans are rarer.
 const LOOK_FOR_GONE: Duration = Duration::from_secs(60);
@@ -16,14 +17,34 @@ const LOOK_FOR_GONE: Duration = Duration::from_secs(60);
 /// The least time between two looks for films that requests didn't find.
 const BETWEEN_LOOKS: Duration = Duration::from_secs(3);
 
+/// A disk isn't scanned again unasked before it had this many times as long a rest.
+const REST: u32 = 10;
+
 /// The scans of one root, by number.
 pub struct Scans {
     /// The last one someone asked for.
     asked: watch::Sender<u64>,
-    begun: AtomicU64,
-    /// The last one that is done, and how long it took.
-    done: watch::Sender<(u64, Duration)>,
+    begun: Mutex<Begun>,
+    done: watch::Sender<Done>,
     look: Mutex<Look>,
+    /// Whether a scan waits for the disk and hears nothing.
+    silent: watch::Sender<bool>,
+}
+
+/// The last scan that began.
+#[derive(Default)]
+struct Begun {
+    number: u64,
+    at: Option<Instant>,
+}
+
+#[derive(Clone, Copy, Default)]
+struct Done {
+    /// The last scan that is done.
+    number: u64,
+    took: Duration,
+    /// The last one whose new files were all looked at a second time. Those that changed again don't count.
+    settled: u64,
 }
 
 /// The last scan that was made for a request.
@@ -37,17 +58,22 @@ impl Default for Scans {
     fn default() -> Self {
         Self {
             asked: watch::channel(0).0,
-            begun: AtomicU64::new(0),
-            done: watch::channel((0, Duration::ZERO)).0,
+            begun: Mutex::default(),
+            done: watch::channel(Done::default()).0,
             look: Mutex::default(),
+            silent: watch::channel(false).0,
         }
     }
 }
 
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 impl Scans {
-    /// Asks for a scan that begins from now on, and returns its number.
+    /// Asks for a scan that begins from now on, and returns its number. All who ask before it begins share it.
     pub fn ask(&self) -> u64 {
-        let next = self.begun.load(Ordering::SeqCst) + 1;
+        let next = lock(&self.begun).number + 1;
         self.asked.send_if_modified(|asked| {
             let is_later = next > *asked;
             *asked = next.max(*asked);
@@ -56,25 +82,56 @@ impl Scans {
         next
     }
 
+    /// Asks for a scan unless one runs or began less than `rest` ago.
+    pub fn ask_if_rested(&self, rest: Duration) {
+        let is_rested = {
+            let begun = lock(&self.begun);
+            let is_long_ago = |at: Instant| at.elapsed() >= rest;
+            self.is_done(begun.number) && begun.at.is_none_or(is_long_ago)
+        };
+        if is_rested {
+            self.ask();
+        }
+    }
+
     pub fn asked(&self) -> u64 {
         *self.asked.borrow()
     }
 
     pub fn is_done(&self, number: u64) -> bool {
-        self.done.borrow().0 >= number
+        self.done.borrow().number >= number
     }
 
     pub async fn wait_for(&self, number: u64) {
         let mut done = self.done.subscribe();
-        let _ = done.wait_for(|(last, _)| *last >= number).await;
+        let _ = done.wait_for(|done| done.number >= number).await;
+    }
+
+    /// As `wait_for`, but `false` once the disk is silent.
+    pub async fn answers(&self, number: u64) -> bool {
+        self.reaches(|done| done.number >= number).await
+    }
+
+    /// Waits until the scan is done and its new files were looked at a second time; `false` once the disk is silent.
+    pub async fn settles(&self, number: u64) -> bool {
+        self.reaches(|done| done.settled >= number).await
+    }
+
+    async fn reaches(&self, is_reached: impl Fn(&Done) -> bool) -> bool {
+        let (mut done, mut silent) = (self.done.subscribe(), self.silent.subscribe());
+        tokio::select! {
+            biased;
+            _ = done.wait_for(is_reached) => true,
+            _ = silent.wait_for(|silent| *silent) => false,
+        }
     }
 
     /// Waits for a scan that serves everyone who looks for a film now.
     pub async fn look(&self) {
         loop {
             let pause = {
-                let mut look = self.look.lock().unwrap_or_else(PoisonError::into_inner);
-                let took = self.done.borrow().1;
+                let mut look = lock(&self.look);
+                let took = self.done.borrow().took;
                 let next = look.asked.map(|asked| asked + BETWEEN_LOOKS.max(4 * took));
                 let next = next.filter(|next| *next > Instant::now());
                 if !self.is_done(look.number) {
@@ -102,9 +159,30 @@ struct End(Arc<super::Inner>, usize);
 
 impl Drop for End {
     fn drop(&mut self) {
-        self.0.scans[self.1]
-            .done
-            .send_replace((u64::MAX, Duration::ZERO));
+        self.0.scans[self.1].done.send_replace(Done {
+            number: u64::MAX,
+            took: Duration::ZERO,
+            settled: u64::MAX,
+        });
+    }
+}
+
+/// Scans whose new files have to be looked at again, and when the last of them will have been.
+#[derive(Default)]
+struct Open(Vec<(u64, Option<Instant>)>);
+
+impl Open {
+    fn next(&self) -> Option<Instant> {
+        self.0.iter().filter_map(|(_, due)| *due).min()
+    }
+
+    /// The last scan that is settled once the disk was looked at from `began` on. Later scans saw what earlier ones did.
+    fn settled(&mut self, began: Instant) -> Option<u64> {
+        let over = self.0.iter();
+        let over = over.filter(|(_, due)| due.is_none_or(|due| due <= began));
+        let last = over.map(|(number, _)| *number).max()?;
+        self.0.retain(|(number, _)| *number > last);
+        Some(last)
     }
 }
 
@@ -112,19 +190,34 @@ pub async fn keep_scanning(mut scanner: Scanner, interval: Duration) {
     let end = End(Arc::clone(&scanner.inner), scanner.index);
     let scans = &end.0.scans[end.1];
     let mut asked = scans.asked.subscribe();
+    let mut open = Open::default();
+    // Of its own, so that no stream holds up a scan.
+    let disk = Disk::new(1, Arc::new(|_| {}));
     loop {
-        let number = scans.begun.fetch_add(1, Ordering::SeqCst) + 1;
         let started = Instant::now();
-        let Some(back) = on_disk(scanner, Scanner::scan).await else {
+        let number = {
+            let mut begun = lock(&scans.begun);
+            *begun = Begun {
+                number: begun.number + 1,
+                at: Some(started),
+            };
+            begun.number
+        };
+        let Some(back) = on_disk(&disk, scanner, Scanner::scan).await else {
             return;
         };
         scanner = back;
         let took = started.elapsed();
-        scans.done.send_replace((number, took));
+        open.0.push((number, scanner.last_look()));
+        let settled = open.settled(started);
+        scans.done.send_modify(|done| {
+            (done.number, done.took) = (number, took);
+            done.settled = settled.unwrap_or(done.settled);
+        });
 
         let is_available = scanner.inner.read().roots[scanner.index].available;
         let pause = if is_available {
-            interval
+            interval.max(REST * took)
         } else {
             interval.min(LOOK_FOR_GONE)
         };
@@ -132,14 +225,19 @@ pub async fn keep_scanning(mut scanner: Scanner, interval: Duration) {
         // A slow disk that changes all the time isn't scanned all the time.
         let gather = scanner.options.gather.max(4 * took);
         while Instant::now() < next_scan {
-            let next_look = scanner.next_look().unwrap_or(next_scan);
+            let looks = scanner.next_look().into_iter().chain(open.next());
+            let next_look = looks.min().unwrap_or(next_scan);
             tokio::select! {
                 () = sleep_until(next_scan.into()) => {}
                 () = sleep_until(next_look.into()), if next_look < next_scan => {
-                    let Some(back) = on_disk(scanner, Scanner::look_again).await else {
+                    let began = Instant::now();
+                    let Some(back) = on_disk(&disk, scanner, Scanner::look_again).await else {
                         return;
                     };
                     scanner = back;
+                    if let Some(settled) = open.settled(began) {
+                        scans.done.send_modify(|done| done.settled = settled);
+                    }
                     if !scanner.inner.read().roots[scanner.index].available {
                         // The disk hung, and answers again.
                         break;
@@ -154,30 +252,42 @@ pub async fn keep_scanning(mut scanner: Scanner, interval: Duration) {
     }
 }
 
-/// Does what waits for the disk on a thread where it holds up nobody. If the disk stops answering, the root counts as
-/// gone until it goes on.
-async fn on_disk(mut scanner: Scanner, work: fn(&mut Scanner)) -> Option<Scanner> {
+/// Does what waits for the disk where it holds up nobody. If the disk stops answering, the root counts as gone until it
+/// goes on.
+async fn on_disk(disk: &Disk, mut scanner: Scanner, work: fn(&mut Scanner)) -> Option<Scanner> {
     let (inner, index) = (Arc::clone(&scanner.inner), scanner.index);
+    let silent = &inner.scans[index].silent;
     let (stall, progress) = (scanner.options.stall, Arc::clone(&scanner.progress));
     let mut last = progress.load(Ordering::Relaxed);
-    let mut running = spawn_blocking(move || {
+    let mut heard = Instant::now();
+    let root = scanner.root.path.clone();
+    let mut running = pin!(disk.run(root, move || {
         work(&mut scanner);
         scanner
-    });
-    loop {
-        match timeout(stall, &mut running).await {
-            Ok(Ok(scanner)) => return Some(scanner),
-            Ok(Err(died)) => {
-                tracing::error!("a root isn't scanned any more until the next start: {died}");
-                return None;
-            }
+    }));
+    let done = loop {
+        // Who waits for an answer is told of a silent disk long before it counts as gone.
+        match timeout(stall / 10, &mut running).await {
+            Ok(done) => break done,
             Err(_) => {
                 let now = progress.load(Ordering::Relaxed);
-                if now == last {
+                let is_silent = now == last;
+                if !is_silent {
+                    (last, heard) = (now, Instant::now());
+                }
+                silent.send_if_modified(|was| std::mem::replace(was, is_silent) != is_silent);
+                if heard.elapsed() >= stall {
                     inner.root_gone(index, "it doesn't answer");
                 }
-                last = now;
             }
+        }
+    };
+    silent.send_if_modified(|was| std::mem::replace(was, false));
+    match done {
+        Ok(scanner) => Some(scanner),
+        Err(died) => {
+            tracing::error!("a root isn't scanned any more until the next start: {died}");
+            None
         }
     }
 }

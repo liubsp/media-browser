@@ -11,11 +11,11 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use tokio::process::Command;
 use tokio::sync::watch;
-use tokio::task::spawn_blocking;
 use tokio::time::timeout;
 
 use super::catalogue::{Item, Version};
 use super::{Inner, Options, scan};
+use crate::disk::Disk;
 use crate::link::MediaId;
 
 /// How many videos are read at once.
@@ -127,7 +127,7 @@ pub async fn keep_probing(inner: Arc<Inner>, options: Arc<Options>, mut work: wa
     loop {
         work.borrow_and_update();
         while let Some(item) = inner.probes.next(&inner) {
-            let outcome = probe(&options, &item).await;
+            let outcome = probe(&options, &inner.disks[item.root_index], &item).await;
             settle(&inner, &item, outcome);
         }
         if work.changed().await.is_err() {
@@ -193,8 +193,8 @@ fn settle(inner: &Inner, item: &Item, outcome: Outcome) {
     inner.probes.held().running.remove(&item.id);
 }
 
-async fn probe(options: &Options, item: &Item) -> Outcome {
-    if let Some(outcome) = trouble(item).await {
+async fn probe(options: &Options, disk: &Disk, item: &Item) -> Outcome {
+    if let Some(outcome) = trouble(disk, item).await {
         return outcome;
     }
     let read = timeout(options.probe_limit, read(&options.ffprobe, &item.path)).await;
@@ -206,13 +206,13 @@ async fn probe(options: &Options, item: &Item) -> Outcome {
         Err(_) => Outcome::Unfinished(format!("no result within {:?}", options.probe_limit)),
     };
     // It may be the disk that failed, and then this film is fine.
-    trouble(item).await.unwrap_or(failed)
+    trouble(disk, item).await.unwrap_or(failed)
 }
 
 /// Why the file can't be judged now: it can't be opened, is another version, or its disk hangs.
-async fn trouble(item: &Item) -> Option<Outcome> {
+async fn trouble(disk: &Disk, item: &Item) -> Option<Outcome> {
     let (path, version) = (item.path.clone(), item.version);
-    let looked = spawn_blocking(move || {
+    let looked = disk.run(path.clone(), move || {
         let mut file = File::open(path)?;
         if scan::version(&file.metadata()?) != version {
             return Err(io::Error::other("it changed since the last scan"));
@@ -222,7 +222,7 @@ async fn trouble(item: &Item) -> Option<Outcome> {
     match timeout(DISK_LIMIT, looked).await {
         Ok(Ok(Ok(_))) => None,
         Ok(Ok(Err(error))) => Some(Outcome::NotNow(error)),
-        Ok(Err(died)) => Some(Outcome::NotNow(io::Error::other(died))),
+        Ok(Err(died)) => Some(Outcome::NotNow(died)),
         Err(_) => Some(Outcome::NoAnswer),
     }
 }

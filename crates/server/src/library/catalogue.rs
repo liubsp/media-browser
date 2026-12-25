@@ -47,6 +47,9 @@ impl Version {
 /// so by themselves they show nothing.
 pub(super) type Node = (u64, u64);
 
+/// In place of the device's number in the node of a file that lies on the same disk as its root's folder.
+pub(super) const ROOTS_OWN: u64 = 0;
+
 /// The same of a folder. A mount point has others with its disk than without.
 pub(super) type FolderId = Node;
 
@@ -315,6 +318,8 @@ pub(super) struct RootState {
     pub available: bool,
     /// The folder it was at the last scan that found something, if there ever was one.
     pub folder: Option<FolderId>,
+    /// The number its disk had last. Network disks get another one with every mount.
+    pub device: Option<u64>,
     /// The items in it, by their paths inside.
     pub paths: HashMap<PathBuf, MediaId>,
     /// When the last whole scan began that found it available.

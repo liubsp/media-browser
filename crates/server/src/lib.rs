@@ -1,5 +1,6 @@
 //! Serves the files of a media library to external players, each under a permanent link.
 
+mod disk;
 pub mod library;
 pub mod link;
 pub mod serve;

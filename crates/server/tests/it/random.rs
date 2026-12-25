@@ -215,6 +215,11 @@ impl World {
         }
     }
 
+    fn has_inodes(&self) -> bool {
+        let there = std::fs::metadata(self.shelf.path("")).unwrap();
+        ((self.options)().node)(&there).is_some()
+    }
+
     fn upset(&mut self, content: Content) {
         *self.upset.entry(content).or_default() += 1;
     }
@@ -222,7 +227,7 @@ impl World {
     /// Notes that the film at `from` may be at `to` now.
     fn moves(&mut self, from: &str, to: &str) {
         // Within a root, a scan sees both places, and the inode proves it.
-        if !(self.options)().inodes || root_of(from) != root_of(to) {
+        if !self.has_inodes() || root_of(from) != root_of(to) {
             self.upset(self.films[from].content);
         }
         for given in self.links.values_mut() {
@@ -486,7 +491,7 @@ impl World {
             self.library.rescan().await;
         }
         // Another file now, which only its size and time prove.
-        if (self.options)().inodes && root_of(from) == root_of(to) {
+        if self.has_inodes() && root_of(from) == root_of(to) {
             self.upset(self.films[from].content);
         }
         self.moves(from, to);
@@ -733,7 +738,7 @@ fn with_inodes() -> Options {
 
 fn without_inodes() -> Options {
     Options {
-        inodes: false,
+        node: |_| None,
         ..with_inodes()
     }
 }

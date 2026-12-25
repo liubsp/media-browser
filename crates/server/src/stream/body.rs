@@ -11,7 +11,9 @@ use std::task::{Context, Poll, ready};
 
 use bytes::Bytes;
 use http_body::{Body, Frame, SizeHint};
-use tokio::task::{JoinHandle, spawn_blocking};
+use tokio::task::JoinSet;
+
+use crate::disk::Disk;
 
 const CHUNK: u64 = 1024 * 1024;
 
@@ -19,8 +21,8 @@ pub struct Source {
     pub file: File,
     /// What the client was told it gets.
     pub version: Version,
-    /// For the log only.
     pub path: PathBuf,
+    pub disk: Disk,
 }
 
 /// Changes whenever the file's bytes do, as far as its size and time of change tell.
@@ -57,13 +59,14 @@ impl Source {
     }
 }
 
-/// Reads one chunk ahead of the connection, each on a blocking thread. A paused player therefore holds one chunk
+/// Reads one chunk ahead of the connection, each on a thread of the disk's. A paused player therefore holds one chunk
 /// here and at most about one and a half in the connection, and no thread. Dropping the body closes the file.
 pub struct FileBody {
     source: Arc<Source>,
     /// What no read has been started for yet.
     unread: Range<u64>,
-    reading: Option<JoinHandle<io::Result<Bytes>>>,
+    /// One at most. It begins by itself, and a read that waits for a thread ends with the body.
+    reading: JoinSet<io::Result<Bytes>>,
     unsent: u64,
 }
 
@@ -73,7 +76,7 @@ impl FileBody {
             source: Arc::new(source),
             unsent: part.end - part.start,
             unread: part,
-            reading: None,
+            reading: JoinSet::new(),
         };
         body.read_next();
         body
@@ -83,10 +86,13 @@ impl FileBody {
         let start = self.unread.start;
         let end = self.unread.end.min(start + CHUNK);
         self.unread.start = end;
-        self.reading = (start < end).then(|| {
+        if start < end {
             let source = Arc::clone(&self.source);
-            spawn_blocking(move || source.read(start, end))
-        });
+            self.reading.spawn(async move {
+                let (disk, path) = (source.disk.clone(), source.path.clone());
+                disk.run(path, move || source.read(start, end)).await?
+            });
+        }
     }
 }
 
@@ -98,10 +104,10 @@ impl Body for FileBody {
         mut self: Pin<&mut Self>,
         context: &mut Context<'_>,
     ) -> Poll<Option<io::Result<Frame<Bytes>>>> {
-        let Some(reading) = &mut self.reading else {
+        let Some(chunk) = ready!(self.reading.poll_join_next(context)) else {
             return Poll::Ready(None);
         };
-        let chunk = ready!(Pin::new(reading).poll(context)).unwrap_or_else(|died| Err(died.into()));
+        let chunk = chunk.unwrap_or_else(|died| Err(died.into()));
         Poll::Ready(Some(match chunk {
             Ok(chunk) => {
                 self.unsent -= chunk.len() as u64;
@@ -109,7 +115,6 @@ impl Body for FileBody {
                 Ok(Frame::data(chunk))
             }
             Err(error) => {
-                self.reading = None;
                 tracing::warn!("cannot read on in {}: {error}", self.source.path.display());
                 Err(error)
             }

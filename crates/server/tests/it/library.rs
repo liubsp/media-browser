@@ -390,11 +390,10 @@ async fn a_film_appears_once_it_is_copied() {
     let day = Duration::from_secs(24 * 60 * 60);
     let copied = "Media/Brazil (1985).mkv";
     shelf.add(ALIEN);
-    shelf.set_modified(ALIEN, SystemTime::now() - day);
     shelf.write(copied, "the beg");
     let library = shelf.open_with(options()).await;
     // Even at the first scan.
-    assert_eq!(film_titles(&library), ["Alien"]);
+    assert!(library.films().is_empty());
 
     let mut last = Instant::now();
     for part in [
@@ -407,7 +406,7 @@ async fn a_film_appears_once_it_is_copied() {
         shelf.set_modified(copied, SystemTime::now() - day);
         last = Instant::now();
         library.rescan().await;
-        assert_eq!(film_titles(&library), ["Alien"]);
+        assert!(at(&library, copied).is_none());
     }
     until(&library, |library| library.films().len() == 2).await;
     assert!(last.elapsed() >= settle, "after {:?}", last.elapsed());

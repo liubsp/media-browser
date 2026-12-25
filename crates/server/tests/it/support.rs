@@ -3,7 +3,7 @@ use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
 use axum::http::{HeaderMap, Method, Request, StatusCode};
 use bytes::Bytes;
@@ -12,7 +12,7 @@ use hyper::Response;
 use hyper::body::Incoming;
 use hyper::client::conn::http1::{self, SendRequest};
 use hyper_util::rt::TokioIo;
-use media_browser_server::library::{Library, Options};
+use media_browser_server::library::Library;
 use media_browser_server::link::{MediaId, media_url};
 use media_browser_server::settings::{Root, Settings};
 use media_browser_server::tls::Certificates;
@@ -21,6 +21,8 @@ use tempfile::TempDir;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::{TcpListener, TcpSocket};
 use url::Url;
+
+use crate::shelf::quick;
 
 pub const ROOT: &str = "Films";
 
@@ -40,10 +42,6 @@ impl Films {
         let path = self.path(inside);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(&path, content).unwrap();
-        // Written long ago, so that nobody waits for it to settle.
-        let written = SystemTime::now() - Duration::from_secs(3600);
-        let file = File::options().write(true).open(&path).unwrap();
-        file.set_modified(written).unwrap();
         path
     }
 
@@ -57,12 +55,8 @@ impl Films {
             name: ROOT.to_owned(),
             path: self.0.path().to_owned(),
         };
-        let options = Options {
-            settle: Duration::ZERO,
-            ..Options::default()
-        };
         let settings = settings(self.path(".data"), vec![root]);
-        let library = Library::open(&settings, options).await.unwrap();
+        let library = Library::open(&settings, quick()).await.unwrap();
         library.rescan().await;
         serve_library(library, tls).await
     }

@@ -13,3 +13,4 @@ mod shelf;
 mod streaming;
 mod support;
 mod tls;
+mod waiting;
