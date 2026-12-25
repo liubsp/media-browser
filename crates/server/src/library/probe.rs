@@ -32,6 +32,8 @@ pub struct Technical {
     pub duration: Option<Duration>,
     pub width: Option<u32>,
     pub height: Option<u32>,
+    /// Pictures a second, the average where it varies.
+    pub frame_rate: Option<f64>,
     pub hdr: Option<Hdr>,
     /// As ffmpeg names it, such as `hevc`.
     pub video_codec: Option<String>,
@@ -312,6 +314,8 @@ struct Stream {
     codec_name: Option<String>,
     width: Option<u32>,
     height: Option<u32>,
+    avg_frame_rate: Option<String>,
+    r_frame_rate: Option<String>,
     channels: Option<u32>,
     color_transfer: Option<String>,
     #[serde(default)]
@@ -386,6 +390,8 @@ fn technical(output: Output) -> (Technical, bool) {
                     (transfer == Some("arib-std-b67")).then_some(Hdr::Hlg)
                 };
                 (found.width, found.height) = (stream.width, stream.height);
+                let rates = [&stream.avg_frame_rate, &stream.r_frame_rate];
+                found.frame_rate = rates.into_iter().flatten().find_map(|rate| ratio(rate));
                 found.video_codec = stream.codec_name;
             }
             Some("audio") => found.audio.push(track(stream)),
@@ -394,6 +400,13 @@ fn technical(output: Output) -> (Technical, bool) {
         }
     }
     (found, is_pq)
+}
+
+/// Of a fraction such as `24000/1001`. ffprobe writes `0/0` for what it can't tell.
+fn ratio(text: &str) -> Option<f64> {
+    let (above, below) = text.split_once('/')?;
+    let ratio = above.parse::<f64>().ok()? / below.parse::<f64>().ok()?;
+    (ratio.is_finite() && ratio > 0.0).then_some(ratio)
 }
 
 fn track(stream: Stream) -> Track {

@@ -111,6 +111,7 @@ async fn a_film_tells_its_duration_picture_tracks_title_and_cover() {
     let duration = film.duration.unwrap().as_secs_f64();
     assert!((1.9..2.2).contains(&duration), "{duration}");
     assert_eq!((film.width, film.height), (Some(64), Some(36)));
+    assert_eq!(film.frame_rate, Some(10.0));
     assert_eq!(
         (film.video_codec.as_deref(), film.hdr),
         (Some("h264"), None)
@@ -151,6 +152,34 @@ async fn hdr_is_told_by_its_kind() {
     let library = shelf.open_with(real()).await;
     assert_eq!(read(&library, "Media/one.mkv").await.hdr, Some(Hdr::Hdr10));
     assert_eq!(read(&library, "Media/two.mkv").await.hdr, Some(Hdr::Hlg));
+}
+
+/// By a stand-in, since such films take ffmpeg long to make.
+#[tokio::test]
+async fn a_frame_rate_is_told_where_the_file_has_one() {
+    let shelf = Shelf::new(&["Media"]);
+    for name in ["film", "guessed", "unknown"] {
+        shelf.add(&format!("Media/{name}.mkv"));
+    }
+    let options = Options {
+        ffprobe: stand_in(
+            &shelf,
+            r#"case "$*" in
+*film*) rates='"avg_frame_rate": "24000/1001", "r_frame_rate": "48/1"' ;;
+*guessed*) rates='"avg_frame_rate": "0/0", "r_frame_rate": "25/1"' ;;
+*) rates='"avg_frame_rate": "0/0", "r_frame_rate": "0/0"' ;;
+esac
+echo "{\"streams\": [{\"codec_type\": \"video\", \"codec_name\": \"hevc\", $rates}]}""#,
+        ),
+        ..quick()
+    };
+    let library = shelf.open_with(options).await;
+    let film = read(&library, "Media/film.mkv").await.frame_rate.unwrap();
+    assert!((23.975..23.977).contains(&film), "{film}");
+    let guessed = read(&library, "Media/guessed.mkv").await;
+    assert_eq!(guessed.frame_rate, Some(25.0));
+    let unknown = read(&library, "Media/unknown.mkv").await;
+    assert_eq!(unknown.frame_rate, None);
 }
 
 /// ffmpeg can't make such films, so a stand-in says what ffprobe says of them.
