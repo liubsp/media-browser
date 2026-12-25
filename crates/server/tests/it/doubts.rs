@@ -180,6 +180,30 @@ async fn the_copy_that_stays_answers_for_the_one_that_is_deleted() {
     }
 }
 
+#[tokio::test]
+async fn an_edited_video_says_that_it_will_be_back_until_it_has_settled() {
+    let shelf = shelf();
+    let settle = Duration::from_millis(1000);
+    let library = Library::open(&shelf.settings, Options { settle, ..quick() });
+    let library = library.await.unwrap();
+    crate::shelf::until(&library, |library| at(library, FIRST).is_some()).await;
+    let first = shelf.link(&library, FIRST);
+    let server = serve_library(library.clone(), None).await;
+    edit(&shelf, FIRST);
+    let edited = format!("{FIRST}, edited");
+    let mut statuses = vec![get(&server, &first).await.0];
+    while statuses.last() != Some(&StatusCode::OK) {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let (status, body) = get(&server, &first).await;
+        assert!(status != StatusCode::OK || body == edited);
+        statuses.push(status);
+        assert!(statuses.len() < 200, "it never came back");
+    }
+    statuses.dedup();
+    let expected = [StatusCode::SERVICE_UNAVAILABLE, StatusCode::OK];
+    assert_eq!(statuses, expected);
+}
+
 /// First tried with a sample, then pointed at the real folder.
 #[tokio::test]
 async fn another_path_in_the_settings_is_taken_at_once() {

@@ -99,6 +99,10 @@ async fn answer(state: &AppState, method: &Method, uri: &Uri, headers: &HeaderMa
     if let Err(Failure::Moved) = opened {
         state.files.look_for(&id).await;
         opened = open(state, &id, &name).await;
+        // One that is still listed was edited or replaced a moment ago, and plays again once it settled.
+        if matches!(opened, Err(Failure::Moved)) && state.files.file(&id).is_some() {
+            opened = Err(Failure::Unavailable);
+        }
     }
     match opened {
         Ok(opened) => opened.respond(method, headers),
@@ -117,7 +121,7 @@ enum Failure {
     Moved,
     /// There is no such file, and no video is missing.
     Missing,
-    /// The video's disk is gone.
+    /// The video's disk is gone, or it is being written.
     Unavailable,
     Error(io::Error),
 }
