@@ -338,3 +338,37 @@ async fn of_two_films_that_fit_at_either_speed_neither_is_taken() {
         assert_eq!(found(entries(), &clues).await, is("The Long Road", year));
     }
 }
+
+#[tokio::test]
+async fn a_small_word_makes_another_title_unless_it_is_an_article() {
+    let far = dated("Fear", 2013, 97);
+    assert_eq!(found([film("In Fear", 2013, 85)], &far).await, None);
+    let found = found([film("The Fear", 2013, 85)], &far).await;
+    assert_eq!(found, is("The Fear", 2013));
+}
+
+#[tokio::test]
+async fn the_number_of_a_sequel_does_not_make_up_for_the_length_of_another_film() {
+    let remake = || [film("Night Shift II", 2009, 105)];
+    assert_eq!(found(remake(), &timed("Night Shift 2", 92)).await, None);
+    // Only faster.
+    let found = found(remake(), &timed("Night Shift 2", 101)).await;
+    assert_eq!(found, is("Night Shift II", 2009));
+}
+
+#[tokio::test]
+async fn of_two_ways_to_read_a_name_the_one_whose_episodes_do_not_exist_is_out() {
+    let clues = Clues {
+        other: Some(OtherReading {
+            titles: vec!["Space".to_owned()],
+            year: Some(1999),
+            episodes: vec![(1, 1), (1, 20)],
+        }),
+        ..episodes("Space 1999", 50, &[(1, 1), (1, 20)])
+    };
+    let short = || film("Space", 1999, 50).seasons(&[(1, 6)]);
+    let long = film("Space: 1999", 1975, 50).seasons(&[(1, 24), (2, 24)]);
+    assert_eq!(found([short()], &clues).await, None);
+    let found = found([short(), long], &clues).await;
+    assert_eq!(found, is("Space: 1999", 1975));
+}

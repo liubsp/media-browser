@@ -175,7 +175,9 @@ fn score_names(clues: &Clues, names: &[(usize, Name)], candidate: &Candidate) ->
         score.add(10, "several names lead here");
     }
     let has_year = year(&mut score, best.year, candidate);
+    let points = score.points();
     score.has_length = running_time(&mut score, clues, best.length, candidate);
+    let is_sequel_at_another_speed = best.fit.is_numbered && score.points() > points;
     if candidate.id.kind() == EntryKind::Series {
         episodes(&mut score, clues, best.episode, candidate);
     }
@@ -185,7 +187,11 @@ fn score_names(clues: &Clues, names: &[(usize, Name)], candidate: &Candidate) ->
         candidate,
     );
     score.is_open = !score.has_length
-        && !(has_year || has_country || best.is_unmistakable || best.fit.is_numbered || best.agree);
+        && !(has_year
+            || has_country
+            || best.is_unmistakable
+            || is_sequel_at_another_speed
+            || best.agree);
     if !score.is_backed && best.is_single_word {
         score.add(-8, "a single word and nothing else to go by");
     }
@@ -321,7 +327,8 @@ fn episodes(score: &mut Score, clues: &Clues, number: Option<u32>, candidate: &C
         score.add(5, format!("{known} of {} episodes exist", asked.len()));
     } else {
         score.add(
-            -25,
+            // Of two ways to read the name, the episodes tell which is wrong.
+            if clues.other.is_some() { -60 } else { -25 },
             format!("only {known} of {} episodes exist", asked.len()),
         );
     }

@@ -16,7 +16,7 @@ pub(crate) struct Word {
 const JOINING: [&str; 7] = ["and", "und", "et", "y", "e", "i", "и"];
 
 /// Words often left out of a file's name, and names of studios put before a title.
-const LIGHT: [&str; 60] = [
+const LIGHT: [&str; 59] = [
     "with",
     "from",
     "for",
@@ -32,7 +32,6 @@ const LIGHT: [&str; 60] = [
     "an",
     "of",
     "or",
-    "in",
     "on",
     "to",
     "der",
