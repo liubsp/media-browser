@@ -22,6 +22,8 @@ pub struct Row {
     eps: Vec<(u16, u16)>,
     #[serde(default)]
     country: String,
+    #[serde(default)]
+    other: Option<OtherReading>,
     is: String,
     #[serde(default)]
     at: u16,
@@ -41,7 +43,7 @@ impl Row {
             episodes: self.eps.clone(),
             country: (!self.country.is_empty()).then(|| self.country.clone()),
             ids: Vec::new(),
-            other: None,
+            other: self.other.clone(),
         }
     }
 
@@ -59,24 +61,12 @@ pub struct Tally {
 }
 
 impl Tally {
-    async fn of(rows: &[Row], right_is_missing: bool) -> Self {
-        Self::of_world(rows, right_is_missing, &|without| match without {
-            Some((title, year)) => World::full().without(title, year),
-            None => World::full(),
-        })
-        .await
-    }
-
-    pub async fn of_world(
-        rows: &[Row],
-        right_is_missing: bool,
-        world: &dyn Fn(Option<(&str, u16)>) -> World,
-    ) -> Self {
+    pub async fn of(rows: &[Row], right_is_missing: bool, world: fn() -> World) -> Self {
         let mut tally = Self::default();
         for row in rows {
             let (world, expected) = match row.right() {
-                Some((title, year)) if right_is_missing => (world(Some((title, year))), None),
-                right => (world(None), right),
+                Some((title, year)) if right_is_missing => (world().without(title, year), None),
+                right => (world(), right),
             };
             let found = find(&world, &row.clues()).await.unwrap();
             let entry = found
@@ -116,8 +106,8 @@ impl Tally {
 /// no year, and the file is a few percent shorter than the film, as television in Europe shows films.
 async fn check(rows: &str, at_least: usize) {
     let rows: Vec<Row> = ron::from_str(rows).expect("a table of names");
-    let present = Tally::of(&rows, false).await;
-    let missing = Tally::of(&rows, true).await;
+    let present = Tally::of(&rows, false, World::full).await;
+    let missing = Tally::of(&rows, true, World::full).await;
     let share = present.report("the right entry is there");
     missing.report("the right entry is missing");
     assert!(
@@ -135,5 +125,5 @@ async fn messy_names_lead_to_their_entries_and_never_to_wrong_ones() {
 
 #[tokio::test]
 async fn names_not_used_for_tuning_do_nearly_as_well() {
-    check(include_str!("../names_unseen.ron"), 80).await;
+    check(include_str!("../names_unseen.ron"), 90).await;
 }
