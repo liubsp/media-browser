@@ -23,6 +23,8 @@ pub(crate) const ENOUGH: i32 = 55;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Score {
     pub evidence: Vec<Evidence>,
+    /// Whether it is the clues' [`OtherReading`](crate::OtherReading) that fits.
+    pub is_other_reading: bool,
     /// Which of the clues' titles fits the entry best.
     pub(crate) by_title: Option<usize>,
     /// Whether anything but the title speaks for the entry.
@@ -87,9 +89,10 @@ pub(crate) type View = (Clues, Vec<(usize, Name)>);
 
 /// [`score`] with the views at hand.
 pub(crate) fn score_views(views: &[View], candidate: &Candidate) -> Score {
-    let scores = views
-        .iter()
-        .map(|(clues, names)| score_names(clues, names, candidate));
+    let scores = views.iter().enumerate().map(|(at, (clues, names))| Score {
+        is_other_reading: at > 0,
+        ..score_names(clues, names, candidate)
+    });
     scores
         .rev()
         .max_by_key(|score| (score.is_enough(), score.points()))
@@ -152,6 +155,7 @@ pub(crate) fn best_case(clues: &Clues, names: &[(usize, Name)], candidate: &Cand
 fn score_names(clues: &Clues, names: &[(usize, Name)], candidate: &Candidate) -> Score {
     let mut score = Score {
         evidence: Vec::new(),
+        is_other_reading: false,
         by_title: None,
         is_backed: false,
         has_length: true,

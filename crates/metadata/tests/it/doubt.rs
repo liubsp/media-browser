@@ -252,6 +252,11 @@ async fn a_number_at_the_end_is_part_of_the_title_or_the_season_whichever_leads_
             .collect();
         assert_eq!(found(entries, &babylon()).await, right, "among {titles:?}");
     }
+    // The caller learns which of the two it is, and with that the season.
+    for (entry, is_other) in [(with_number(), false), (long(), true)] {
+        let found = find(&World::new([entry]), &babylon()).await.unwrap();
+        assert_eq!(found.unwrap().score.is_other_reading, is_other);
+    }
 }
 
 #[tokio::test]
