@@ -92,6 +92,8 @@ struct Changes {
     id: String,
     title: Option<String>,
     text: Option<String>,
+    /// Whether its disk is there.
+    available: Option<bool>,
 }
 
 /// What it was asked.
@@ -218,10 +220,17 @@ impl StandIn {
         if let Some(id) = &order.take {
             inner.library.take(id);
         }
-        if let Some(Changes { id, title, text }) = order.film {
+        if let Some(Changes {
+            id,
+            title,
+            text,
+            available,
+        }) = order.film
+        {
             let film = inner.library.film(&id);
             film.title = title.unwrap_or_else(|| film.title.clone());
             film.text = text.or(film.text.take()).filter(|text| !text.is_empty());
+            film.file.available = available.unwrap_or(film.file.available);
         }
         if let Some(has_art) = order.art {
             for item in &mut inner.library.films {

@@ -198,6 +198,27 @@ describe("keeping up with the library", { concurrency: 3 }, () => {
     assert.equal(await page.run(FOCUS), "Play");
   }));
 
+  test("a page that changed and changed back shows each state, with what can be pressed in it", () => plain.on(TV, "/film/2", async (page, { order }) => {
+    const words = "document.querySelector('main').innerText";
+    const title = async (title) => {
+      await order({ film: { id: "2", title } });
+      await page.away(3600000);
+      await page.until(`document.querySelector("h1").textContent === "${title}"`);
+    };
+    const first = await page.run("document.querySelector('h1').textContent");
+    for (const now of ["Other Words", first, "Other Words"]) await title(now);
+    await title(first);
+    // Its disk goes and comes back.
+    for (let i = 0; i < 2; i++) {
+      await order({ film: { id: "2", available: false } });
+      await page.away(3600000);
+      await page.until(`(${words}).includes("offline") && !document.querySelector("[data-play]")`);
+      await order({ film: { id: "2", available: true } });
+      await page.away(3600000);
+      await page.until(`!(${words}).includes("offline") && document.querySelector("[data-play]")`);
+    }
+  }, clock));
+
   test("a page that says something is gone stays as it is", () => plain.on(TV, "/", async (page) => {
     await oftener(page);
     await page.open(`${await page.run("location.origin")}/film/none`);

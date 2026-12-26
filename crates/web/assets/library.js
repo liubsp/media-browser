@@ -59,8 +59,8 @@
     say(document.querySelector("[data-refresh]"), "");
   });
 
-  // The page of a video as the server sent it, before anything was said on it, such as that no player came up.
-  const sent = document.querySelector("main.video")?.cloneNode(true);
+  // The page of a video as the server sent it last, without what was said on it since, such as that no player came up.
+  let sent = document.querySelector("main.video")?.cloneNode(true);
   sent?.querySelectorAll("img").forEach((picture) => picture.removeAttribute("style"));
 
   /** Brings the page up to date without moving what the person looks at. Tells whether anything changed, or null where
@@ -69,7 +69,9 @@
     const [main, now] = [document, fresh].map((page) => page.querySelector("main"));
     if (!now || main.className !== now.className) return null;
     if (sent?.isEqualNode(now)) return false;
-    return window.holdStill(() => merge(main, now), fresh.querySelector("[data-spot]"));
+    const changed = window.holdStill(() => merge(main, now), fresh.querySelector("[data-spot]"));
+    if (sent) sent = now;
+    return changed;
   }
 
   // Keeping up with the library while the page stays open or was away: new videos, artwork that came later
