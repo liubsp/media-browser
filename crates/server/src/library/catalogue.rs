@@ -567,28 +567,6 @@ fn one_series(id: SeriesId, mut episodes: Vec<Arc<Item>>) -> Option<Series> {
     })
 }
 
-/// The films and episodes seen last, the newest first; of each series only its newest episode.
-pub(super) fn recently_added(items: &[Arc<Item>], limit: usize) -> Vec<Arc<Item>> {
-    let mut items: Vec<_> = items
-        .iter()
-        .filter(|item| item.recognised != Recognised::Extra)
-        .collect();
-    items.sort_by(|a, b| {
-        b.added
-            .cmp(&a.added)
-            .then_with(|| b.number().cmp(&a.number()))
-            .then_with(|| a.inside.cmp(&b.inside))
-            .then_with(|| a.root_index.cmp(&b.root_index))
-    });
-    let mut series = HashSet::new();
-    items
-        .into_iter()
-        .filter(|item| item.series.is_none_or(|id| series.insert(id)))
-        .take(limit)
-        .cloned()
-        .collect()
-}
-
 /// Finds what holds every word of `text`, ignoring case and accents.
 pub(super) fn search(items: &[Arc<Item>], text: &str) -> Found {
     let text = fold(text);

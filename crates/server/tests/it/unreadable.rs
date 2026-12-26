@@ -84,7 +84,6 @@ async fn zeros_that_become_a_video_show_everywhere_as_newly_added() {
     assert_eq!(films, ["Brazil"]);
     assert!(library.series().is_empty());
     assert!(library.search("alien").films.is_empty() && library.search("dark").series.is_empty());
-    assert_eq!(library.recently_added(10).len(), 1);
     let link = shelf.link(&library, FILM);
     let server = serve_library(library.clone(), None).await;
     let path = link.strip_prefix("https://media.example").unwrap();
@@ -98,7 +97,7 @@ async fn zeros_that_become_a_video_show_everywhere_as_newly_added() {
     let new = item(&library, FILM);
     assert!(new.was_readable() && new.failing.is_none());
     assert!(new.added >= before);
-    assert_eq!(library.recently_added(1)[0].id, item(&library, EPISODE).id);
+    assert!(library.series()[0].added >= new.added);
     assert_eq!(shelf.link(&library, FILM), link);
     assert_eq!(&server.get(path, &[]).await.body[..], &video[..]);
 

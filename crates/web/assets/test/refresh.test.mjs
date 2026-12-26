@@ -51,7 +51,7 @@ describe("refreshing", { concurrency: 3 }, () => {
   });
 
   test("the pages one comes back to show what is new and not what went, as the server does", async () => {
-    for (const [path, row] of [["/", "added"], ["/films", "grid"], ["/folders", "entries"]]) {
+    for (const [path, row] of [["/", "films"], ["/films", "grid"], ["/folders", "entries"]]) {
       for (const finds of ["new", "gone"]) {
         await on(COMPUTER, path, finds, async (page) => {
           const old = await page.run(LINKS(row));
@@ -160,14 +160,14 @@ describe("what changes while one looks on", { concurrency: 3 }, () => {
   });
 
   test("by touch, what is on the screen stays where it is", () => on(PHONE, "/", "new", async (page, { order }) => {
-    await page.run(`scrollTo(0, 500); document.querySelector("#added [data-track]").scrollLeft = 700`);
+    await page.run(`scrollTo(0, 500); document.querySelector("#films [data-track]").scrollLeft = 700`);
     await page.still();
-    const places = `["added", "films", "series"].map((row) => [...document.querySelectorAll("#" + row + " .tile")].map((tile) =>
+    const places = `["films", "series"].map((row) => [...document.querySelectorAll("#" + row + " .tile")].map((tile) =>
       [tile.getAttribute("href"), Math.round(tile.getBoundingClientRect().left), Math.round(tile.getBoundingClientRect().top)]).filter(([, left]) => left >= 0 && left < innerWidth))`;
     const before = await page.run(places);
     await order({ add: 3001 });
     await page.away(HOUR);
-    await page.until(`document.querySelector("#added [href='/film/3001']")`);
+    await page.until(`document.querySelector("#films [href='/film/3001']")`);
     await page.still();
     assert.deepEqual(await page.run(places), before);
   }, CLOCK));
@@ -210,6 +210,6 @@ describe("what changes while one looks on", { concurrency: 3 }, () => {
     await page.reload();
     await page.until(`document.readyState === "complete" && document.querySelector(".tile")`);
     await order({ add: 3001 });
-    await page.until(`document.querySelector("#added [href='/film/3001']")`, 5000);
+    await page.until(`document.querySelector("#films [href='/film/3001']")`, 5000);
   }));
 });

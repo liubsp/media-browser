@@ -139,8 +139,6 @@ async fn what_is_left_out_is_nowhere_but_plays_for_whoever_has_the_link() {
         assert_eq!(titles.len(), 5, "{titles:?}");
         assert!(library.search("totoro").films.is_empty());
         assert!(library.folder("Media/Kids").is_none());
-        let recent = library.recently_added(100);
-        assert!(recent.iter().all(|item| !ids.contains(&item.id)));
         // Of the series the other episode is left.
         let series = library.series();
         let numbers = series[0].seasons[0].episodes.iter();

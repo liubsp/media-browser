@@ -28,7 +28,7 @@ pub const API_HEADER: &str = "x-media-browser-api";
 /// What that header says. The server and the web programs are updated one by one, and only those of the same version
 /// understand each other: raise it with every change to what stands in this file, be it an address, a status, a field or
 /// what one of them means. A field that is only added counts too, since an older server doesn't send it.
-pub const API_VERSION: &str = "2";
+pub const API_VERSION: &str = "3";
 
 /// More ids are left out of `/api/tiles`.
 pub const MOST_TILES: usize = 40;
@@ -231,11 +231,9 @@ pub struct FolderVideo {
     pub readable: bool,
 }
 
-/// The beginnings of three rows, each of [`MOST_TILES`] at most.
+/// The newest films and series, [`MOST_TILES`] of each at most, the newest first. A series is as new as its newest episode.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Home {
-    /// The newest first. A series stands here once, as itself, when its newest episode came.
-    pub recently_added: Vec<Tile>,
     pub films: Vec<Tile>,
     pub series: Vec<Tile>,
 }

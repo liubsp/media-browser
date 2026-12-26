@@ -164,10 +164,10 @@ describe("keeping up with the library", { concurrency: 3 }, () => {
     await order({ add: 3001 });
     await order({ film: { id: "23", title: "Its Real Title" } });
     await page.away(3600000);
-    await page.until(`(${LINKS("added")})[0] === "/film/3001"`);
+    await page.until(`(${LINKS("films")})[0] === "/film/3001"`);
     const { link, left, top } = await page.look();
     assert.deepEqual({ link, left, top }, { link: before.link, left: before.left, top: before.top });
-    await page.until(`document.querySelector("#added [href='/film/23'] .tile-title").textContent === "Its Real Title"`);
+    await page.until(`document.querySelector("#films [href='/film/23'] .tile-title").textContent === "Its Real Title"`);
   }, clock));
 
   test("artwork that comes later appears by itself while one looks on", () => plain.on(TV, "/", async (page, { order }) => {

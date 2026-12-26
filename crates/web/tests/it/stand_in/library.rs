@@ -54,7 +54,7 @@ pub struct Library {
     /// Those that are only in their folder.
     pub others: Vec<Video>,
     pub series: Vec<Series>,
-    /// The ids of what is new, the newest first.
+    /// The ids of the newest films, the newest first.
     pub added: Vec<String>,
     /// The numbers of the films with a folder of their own.
     foldered: Vec<u32>,
@@ -77,7 +77,7 @@ impl Library {
             films: (0..films).map(|number| Item::Film(film(number))).collect(),
             others: vec![unread()],
             series: [1].into_iter().chain(300..340).map(series).collect(),
-            added: (20..44).map(|number| number.to_string()).collect(),
+            added: (20..60).map(|number| number.to_string()).collect(),
             foldered: (0..10).collect(),
         }
     }
@@ -168,24 +168,15 @@ impl Library {
     }
 
     pub fn home(&self) -> Home {
-        let all_series = self.series_tiles();
-        let added = self.added.iter().filter_map(|id| {
-            let series = || all_series.iter().find(|series| series.id == *id).cloned();
-            self.item(id).map(tile).or_else(series)
-        });
         let mut films = self.tiles();
-        // Others than those that are new, so that no film stands on the page twice.
-        let new = films.len().min(44);
-        films.rotate_left(new);
-        films.truncate(30);
-        let recently_added = added.take(MOST_TILES).collect();
-        let mut series = all_series;
+        films.sort_by_key(|film| {
+            let place = self.added.iter().position(|id| *id == film.id);
+            place.unwrap_or(usize::MAX)
+        });
+        films.truncate(MOST_TILES);
+        let mut series = self.series_tiles();
         series.truncate(MOST_TILES);
-        Home {
-            recently_added,
-            films,
-            series,
-        }
+        Home { films, series }
     }
 
     pub fn tiles_of(&self, ids: &str) -> Vec<Tile> {

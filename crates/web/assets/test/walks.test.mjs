@@ -101,7 +101,7 @@ describe("by remote", { concurrency: 3 }, () => {
     assert.equal(await page.run(FOCUS), from[0], "the letters are entered where one is");
   }, { order: { sort: true } }));
 
-  test("what is new takes 3 presses, and a series that got episodes begins where one was", async () => {
+  test("the newest film takes 3 presses, and the newest series 4, which begins where one was", async () => {
     await set.on(TV, "/", async (page) => {
       await page.keys("ArrowDown", "Enter");
       await at(page, "/film/20", `${FOCUS} === "Play"`);
@@ -110,9 +110,9 @@ describe("by remote", { concurrency: 3 }, () => {
       await back(page, "/", link("/film/20"));
     }, evening);
     await set.on(TV, "/", async (page) => {
-      await page.keys("ArrowDown", "Enter");
+      await page.keys("ArrowDown", "ArrowDown", "Enter");
       await at(page, "/series/s1", link("/episode/e27"));
-    }, { ...evening, order: { added: "s1" } });
+    }, evening);
   });
 
   test("refreshing takes 7 presses, and one step back shows what came", () => set.on(TV, "/", async (page) => {
@@ -120,7 +120,7 @@ describe("by remote", { concurrency: 3 }, () => {
     await at(page, "/more", `document.activeElement.id === "refresh"`);
     await page.key("Enter");
     await page.until(`document.querySelector("#refresh .entry-note").textContent === "2 new videos"`);
-    await back(page, "/", `document.querySelector("#added .tile").getAttribute("href") === "/film/3001"`);
+    await back(page, "/", `document.querySelector("#films .tile").getAttribute("href") === "/film/3001"`);
     assert.equal(await page.run(FOCUS), "More");
   }));
 

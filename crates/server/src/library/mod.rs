@@ -372,11 +372,6 @@ impl Library {
         Some(self.known().place(&item))
     }
 
-    /// The films and episodes seen last, the newest first; of each series only its newest episode.
-    pub fn recently_added(&self, limit: usize) -> Vec<Arc<Item>> {
-        catalogue::recently_added(&self.items(), limit)
-    }
-
     /// `path` begins with a root's name; an empty one gives the list of roots. `None` if no video lies there. Files that
     /// can't be read yet are here alone.
     pub fn folder(&self, path: &str) -> Option<Folder> {

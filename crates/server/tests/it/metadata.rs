@@ -365,7 +365,7 @@ async fn what_the_rules_leave_out_is_in_no_answer_and_comes_back_as_it_was() {
     site.shows("/api/films", &[]).await;
     let found: Found = site.json("/api/search?q=silent").await;
     assert_eq!(found, Found::default());
-    assert!(site.home().await.recently_added.is_empty());
+    assert!(site.home().await.films.is_empty());
     assert!(
         site.json::<Vec<Tile>>(&format!("/api/tiles?ids={}", tile.id))
             .await
@@ -414,7 +414,7 @@ async fn a_file_that_cannot_be_read_yet_is_only_in_its_folder_until_it_can() {
         ("Tikhaya.Gavan.1988.mkv".to_owned(), false)
     );
     assert!(site.titles("/api/films").await.is_empty());
-    assert!(site.home().await.recently_added.is_empty());
+    assert!(site.home().await.films.is_empty());
     assert!(
         site.json::<Vec<Tile>>(&format!("/api/tiles?ids={}", file.id))
             .await

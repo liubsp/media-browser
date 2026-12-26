@@ -20,11 +20,6 @@ fn film_titles(library: &Library) -> Vec<String> {
     films.iter().map(|film| film.title().to_owned()).collect()
 }
 
-fn recent(library: &Library) -> Vec<String> {
-    let recent = library.recently_added(100);
-    recent.iter().map(|item| item.file_name.clone()).collect()
-}
-
 fn names(folder: &media_browser_server::library::Folder) -> (Vec<&str>, Vec<&str>) {
     let folders = folder.folders.iter().map(|f| f.name.as_str()).collect();
     let files = folder.files.iter().map(|f| f.file_name.as_str()).collect();
@@ -90,7 +85,6 @@ async fn extras_lie_in_their_folders_only() {
     shelf.add("Media/Alien (1979)/Extras/Interview.mkv");
     let library = shelf.open().await;
     assert_eq!(film_titles(&library), ["Alien"]);
-    assert_eq!(recent(&library), ["Alien (1979).mkv"]);
     assert!(library.search("interview").films.is_empty());
 
     let folder = library.folder("Media/Alien (1979)").unwrap();
@@ -177,45 +171,6 @@ async fn a_search_finds_words_in_any_order_case_and_accent() {
     assert_eq!(found("harbour storm"), (0, 0, 1));
     assert_eq!(found("amelie storm"), (0, 0, 0));
     assert_eq!(found("  "), (0, 0, 0));
-}
-
-#[tokio::test]
-async fn the_newest_come_first_even_with_a_new_database() {
-    let shelf = Shelf::new(&["Media"]);
-    let day = Duration::from_secs(24 * 60 * 60);
-    let harbour = "The Quiet Harbour";
-    let files = [
-        ("Old (1950).mkv".to_owned(), 9),
-        (format!("{harbour} S01E01.mkv"), 8),
-        ("Middle (1960).mkv".to_owned(), 5),
-        (format!("{harbour} S01E02.mkv"), 3),
-    ];
-    for (name, days) in &files {
-        shelf.add(&format!("Media/{name}"));
-        shelf.set_modified(&format!("Media/{name}"), SystemTime::now() - *days * day);
-    }
-    let sorted = [
-        "The Quiet Harbour S01E02.mkv",
-        "Middle (1960).mkv",
-        "Old (1950).mkv",
-    ];
-    let library = shelf.open().await;
-    assert_eq!(recent(&library), sorted);
-
-    // From now on it counts when a film came, not how old its file is.
-    shelf.add("Media/Late (1940).mkv");
-    shelf.set_modified("Media/Late (1940).mkv", SystemTime::now() - 20 * day);
-    library.rescan().await;
-    assert_eq!(recent(&library)[0], "Late (1940).mkv");
-    assert_eq!(library.recently_added(1).len(), 1);
-    library.close().await;
-    let library = shelf.open().await;
-    assert_eq!(recent(&library)[0], "Late (1940).mkv");
-    library.close().await;
-
-    shelf.forget_database();
-    let library = shelf.open().await;
-    assert_eq!(recent(&library)[..3], sorted);
 }
 
 #[tokio::test]
@@ -498,7 +453,6 @@ async fn links_are_followed_but_not_in_circles() {
     let library = shelf.open().await;
     assert_eq!(film_titles(&library), ["Alien", "Brazil"]);
     assert_eq!(library.series().len(), 1);
-    assert_eq!(library.recently_added(10).len(), 3);
 }
 
 /// Whoever sets the server up looks for that line, also where the wrong folder is mounted.

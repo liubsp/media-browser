@@ -22,7 +22,7 @@
  *         With .spot--page (no aria-hidden, h1 for the title) it is the page's own heading, on every screen, and
  *         shows a tile only while one has the focus.
  *
- * Row     <section class="row tiles--wide" data-row id="added"><h2 class="row-title">Recently added</h2>
+ * Row     <section class="row tiles--wide" data-row id="played"><h2 class="row-title">Recently played</h2>
  *           <div class="track" data-track> tiles </div></section>
  * Grid    <div class="grid tiles--poster" data-grid id="films"><div class="part"> 120 tiles </div> … </div>
  *         tiles--wide for 16:9 artwork, tiles--poster for 2:3. Every .part but the last holds exactly 120 tiles,

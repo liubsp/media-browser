@@ -4,6 +4,7 @@
 mod answers;
 mod removals;
 
+use std::cmp::Reverse;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use axum::extract::{Path, Query, State};
@@ -80,19 +81,12 @@ async fn marked(mut answer: Response) -> Response {
 async fn home(State(api): State<Api>) -> Json<Home> {
     api.library.look_soon();
     let mut films = api.library.films();
+    films.sort_by_key(|film| Reverse(film.added));
     films.truncate(MOST_TILES);
     let mut series = api.library.series();
-    let added = api.library.recently_added(MOST_TILES);
-    let added = added.iter().map(|item| {
-        let of = item
-            .series
-            .and_then(|id| series.iter().find(|s| s.id == id));
-        of.map_or_else(|| api.tile(item), |series| api.series_tile(series))
-    });
-    let recently_added = added.collect();
+    series.sort_by_key(|series| Reverse(series.added));
     series.truncate(MOST_TILES);
     Json(Home {
-        recently_added,
         films: api.tiles_of(&films),
         series: api.tiles_of_series(&series),
     })

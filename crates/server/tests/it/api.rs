@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use axum::http::{Method, StatusCode};
 use media_browser_api::*;
@@ -92,16 +92,6 @@ async fn every_page_tells_what_there_is_and_every_video_its_permanent_link() {
 
     let home = site.home().await;
     assert_eq!((&home.films, &home.series), (&films, &tiles));
-    assert_eq!(
-        home.recently_added.len(),
-        3,
-        "a series is one tile, whatever came of it"
-    );
-    let of_series = home
-        .recently_added
-        .iter()
-        .find(|tile| tile.kind != TileKind::Film && tile.kind != TileKind::Video);
-    assert_eq!(of_series, Some(&tiles[0]));
 
     // An episode without a title says so, and its file's name isn't given out as one.
     let second = &series.seasons[0].episodes[1];
@@ -118,6 +108,41 @@ async fn every_page_tells_what_there_is_and_every_video_its_permanent_link() {
         (found.films.len(), titles(&found.episodes)),
         (0, vec!["Secrets".to_owned()])
     );
+}
+
+#[tokio::test]
+async fn home_shows_the_newest_first() {
+    let shelf = Shelf::new(&["Media"]);
+    let day = Duration::from_secs(24 * 60 * 60);
+    let add = |path: &str, days: u32| {
+        let path = format!("Media/{path}");
+        shelf.video(&path, 50);
+        shelf.set_modified(&path, SystemTime::now() - days * day);
+    };
+    add("Brazil (1985).mkv", 9);
+    add("Contact (1997).mkv", 5);
+    add("Dark/Dark S01E01.mkv", 5);
+    // A series is as new as its newest episode.
+    add("Severance/Severance S01E01.mkv", 9);
+    add("Severance/Severance S01E02.mkv", 3);
+    let site = Site::plain(&shelf).await;
+    let shows = async |site: &Site, films: &[&str]| {
+        let is_so = |home: &Home| {
+            titles(&home.films) == films && titles(&home.series) == ["Severance", "Dark"]
+        };
+        site.until("/api/home", is_so).await;
+    };
+    shows(&site, &["Contact", "Brazil"]).await;
+
+    // From now on it counts when a film came, not how old its file is.
+    add("Solaris (1972).mkv", 20);
+    site.library.rescan().await;
+    shows(&site, &["Solaris", "Contact", "Brazil"]).await;
+    site.shows("/api/films", &["Brazil", "Contact", "Solaris"])
+        .await;
+    site.close().await;
+    let site = Site::plain(&shelf).await;
+    shows(&site, &["Solaris", "Contact", "Brazil"]).await;
 }
 
 #[tokio::test]

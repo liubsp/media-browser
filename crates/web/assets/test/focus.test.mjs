@@ -41,12 +41,14 @@ test("moving along a row keeps the tile and its neighbour in sight, and stops at
 }));
 
 test("up and down find the nearest tile, then the place each row had", () => on(TV, "/", async (page) => {
+  const middle = `(({ left, right }) => (left + right) / 2)(document.activeElement.getBoundingClientRect())`;
   await page.keys("ArrowRight");
   const above = await page.look();
+  const middleAbove = await page.run(middle);
   await page.key("ArrowDown");
   const below = await page.look();
-  assert.equal(below.row, "added");
-  assert.ok(Math.abs(below.left - above.left) < 60);
+  assert.equal(below.row, "films");
+  assert.ok(Math.abs(await page.run(middle) - middleAbove) < 85, "half a tile and its gap");
   for (let i = 0; i < 6; i++) await page.key("ArrowRight");
   assert.ok((await page.look()).left > above.left + 200, "too near to tell the nearest tile from the remembered one");
   const moved = await page.look();
@@ -59,14 +61,14 @@ test("up and down find the nearest tile, then the place each row had", () => on(
 
 test("every row can be reached and left again, the menu and a row of one tile included", () => on(TV, "/", async (page) => {
   const rows = [];
-  for (let i = 0; i < 5; i++) {
+  for (let i = 0; i < 4; i++) {
     const { row, seen } = await page.look();
     assert.ok(seen > 0.99, `${row} is cut off`);
     rows.push(row);
     await page.key("ArrowDown");
   }
-  assert.deepEqual(rows, ["played", "added", "films", "series", "series"]);
-  for (let i = 0; i < 4; i++) await page.key("ArrowUp");
+  assert.deepEqual(rows, ["played", "films", "series", "series"]);
+  for (let i = 0; i < 3; i++) await page.key("ArrowUp");
   const { row, text, seen, scroll } = await page.look();
   assert.deepEqual([row, text, seen, scroll], ["menu", "Home", 1, 0]);
   await page.key("ArrowRight");
@@ -234,13 +236,13 @@ test("content that is swapped or removed never takes the focus with it", () => o
   for (let i = 0; i < 6; i++) await page.key("ArrowRight");
   await page.key("ArrowLeft");
   const { link, at, ...before } = await page.look();
-  await page.run(`(() => { const row = document.getElementById("added"); row.outerHTML = row.outerHTML; })()`);
+  await page.run(`(() => { const row = document.getElementById("films"); row.outerHTML = row.outerHTML; })()`);
   assert.deepEqual(await page.look(), { link, at, ...before }, "the same tile in the same place");
   await page.run("document.activeElement.remove()");
   const next = await page.look();
-  assert.deepEqual([next.row, next.at], ["added", at]);
+  assert.deepEqual([next.row, next.at], ["films", at]);
   assert.notEqual(next.link, link);
-  await page.run(`document.getElementById("added").remove()`);
+  await page.run(`document.getElementById("films").remove()`);
   assert.equal((await page.look()).tag, "A");
   await page.run(`document.querySelector("main").innerHTML = ""`);
   assert.equal((await page.look()).row, "menu");
@@ -267,7 +269,7 @@ test("focus moves on when its control is disabled or hidden", () => on(TV, "/mor
   await page.open((await page.run("location.origin")) + "/");
   await page.keys("ArrowDown", "ArrowDown");
   await page.run(`document.getElementById("films").hidden = true`);
-  await page.until(`["added", "series"].includes(document.activeElement.closest("[data-row]")?.id)`, 1000);
+  await page.until(`["played", "series"].includes(document.activeElement.closest("[data-row]")?.id)`, 1000);
 }));
 
 test("a description is there in full: below Play, and longer than the screen too", async () => {
@@ -368,13 +370,13 @@ test("on a phone one tap opens, a row swipes, and going back keeps both places",
   assert.equal(await page.run("document.activeElement.tagName"), "BODY");
   await page.swipeLeft(300, 380, 250);
   await page.still();
-  const swiped = await page.run(`document.querySelector("#added [data-track]").scrollLeft`);
+  const swiped = await page.run(`document.querySelector("#films [data-track]").scrollLeft`);
   assert.ok(swiped > 100);
   await page.tap(200, 340);
   await page.until(`location.pathname.startsWith("/film/") && document.readyState === "complete"`);
   await page.run("history.back()");
   await page.until(`location.pathname === "/" && document.readyState === "complete"`);
-  assert.equal(await page.run(`document.querySelector("#added [data-track]").scrollLeft`), swiped);
+  assert.equal(await page.run(`document.querySelector("#films [data-track]").scrollLeft`), swiped);
 }));
 
 test("on a computer one click opens, and arrow keys start from what is in view", () => on(COMPUTER, "/", async (page) => {

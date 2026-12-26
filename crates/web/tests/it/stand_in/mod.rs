@@ -83,8 +83,6 @@ pub struct Order {
     /// Finds this film by itself.
     add: Option<u32>,
     take: Option<String>,
-    /// Puts this film, episode or series first among what is new.
-    added: Option<String>,
     /// Makes the film with this id another one.
     film: Option<Changes>,
     /// Whether films have pictures.
@@ -241,9 +239,6 @@ impl StandIn {
         }
         if let Some(number) = order.add {
             inner.library.add(number);
-        }
-        if let Some(id) = order.added {
-            inner.library.added.insert(0, id);
         }
         if let Some(id) = &order.take {
             inner.library.take(id);

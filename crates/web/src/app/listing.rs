@@ -34,13 +34,6 @@ pub async fn home_page(cx: &Cx) -> Result<impl View> {
     let all_series = more(&home.series, ("/series", "All series"));
     let rows = [
         ("played", "Recently played", Shape::Wide, played, None),
-        (
-            "added",
-            "Recently added",
-            Shape::Wide,
-            home.recently_added,
-            None,
-        ),
         ("films", "Films", Shape::Poster, home.films, all_films),
         ("series", "Series", Shape::Poster, home.series, all_series),
     ];
