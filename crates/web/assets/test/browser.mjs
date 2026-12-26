@@ -45,6 +45,8 @@ export async function launch({ memory = false } = {}) {
     "--mute-audio", "--hide-scrollbars", "--use-mock-keychain",
     // Otherwise the page follows this machine's own setting, and with reduced motion nothing glides.
     "--force-prefers-no-reduced-motion",
+    // Otherwise a machine without a mouse, such as a server, would count as a device with keys only. (Hover: 2; fine: 4.)
+    "--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4",
     `--disable-features=${memory ? "" : "BackForwardCache,"}Translate,MediaRouter`,
     "about:blank",
   ], { stdio: ["ignore", "ignore", "pipe"], env: environment(profile) });
