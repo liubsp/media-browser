@@ -60,7 +60,7 @@ jobs:
       output: image
       push: true
       sign: "false"
-      platforms: linux/amd64,linux/arm64
+      platforms: linux/amd64
       file: docker/${{ matrix.program }}.Dockerfile
       target: release
       meta-images: ghcr.io/${{ github.repository_owner }}/media-browser-${{ matrix.program }}

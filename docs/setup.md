@@ -251,16 +251,8 @@ as `ca.pem`. The program then trusts this authority and no other. The players st
     healthcheck: {test: curl -fsS -o /dev/null http://127.0.0.1:8081/icon.svg}
 ```
 
-**The computer is too weak to build the image.** Build it on another one, at the top of the repository, and send it
-over, again at every update. `linux/arm64` is for a Raspberry Pi and the like, `linux/amd64` for a PC:
-
-    docker buildx build --platform linux/arm64 -f docker/web.Dockerfile -t media-browser-web --load .
-    docker save media-browser-web | ssh <the second machine> docker load
-
-```yaml
-    pull_policy: never
-    build: !reset null
-```
+**The computer is too weak to build the image.** Let it take the image from a registry of your own, as
+[step 8](#images-from-a-registry-of-your-own) shows.
 
 Start it:
 
@@ -383,6 +375,32 @@ After a change in `.env` or `compose.override.yaml`:
 
 It worked if `docker compose ps` calls the containers *healthy* after some seconds. A container that starts again and
 again has settings it can't use, and its log says which.
+
+### Images from a registry of your own
+
+Both machines can take finished images from a registry instead of building them. Build them on any computer, at the top
+of the repository, and push them:
+
+    for program in server web; do
+      docker buildx build --pull --platform linux/amd64 -f docker/$program.Dockerfile \
+        -t registry.example/media-browser-$program --push .
+    done
+
+Then name them in `compose.override.yaml` beside `compose.yaml`; without the server leave out `server`:
+
+```yaml
+services:
+  server:
+    image: registry.example/media-browser-server
+    pull_policy: !reset null
+    build: !reset null
+  web:
+    image: registry.example/media-browser-web
+    pull_policy: !reset null
+    build: !reset null
+```
+
+To update, `docker compose pull` takes the place of `docker compose build --pull`.
 
 ### Updating
 
