@@ -612,23 +612,47 @@ async fn an_ffmpeg_that_is_killed_while_asked_what_it_can_do_is_asked_again() {
 #[tokio::test]
 async fn an_hdr_frame_has_the_colours_of_the_film() {
     let shelf = Shelf::new(&["Media"]);
-    // A strong green, which without the conversion is a pale one. Only the file tells how its light is stored, not the
-    // pictures themselves.
-    let made = Command::new("ffmpeg")
-        .args(["-v", "error", "-f", "lavfi", "-i", "color=0x649150:s=640x360:r=10:d=1", "-vf"])
-        .arg("format=yuv420p10le,setparams=color_primaries=bt2020:color_trc=smpte2084:colorspace=bt2020nc")
-        .args(["-c:v", "libx265", "-x265-params", "log-level=none:transfer=unknown"])
-        .arg(shelf.path("made.mkv"))
-        .status();
-    assert!(made.unwrap().success());
-    let film = std::fs::read(shelf.path("made.mkv")).unwrap();
-    shelf.write("Media/Dune.2021.mkv", film);
+    // A strong green, which without the conversion is a pale one. Of the second only the file tells how its light is
+    // stored, not the pictures themselves; ffprobe 7 doesn't pass that on, so there it counts as an ordinary film.
+    let mut hdr = Vec::new();
+    for (year, name, told) in [
+        (2021, "Dune.2021", ""),
+        (1979, "Alien.1979", ":transfer=unknown"),
+    ] {
+        let made = Command::new("ffmpeg")
+            .args(["-v", "error", "-f", "lavfi", "-i", "color=0x649150:s=640x360:r=10:d=1", "-vf"])
+            .arg("format=yuv420p10le,setparams=color_primaries=bt2020:color_trc=smpte2084:colorspace=bt2020nc")
+            .args(["-c:v", "libx265", "-x265-params", &format!("log-level=none{told}")])
+            .arg(shelf.path("made.mkv"))
+            .status();
+        assert!(made.unwrap().success());
+        let probe = Command::new("ffprobe")
+            .args(["-v", "error", "-show_entries", "stream=color_transfer"])
+            .arg(shelf.path("made.mkv"))
+            .output();
+        if String::from_utf8_lossy(&probe.unwrap().stdout).contains("smpte2084") {
+            hdr.push(year);
+        }
+        shelf.rename("made.mkv", &format!("Media/{name}.mkv"));
+    }
+    assert!(hdr.contains(&2021), "{hdr:?}");
     let site = Site::open(&shelf, real(), with("ffmpeg".into())).await;
-    let has_art = |tiles: &Vec<Tile>| tiles.len() == 1 && tiles[0].art.wide.is_some();
-    let film = site.until("/api/films", has_art).await.remove(0);
-    let address = format!("/api/art/{}/wide", film.id);
-    let (_, _, [red, green, blue]) = seen(&site.server.get(&address, &[]).await);
-    assert!(green > 100 && red < 50 && blue < 50, "{red} {green} {blue}");
+    let has_art =
+        |tiles: &Vec<Tile>| tiles.len() == 2 && tiles.iter().all(|tile| tile.art.wide.is_some());
+    let films = site.until("/api/films", has_art).await;
+    for film in &films {
+        let is_hdr = film.badges.iter().any(|badge| badge == "HDR");
+        assert_eq!(is_hdr, hdr.contains(&film.year.unwrap()), "{film:?}");
+        if !is_hdr {
+            continue;
+        }
+        let address = format!("/api/art/{}/wide", film.id);
+        let (_, _, [red, green, blue]) = seen(&site.server.get(&address, &[]).await);
+        assert!(
+            green > 100 && red < 50 && blue < 50,
+            "{film:?} {red} {green} {blue}"
+        );
+    }
 }
 
 #[tokio::test]
