@@ -306,6 +306,24 @@ test("a series opens at the last opened episode, a page's own heading returns ab
   await page.until(`document.querySelector("h1").textContent === "Harbour Lights"`);
 }, { played: PLAYED_EPISODE }));
 
+test("a series that was never played opens at its first episode", async () => {
+  await on(TV, "/series/s1", async (page) => {
+    assert.equal((await page.look()).link, "/episode/e11");
+    await page.key("ArrowUp");
+    assert.equal(await page.run("document.activeElement.id"), "about");
+    await page.keys("ArrowDown", "Enter");
+    await page.until(`location.pathname === "/episode/e11"`);
+  }, { played: [] });
+  // By touch one begins to read at the top; only what was played before is scrolled to.
+  await on(PHONE, "/series/s1", async (page) => assert.equal((await page.look()).scroll, 0), { played: [] });
+  await on(PHONE, "/series/s1", async (page) => {
+    await page.still();
+    const [top, bottom, high] = await page.run(`(() => { const box = document.querySelector("[href='/episode/e35']").getBoundingClientRect();
+      return [box.top, box.bottom, innerHeight]; })()`);
+    assert.ok(top >= 0 && bottom <= high, `${top} to ${bottom} of ${high}`);
+  }, { played: ["e35"] });
+});
+
 test("an episode is called an episode, and leads back to its series", () => on(TV, "/series/s1", async (page) => {
   const { link } = await page.look();
   await page.key("Enter");

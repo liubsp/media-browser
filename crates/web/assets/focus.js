@@ -6,11 +6,13 @@
 //   data-track  on the element inside a row that scrolls sideways.
 //   data-grid   on an element whose links wrap into lines, or stand below each other (a list). Coming back from beside
 //               it finds the place it had. A link to `#id` leads to that element on the page.
-//   data-start  on the link or button that has the focus when the page opens: Play, the last opened episode, the
-//               first search result. Without it, that is the first one in <main>. Coming back to a page finds the
-//               place it had instead, except with data-start="always": Keep, on the question before deleting.
+//   data-start  on the link or button that has the focus when the page opens: Play, the first episode, the first
+//               search result. Without it, that is the first one in <main>. Coming back to a page finds the place it had
+//               instead, except with data-start="always": Keep, on the question before deleting.
+//               data-start="last": the episode opened last, to which a page opened by touch scrolls too.
 //   data-up     on the link one level up; the first one in sight counts. Escape follows it too. When the page before is
-//               the one it names, it goes back in the history, so that the place there is kept.
+//               the one it names, not counting questions before deleting, it goes back in the history, so that the
+//               place there is kept.
 //   data-spot   on the header that shows the details of the focused tile, see style.css. It holds elements with the
 //               classes spot-over, spot-title, spot-meta and spot-text; the server fills them for a page where no
 //               tile has the focus. `data-over` is the line above the title while a tile has the focus. A title
@@ -541,7 +543,7 @@
   const start = document.querySelector("[data-start=always]") || (zone && recall(zone)) || first();
   if (root.dataset.input === "keys") {
     if (start) go(start, false);
-  } else if (!before && start && start.matches("[data-start]") && start.closest("[data-track]")) {
-    reveal(start)(false); // the last opened episode; Play stays below its title
+  } else if (!before && start && start.matches("[data-start=last]")) {
+    reveal(start)(false);
   }
 })();

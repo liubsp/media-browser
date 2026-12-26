@@ -168,7 +168,7 @@ pub async fn search_page(cx: &Cx) -> Result<impl View> {
         .chain(found.episodes.into_iter().map(Card::found))
         .collect();
     if let Some(first) = cards.first_mut() {
-        first.is_start = true;
+        first.start = Some("");
     }
     let is_empty = cards.is_empty() && !words.is_empty();
     Ok(view! {

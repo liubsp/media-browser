@@ -67,7 +67,7 @@
  *
  * Series  .bar with Delete, .spot--page with the series' name and meta, and data-over with its name; <main> holds the
  *         description, an .about as on the page of a film, and a row of wide tiles per season, whose notes stay empty. The
- *         last opened episode has data-start.
+ *         last opened episode has data-start="last"; where none was opened, the first one has data-start.
  *
  * Folders <main><h1 class="head">Extras <small>12 items</small></h1>
  *         [<p class="path">films / Harbour Lights</p>] the way there from the root folder, where it is nested

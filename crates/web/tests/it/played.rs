@@ -31,7 +31,16 @@ async fn what_was_played_last_comes_first_on_this_device_alone() {
             .unwrap()
             .contains("href=\"/episode/e31\"")
     );
-    assert!(!phone.open("/series/s1").await.main().contains("data-start"));
+    // On another device it begins with the first episode.
+    let series = phone.open("/series/s1").await;
+    let start = series.body.split("data-start").next().unwrap();
+    assert!(
+        start
+            .rsplit("<a ")
+            .next()
+            .unwrap()
+            .contains("href=\"/episode/e11\"")
+    );
 
     // What is gone is left out, and so is nothing else.
     site.server.library(|library| library.take("4"));

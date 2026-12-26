@@ -21,10 +21,15 @@ pub async fn series_page(cx: &Cx) -> Result<impl View> {
         return Err(redirect(address(TileKind::Series, &series.id)).into());
     }
     let episodes = || series.seasons.iter().flat_map(|season| &season.episodes);
-    // The last one opened on this device.
-    let start = played(cx)
+    // The one opened last on this device, else the first one, before which the specials stand.
+    let last = played(cx)
         .into_iter()
         .find(|id| episodes().any(|episode| episode.file.id == *id));
+    let start = last.map(|id| (id, "last")).or_else(|| {
+        let first = episodes().find(|episode| episode.place.season > 0);
+        let first = first.or_else(|| episodes().next())?;
+        Some((first.file.id.clone(), ""))
+    });
     let number = episodes().count();
     let heading = Heading {
         title: series.title.clone(),
@@ -37,7 +42,7 @@ pub async fn series_page(cx: &Cx) -> Result<impl View> {
     let title = series.title.clone();
     let rows = series.seasons.into_iter().map(|season| {
         let id = format!("season-{}", season.number);
-        (id, season_title(&season), cards(season, start.as_deref()))
+        (id, season_title(&season), cards(season, start.as_ref()))
     });
     let rows: Vec<_> = rows.collect();
     Ok(view! {
@@ -80,7 +85,7 @@ fn season_title(season: &Season) -> String {
     }
 }
 
-fn cards(season: Season, start: Option<&str>) -> Vec<Card> {
+fn cards(season: Season, start: Option<&(String, &'static str)>) -> Vec<Card> {
     let cards = season.episodes.into_iter().map(|episode| Card {
         address: address(TileKind::Episode, &episode.file.id),
         title: words::titled(&episode.place, episode.title.as_deref()),
@@ -92,7 +97,7 @@ fn cards(season: Season, start: Option<&str>) -> Vec<Card> {
         badges: episode.file.badges,
         is_away: !episode.file.available,
         text: episode.text.unwrap_or_default(),
-        is_start: start == Some(&*episode.file.id),
+        start: start.and_then(|(id, how)| (*id == episode.file.id).then_some(*how)),
         id: episode.file.id,
         art: episode.art,
         ..Card::default()

@@ -178,7 +178,8 @@ pub struct Card {
     /// Whose pictures.
     pub id: String,
     pub art: Art,
-    pub is_start: bool,
+    /// For `data-start`, see `focus.js`.
+    pub start: Option<&'static str>,
     /// For links to it from the same page.
     pub anchor: Option<String>,
 }
@@ -205,7 +206,7 @@ impl Card {
             text: tile.text.unwrap_or_default(),
             id: tile.id,
             art: tile.art,
-            is_start: false,
+            start: None,
             anchor: None,
         }
     }
@@ -288,7 +289,7 @@ pub async fn tile(cx: &Cx, card: Card, shape: Shape) -> Result<impl View> {
             class=(class!("tile", "is-away" if card.is_away))
             href=(card.address)
             id=(card.anchor)
-            data-start=(card.is_start)
+            data-start=(card.start)
             data-text=((!card.text.is_empty()).then_some(card.text))
         >
             <span class=(class!("tile-art", "tile-art--frame" if is_frame))>
