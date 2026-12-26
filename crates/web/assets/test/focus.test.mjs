@@ -98,12 +98,14 @@ test("OK opens a film with Play in focus; OK still held doesn't press it; going 
 test("a grid moves by lines and reaches a short last line", () => on(TV, "/films", async (page) => {
   await page.key("ArrowDown");
   const { at: line } = await page.look();
+  await page.key("ArrowLeft");
+  assert.equal((await page.look()).row, "letters", "beside the lines are the letters");
+  await page.keys("ArrowLeft", "ArrowRight");
+  assert.equal((await page.look()).at, line, "and back is where one was");
   for (let i = 1; i < line; i++) await page.key("ArrowRight");
   assert.equal((await page.look()).at, 2 * line - 1);
   await page.key("ArrowRight");
-  assert.equal((await page.look()).row, "letters", "beside the lines are the letters");
-  await page.keys("ArrowRight", "ArrowLeft");
-  assert.equal((await page.look()).at, 2 * line - 1, "and back is where one was");
+  assert.equal((await page.look()).at, 2 * line - 1);
   await page.keys("ArrowDown", "ArrowDown", "ArrowDown");
   const deep = await page.look();
   await page.key("Enter");

@@ -31,6 +31,7 @@
  *         which fills whole lines at every number of columns; the browser skips the parts that are out of sight.
  *         A row has no parts: keep it to some 40 tiles, with the page of all of them behind its last one.
  *         Below the rows of Home: [<p class="source">whose texts and pictures these are</p>]
+ *         They stand on the right, under the thumb; on a TV on the left, one step from the first tile.
  * Letters <main class="lettered">, a grid, and then <nav class="letters" data-grid id="letters" aria-label="…">
  *           <a href="#at-61">A</a> … </nav>: at most 20 links to the ids of tiles, where the grid is long.
  *
@@ -679,6 +680,8 @@ main > .about { margin: 0 calc(var(--edge) - 0.75rem) 0.75rem; }
   .up { min-height: 2.2rem; }
 
   .spot, .spot:not(.spot--page) {
+  [data-screen=tv] .lettered .grid { margin-right: 0; margin-left: var(--aside); }
+  [data-screen=tv] .letters { right: auto; left: calc(var(--edge) - 0.6rem); }
     position: sticky;
     z-index: 2;
     top: 0;

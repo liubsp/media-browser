@@ -125,7 +125,8 @@ test("a letter leads to its first title, at every size", async () => {
       if (screen.touch) await page.tap(...await page.run(middle("#letters a:nth-child(7)")));
       else if (screen === COMPUTER) await page.click(...await page.run(middle("#letters a:nth-child(7)")));
       else {
-        for (let i = 0; i < 20 && !await page.run(`document.activeElement.matches("#letters a")`); i++) await page.key("ArrowRight");
+        const isTV = screen.agent === TV.agent; // there they are one step from the first tile
+        for (let i = 0; i < 20 && !await page.run(`document.activeElement.matches("#letters a")`); i++) await page.key(isTV ? "ArrowLeft" : "ArrowRight");
         for (let i = 0; i < 20 && !await page.run(`document.activeElement.matches("#letters a:nth-child(7)")`); i++) {
           await page.key(await page.run(`[...document.querySelectorAll("#letters a")].indexOf(document.activeElement) < 6`) ? "ArrowDown" : "ArrowUp");
         }

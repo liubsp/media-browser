@@ -5,7 +5,8 @@
 //               Up and down leave it; coming back finds the place it had.
 //   data-track  on the element inside a row that scrolls sideways.
 //   data-grid   on an element whose links wrap into lines, or stand below each other (a list). Coming back from beside
-//               it finds the place it had. A link to `#id` leads to that element on the page.
+//               it finds the place it had. A link to `#id` leads to that element on the page, and coming from beside
+//               such links finds the one that leads to where one is.
 //   data-start  on the link or button that has the focus when the page opens: Play, the first episode, the first
 //               search result. Without it, that is the first one in <main>. Coming back to a page finds the place it had
 //               instead, except with data-start="always": Keep, on the question before deleting.
@@ -119,18 +120,24 @@
   function across(zone, from, { side, sign }) {
     const all = allZones();
     const here = (side ? from : zone).getBoundingClientRect();
-    // To the side a zone ends where its items do: its box may run on beneath what is fixed there.
+    // To the side a zone begins and ends where its items do: its box may run on beneath what is fixed there.
+    const begin = (zone) => shapeOf(zone).items[0].getBoundingClientRect().left;
+    const at = all.indexOf(zone);
     const end = (zone) => shapeOf(zone).items.slice(0, shapeOf(zone).line).pop().getBoundingClientRect().right;
-    for (let i = all.indexOf(zone) + sign; all[i]; i += sign) {
-      const there = all[i].getBoundingClientRect();
-      if (!there.width || !shapeOf(all[i]).items.length) continue;
-      const beside = there.top < here.bottom && there.bottom > here.top;
+    let nearest = null;
+    let least = Infinity;
+    // Up and down follow the order of the page. What stands beside something may come before or after it there.
+    for (const other of side ? all : sign > 0 ? all.slice(at + 1) : all.slice(0, at).reverse()) {
+      const there = other.getBoundingClientRect();
+      if (other === zone || !there.width || !shapeOf(other).items.length) continue;
       const gap = side
-        ? (sign > 0 ? there.left - here.right : here.left - end(all[i]))
+        ? (sign > 0 ? begin(other) - here.right : here.left - end(other))
         : (sign > 0 ? there.top - here.bottom : here.top - there.bottom);
-      if (gap > -4 && (beside || !side)) return enter(all[i], from, { side, sign });
+      if (gap <= -4) continue;
+      if (!side) return enter(other, from, { side, sign });
+      if (gap < least && there.top < here.bottom && there.bottom > here.top) [nearest, least] = [other, gap];
     }
-    return null;
+    return nearest && enter(nearest, from, { side, sign });
   }
 
   function enter(zone, from, { side, sign }) {
@@ -140,7 +147,7 @@
       const known = recall(zone) || items.find((item) => item.matches("[data-start],[aria-current]"));
       if (known) return known;
     } else if (side) {
-      const known = recall(zone);
+      const known = letterOf(items, from) || recall(zone);
       if (known) return known;
     } else {
       near = sign > 0 ? items.slice(0, line) : items.slice(Math.floor((items.length - 1) / line) * line);
@@ -156,6 +163,14 @@
 
   /** The item at the place a zone had: the same link, else the one standing there now. */
   function recall(zone, place = places.get(nameOf(zone))) {
+  /** Of links to places on this page, the one that leads to where this item stands or last before it. */
+  function letterOf(links, item) {
+    return links.filter((link) => {
+      const place = link.matches("[href^='#']") && onPage(link) && document.getElementById(link.hash.slice(1));
+      return place && (place === item || place.compareDocumentPosition(item) & Node.DOCUMENT_POSITION_FOLLOWING);
+    }).pop();
+  }
+
     if (!place) return null;
     const { items } = shapeOf(zone);
     if (items[place.index] && keyOf(items[place.index]) === place.key) return items[place.index];
