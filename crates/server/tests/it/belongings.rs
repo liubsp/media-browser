@@ -360,6 +360,58 @@ async fn the_question_names_what_goes_along() {
     assert_eq!(first.extra_names, own);
 }
 
+/// It must not hide behind `and 2 more`.
+#[tokio::test]
+async fn what_may_be_somebodys_is_named_before_all_others() {
+    let release = "Alien.1979.1080p.WEB-GROUP";
+    let of_release = ["nfo", "sfv", "srr"].map(|end| format!("{release}.{end}"));
+    let [nfo, sfv, srr] = of_release.each_ref().map(String::as_str);
+    let screens = ["Screens/01.png", "Screens/02.png", "Screens/03.png"];
+    let advertisements = ["AhaShare.com.txt", "Downloaded from.txt", "RARBG.txt"];
+    let usual = ["backdrop.jpg", "banner.jpg", "cover.jpg", "season.nfo"];
+    for (folder, others, first) in [
+        (
+            release,
+            [&screens[..], &["passport.jpg"]].concat(),
+            ["passport.jpg", "01.png", "02.png"],
+        ),
+        (
+            release,
+            [&advertisements[..], &["notes.txt", "passport.jpg"]].concat(),
+            ["notes.txt", "passport.jpg", "AhaShare.com.txt"],
+        ),
+        (
+            release,
+            vec![nfo, sfv, srr, "passport.jpg"],
+            ["passport.jpg", nfo, sfv],
+        ),
+        (
+            "Papiere",
+            [&usual[..], &["steuer.url", "kaufvertrag.nfo"]].concat(),
+            ["kaufvertrag.nfo", "steuer.url", "backdrop.jpg"],
+        ),
+        (
+            "Papiere",
+            vec![
+                ".DS_Store",
+                "Sample/sample.mkv",
+                "Alien-thumb.jpg",
+                "poster.jpg",
+            ],
+            ["sample.mkv", "poster.jpg", "Alien-thumb.jpg"],
+        ),
+    ] {
+        let film = format!("Media/{folder}/Alien.mkv");
+        let shelf = shelf_of(&[&film]);
+        for name in others {
+            shelf.add(&format!("Media/{folder}/{name}"));
+        }
+        let site = open(&shelf).await;
+        let question = question(&site, &video(&site, &film)).await;
+        assert_eq!(question.extra_names, first);
+    }
+}
+
 /// However many videos there are.
 #[tokio::test]
 async fn more_than_thirty_pictures_and_texts_are_a_collection() {

@@ -96,15 +96,17 @@ impl Plan {
         self.count(What::Other)
     }
 
-    /// The names of the first few extras: those that may be somebody's after all before those with a usual name, and what
-    /// is named after a video last.
+    /// The names of the first few extras: those first that are the least surely the video's.
     pub fn extra_names(&self) -> Vec<String> {
         let extras = self.going().filter(|(_, going)| going.what == What::Other);
         let mut extras: Vec<_> = extras
             .map(|(_, going)| {
                 let is_own = !going.inside.starts_with(&going.behind);
+                let place = kinds::place(&going.inside, is_own);
                 let name = name(&going.inside);
-                (is_own, kinds::doubt(&name), name)
+                // `Coral.S01.1080p.WEB-GROUP.nfo` in the folder of that name.
+                let folder = going.inside.parent().map(self::name).unwrap_or_default();
+                (place, name.starts_with(&folder), name)
             })
             .collect();
         extras.sort();

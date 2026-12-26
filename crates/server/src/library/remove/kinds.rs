@@ -1,5 +1,8 @@
 //! What the names of files and folders beside a video say about them. Whatever isn't named here is unknown and stays.
 
+use std::ffi::OsStr;
+use std::path::Path;
+
 use media_browser_names::is_bonus_folder;
 
 use crate::stream::{stem, subtitle_type, video_of_subtitles};
@@ -51,6 +54,15 @@ const PICTURE_FOLDERS: [&str; 9] = [
     "screenshot",
     "screenshots",
     "thumbs",
+];
+
+/// The names of texts that come with downloads and that nobody else gives.
+const ADVERTISEMENTS: [&str; 5] = [
+    "ahashare.com",
+    "downloaded from",
+    "rarbg",
+    "rarbg.com",
+    "yifystatus.com",
 ];
 
 /// What media programs call the pictures they keep beside a film or a series.
@@ -158,13 +170,20 @@ pub fn is_usual(name: &str) -> bool {
         && words.any(|(word, _)| is_usual(&word))
 }
 
-/// The place of a file that goes along among others: the lower, the more likely it is somebody's own.
-pub fn doubt(name: &str) -> u8 {
-    match kind(name) {
+/// The place among the names of what goes along: the less surely a file is the video's, the sooner it is told of.
+pub fn place(inside: &Path, is_named_after_video: bool) -> u8 {
+    let text = |name: Option<&OsStr>| name.and_then(OsStr::to_str).unwrap_or_default().to_owned();
+    let name = text(inside.file_name());
+    let folder = text(inside.parent().and_then(Path::file_name));
+    match kind(&name) {
+        Kind::Litter => 6,
+        _ if is_named_after_video => 5,
+        Kind::Text if ADVERTISEMENTS.contains(&&*stem(&name).to_lowercase()) => 2,
         Kind::Text => 0,
-        Kind::Picture if !is_usual(name) => 1,
-        Kind::Litter => 3,
-        _ => 2,
+        Kind::Picture | Kind::Description if is_usual(&name) || name == "season.nfo" => 4,
+        Kind::Picture if companion(&folder) == Some(Companion::Pictures) => 2,
+        Kind::Picture | Kind::Description => 1,
+        _ => 3,
     }
 }
 
