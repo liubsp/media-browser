@@ -4,6 +4,7 @@
 //! just that. No path ever comes from a request: that names a video or a series, and the plan it answers.
 
 mod carry;
+mod disk;
 mod emptied;
 mod kinds;
 mod survey;
@@ -18,8 +19,9 @@ use media_browser_names::Recognised;
 use tokio::time::{Instant, timeout_at};
 
 use self::carry::Carried;
+use self::disk::Place;
 pub(super) use self::emptied::{Emptied, keep_trying};
-use self::survey::{Going, Known, Place, Role, Survey, View, stamp, survey};
+use self::survey::{Going, Known, Role, Survey, View, What, survey};
 use super::catalogue::{Catalogue, Item, SeriesId};
 use super::identity::Finished;
 use super::{Inner, Library};
@@ -73,9 +75,13 @@ impl Plan {
         parts.flat_map(|part| part.survey.files.iter().map(|going| (part.root, going)))
     }
 
+    fn count(&self, what: What) -> usize {
+        self.going().filter(|(_, going)| going.what == what).count()
+    }
+
     /// How many of the videos that were asked for are there.
     pub fn videos(&self) -> usize {
-        self.going().filter(|(_, going)| going.is_asked).count()
+        self.count(What::Asked)
     }
 
     pub fn files(&self) -> usize {
@@ -124,9 +130,9 @@ impl Library {
         let limit = Instant::now() + SURVEY_LIMIT;
         let mut parts = Vec::new();
         for (root, view) in self.views(target)? {
-            let (path, options) = (view.place.root.clone(), Arc::clone(&self.0.options));
+            let path = view.place.root.clone();
             let look = move || {
-                let view = view.with_new_rules(&options)?;
+                let view = view.with_new_rules()?;
                 let survey = survey(&view)?;
                 Ok((Arc::new(view), survey))
             };
@@ -172,6 +178,7 @@ impl Library {
             let state = &catalogue.roots[item.root_index];
             let view = View {
                 place: catalogue.place(item.root_index).ok_or(Refusal::Forbidden)?,
+                options: Arc::clone(&self.0.options),
                 known_rules: Arc::clone(&state.rules),
                 rules: Arc::clone(&state.rules),
                 videos: HashMap::new(),
@@ -271,8 +278,7 @@ impl Library {
             vanished.extend(gone.iter().map(|inside| (part.root, inside.clone())));
             let view = Arc::clone(&part.view);
             let is_gone = move || {
-                let is_gone =
-                    |inside: &PathBuf| matches!(stamp(&view.place.root, inside), Ok(None));
+                let is_gone = |inside: &PathBuf| matches!(view.stamp(inside), Ok(None));
                 gone.iter().all(is_gone) && view.place.check_root().is_ok()
             };
             let limit = Instant::now() + SURVEY_LIMIT;

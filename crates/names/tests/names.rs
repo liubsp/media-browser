@@ -4,7 +4,8 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use media_browser_names::{
-    Recognised, is_bonus_folder, is_series_folder, other_reading, recognise, title_variants,
+    Recognised, is_bonus_folder, is_piece_folder, is_release_of, is_series_folder, other_reading,
+    recognise, title_variants,
 };
 use proptest::prelude::*;
 use serde::Deserialize;
@@ -310,7 +311,6 @@ fn a_folder_around_a_season_is_the_series_own_only_if_nothing_speaks_against_it(
     for (folder, inner) in [
         ("Coral", "Season 1"),
         ("Coral (2017)", "Staffel 2"),
-        ("Coral", "2"),
         ("Coral", "Coral.S01.1080p.WEB"),
         ("Season 1", "Coral.S01E02.1080p"),
         ("Коралл", "Сезон 1"),
@@ -324,6 +324,7 @@ fn a_folder_around_a_season_is_the_series_own_only_if_nothing_speaks_against_it(
         ("Coral", "Harbour (2019)"),
         ("Holidays", "Coral.S01E02.1080p"),
         ("Coral", "2017"),
+        ("Coral", "2"),
     ] {
         assert!(!is_series_folder(folder, inner), "{folder}/{inner}");
     }
@@ -338,6 +339,41 @@ fn a_folder_around_a_season_is_the_series_own_only_if_nothing_speaks_against_it(
     }
     for name in ["Photos", "Season 1", "Coral", "Documents"] {
         assert!(!is_bonus_folder(name), "{name}");
+    }
+}
+
+#[test]
+fn a_release_is_named_by_more_than_a_title() {
+    for (folder, stem) in [
+        ("Coral.2019.1080p.WEB-GROUP", "Coral.2019.1080p.WEB-GROUP"),
+        ("Coral (2019)", "Coral"),
+        ("Coral 1080p", "coral.1080p"),
+        ("Coral-GROUP", "Coral"),
+        ("Coral.S01.1080p.WEB-GROUP", "Coral.S01E02.Low.Tide.1080p"),
+        ("Coral (2019)", "Coral S01E02"),
+    ] {
+        assert!(is_release_of(folder, stem), "{folder}/{stem}");
+    }
+    for (folder, stem) in [
+        ("Coral", "Coral"),
+        ("Season 1", "Coral S01E02"),
+        ("Coral (2019)", "Harbour (2019)"),
+        ("Coral (2019)", "01"),
+        ("Coral 2019", "The tram"),
+        ("Films 2019", "Films"),
+        ("2019", "2019"),
+    ] {
+        assert!(!is_release_of(folder, stem), "{folder}/{stem}");
+    }
+}
+
+#[test]
+fn a_disc_a_season_or_a_number_is_a_piece() {
+    for name in ["CD1", "Disc 2", "1080p", "Season 1", "S02", "3", "2019"] {
+        assert!(is_piece_folder(name), "{name}");
+    }
+    for name in ["Coral", "Coral S01", "Coral (2019)", "Photos"] {
+        assert!(!is_piece_folder(name), "{name}");
     }
 }
 

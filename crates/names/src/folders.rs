@@ -232,13 +232,35 @@ pub fn is_series_folder(folder: &str, inner: &str) -> bool {
     let title = match season_folder(&inner) {
         Some((_, title)) => title,
         None if is_numbered(&inner) => read(&inner).title,
-        // Another number is a year at best, and folders of anything are named by years.
-        None if inner.parse::<u16>().is_ok_and(|number| number < 100) => String::new(),
+        // A bare number may count anything.
         None => return false,
     };
     let is_season = season_folder(&folder).is_some_and(|(_, title)| title.is_empty());
     let own = title_of(&folder);
     is_season || own.is_some_and(|own| title.is_empty() || is_same_series(&own, &title))
+}
+
+/// Whether a folder of this name holds a part of whatever the folder around it is: a season, a disc, a quality, or just
+/// a number.
+pub fn is_piece_folder(folder: &str) -> bool {
+    let folder = tidy(folder);
+    is_part_of_work(&folder)
+        || pattern::PIECE_FOLDER.is_match(&folder)
+        || season_folder(&folder).is_some_and(|(_, title)| title.is_empty())
+}
+
+/// Whether a folder's own name is that of a release of the video with this file name: its title with a year, a quality
+/// or a group. `Lisbon 1080p` is none of `The tram`, nor of `01`.
+pub fn is_release_of(folder: &str, stem: &str) -> bool {
+    let (folder, stem) = (tidy(folder), tidy(stem));
+    let is_release = read(&folder).year.is_some()
+        || pattern::TAG.is_match(&folder)
+        || pattern::RELEASE_GROUP.is_match(&folder);
+    let title = |name: &str| title_of(&pattern::RELEASE_GROUP.replace(name, ""));
+    let titles = title(&folder).zip(title(&stem));
+    is_release
+        && !is_piece_folder(&folder)
+        && titles.is_some_and(|(folder, video)| is_same_series(&folder, &video))
 }
 
 /// Whether a folder holds only one disc or one quality of what the folder above it names.

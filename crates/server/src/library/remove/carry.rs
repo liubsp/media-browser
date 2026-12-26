@@ -7,8 +7,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
+use super::disk::{Place, check_folders, list};
 use super::kinds::{self, Kind};
-use super::survey::{Going, Place, Survey, View, check_folders, list, stamp};
+use super::survey::{Going, Survey, View, What};
 use crate::library::Inner;
 use crate::library::identity::Finished;
 use crate::link::MediaId;
@@ -65,15 +66,15 @@ pub fn carry_out(
     let mut stayed: Vec<&Path> = Vec::new();
     for going in &survey.files {
         // What belongs to a video goes only with it.
-        let is_held_up =
-            !going.is_asked && stayed.iter().any(|video| video.starts_with(&going.behind));
+        let is_asked = going.what == What::Asked;
+        let is_held_up = !is_asked && stayed.iter().any(|video| video.starts_with(&going.behind));
         let removed = remove(inner, root, view, going, is_held_up);
         let path = view.place.root.join(&going.inside);
         match removed {
             Ok(false) => {
                 carried.deleted.push(path);
                 carried.lost.extend(going.video);
-                if going.is_asked {
+                if is_asked {
                     stayed.push(&going.inside);
                 }
             }
@@ -89,7 +90,7 @@ pub fn carry_out(
             }
             Err(error) => {
                 carried.refused.push((path, error.to_string()));
-                if going.is_asked {
+                if is_asked {
                     stayed.push(&going.inside);
                 }
             }
@@ -139,7 +140,7 @@ fn remove(
         }
     }
     view.place.check_root()?;
-    match stamp(&view.place.root, inside)? {
+    match view.stamp(inside)? {
         None => return view.place.check_root().map(|()| false),
         Some(_) if is_held_up => return Err(io::Error::other("its video stayed or was moved")),
         Some(there) if there == going.stamp => {}

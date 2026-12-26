@@ -2,6 +2,7 @@
 
 mod api;
 mod artwork;
+mod belongings;
 mod crowd;
 mod doubts;
 mod ignored;

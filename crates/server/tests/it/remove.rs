@@ -92,8 +92,13 @@ pub async fn agree(site: &Site, query: &str, question: &Removal) -> Removed {
     serde_json::from_slice(&reply.body).unwrap()
 }
 
+/// How many files the question tells of.
+pub fn count(question: &Removal) -> usize {
+    question.files
+}
+
 /// Deletes it, and checks that exactly `gone` went, folders included, and that the question had told so.
-async fn takes(shelf: &Shelf, site: &Site, query: &str, gone: &[&str]) -> Removal {
+pub async fn takes(shelf: &Shelf, site: &Site, query: &str, gone: &[&str]) -> Removal {
     let before = tree(shelf, ".");
     let gone: BTreeSet<String> = gone.iter().map(|path| format!("./{path}")).collect();
     let files = gone.iter().filter(|path| !path.ends_with('/'));
@@ -112,7 +117,7 @@ async fn takes(shelf: &Shelf, site: &Site, query: &str, gone: &[&str]) -> Remova
     assert_eq!(names(&after), names(&expected), "{query}");
     assert!(after == expected, "what stays was changed");
     assert_eq!(
-        (question.files, question.bytes),
+        (count(&question), question.bytes),
         (files, bytes),
         "{question:?}"
     );
@@ -120,7 +125,7 @@ async fn takes(shelf: &Shelf, site: &Site, query: &str, gone: &[&str]) -> Remova
     question
 }
 
-fn add(shelf: &Shelf, paths: &[&str]) {
+pub fn add(shelf: &Shelf, paths: &[&str]) {
     for path in paths {
         shelf.add(path);
     }
@@ -672,10 +677,14 @@ async fn what_can_not_be_read_or_is_new_stays() {
     })
     .await;
     let gone = ["Media/Dark/Dark S01E01.mkv", "Media/Dark/Dark S01E02.mkv"];
+    // What else lies there may be of the one that stays.
+    let others = ["Media/Dark/English.srt", "Media/Dark/poster.jpg"];
+    add(&shelf, &others);
     assert!(takes(&shelf, &site, &query, &gone).await.others_stay);
     // By itself it can be deleted.
     let unread = "Media/Dark/Dark S01E03.mkv";
     let query = video(&site, unread);
-    takes(&shelf, &site, &query, &[unread, "Media/Dark/"]).await;
+    let gone = [unread, others[0], others[1], "Media/Dark/"];
+    takes(&shelf, &site, &query, &gone).await;
     assert!(Path::new(&shelf.path("Media")).is_dir());
 }

@@ -1,0 +1,441 @@
+//! Which subtitles, pictures and texts belong to a video that is deleted, and which are somebody's own.
+
+use std::ffi::OsStr;
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::{PermissionsExt, symlink};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use axum::http::StatusCode;
+use media_browser_server::library::Options;
+
+use crate::remove::{add, asked, open, question, series, takes, video};
+use crate::shelf::{Shelf, quick};
+use crate::site::{Site, no_pictures};
+
+fn shelf_of(paths: &[&str]) -> Shelf {
+    let shelf = Shelf::new(&["Media"]);
+    add(&shelf, paths);
+    shelf
+}
+
+#[tokio::test]
+async fn a_download_leaves_nothing_behind() {
+    let release = "Media/Films/Alien.1979.1080p.WEB-GROUP";
+    let film = format!("{release}/Alien.1979.1080p.WEB-GROUP.mkv");
+    let gone = [
+        "",
+        "Alien.1979.1080p.WEB-GROUP.nfo",
+        "Alien.1979.1080p.WEB-GROUP.srr",
+        "RARBG.txt",
+        "WWW.EXAMPLE.ORG.jpg",
+        "poster.jpg",
+        "Visit us.url",
+        "Screens/",
+        "Screens/screen 1.png",
+        "Screens/screen 2.png",
+        "Proof/",
+        "Proof/alien-proof.jpg",
+        "Sample/",
+        "Sample/alien-sample.mkv",
+        "Subs/",
+        "Subs/2_English.srt",
+        "Subs/3_German.idx",
+        "Subs/3_German.sub",
+    ];
+    let gone = gone.map(|path| format!("{release}/{path}"));
+    let shelf = shelf_of(&["Media/Films/Brazil.1985.mkv", &film]);
+    for path in gone.iter().filter(|path| !path.ends_with('/')) {
+        shelf.add(path);
+    }
+    let site = open(&shelf).await;
+    let gone: Vec<&str> = gone.iter().chain([&film]).map(String::as_str).collect();
+    let question = takes(&shelf, &site, &video(&site, &film), &gone).await;
+    assert!(!question.others_stay);
+}
+
+/// Numbered clips read as a series, whose pictures these seem to be.
+#[tokio::test]
+async fn clips_take_no_photos_of_a_holiday() {
+    for clip in ["0", "Day 0", "Lisbon 0"] {
+        let clips: Vec<String> = (1..=8)
+            .map(|number| format!("Media/Lisbon/{clip}{number}.mp4"))
+            .collect();
+        let clips: Vec<&str> = clips.iter().map(String::as_str).collect();
+        let shelf = shelf_of(&clips);
+        for number in 1..=100 {
+            shelf.add(&format!("Media/Lisbon/IMG_{number:04}.jpg"));
+            shelf.add(&format!("Media/Lisbon/{clip}{number}.jpg"));
+        }
+        let site = open(&shelf).await;
+        let question = takes(&shelf, &site, &series(&site, "Lisbon"), &clips).await;
+        assert!(question.others_stay);
+    }
+}
+
+#[tokio::test]
+async fn a_clip_takes_nobodys_papers_and_pictures() {
+    let clip = "Media/Lisbon/The tram.mp4";
+    let own = [
+        "Media/Lisbon/The tram.jpg",
+        "Media/Lisbon/The tram-thumb.jpg",
+    ];
+    let shelf = shelf_of(&[
+        clip,
+        own[0],
+        own[1],
+        "Media/Lisbon/The tram 2.jpg",
+        "Media/Lisbon/The tram at night.jpg",
+        "Media/Lisbon/thesis.txt",
+        "Media/Lisbon/passwords.txt",
+        "Media/Lisbon/settings.xml",
+        "Media/Lisbon/Art/own drawing.png",
+        "Media/Lisbon/Clips/The harbour.mp4",
+    ]);
+    for number in 0..25 {
+        shelf.add(&format!("Media/Lisbon/IMG_{number}.jpg"));
+    }
+    let site = open(&shelf).await;
+    let query = video(&site, clip);
+    takes(&shelf, &site, &query, &[clip]).await;
+    // With no other clip left, its own pictures go as well.
+    shelf.remove("Media/Lisbon/Clips/The harbour.mp4");
+    shelf.add(clip);
+    site.library.rescan().await;
+    let gone = [clip, own[0], own[1]];
+    let question = takes(&shelf, &site, &video(&site, clip), &gone).await;
+    assert!(question.others_stay);
+}
+
+/// A number is no season for certain, and even around a season not everything is the series'.
+#[tokio::test]
+async fn what_lies_above_goes_only_with_a_series_of_its_own() {
+    let clips = ["Media/Fotos/3/01.mp4", "Media/Fotos/3/02.mp4"];
+    let shelf = shelf_of(&clips);
+    add(
+        &shelf,
+        &[
+            "Media/Fotos/4/beach.jpg",
+            "Media/Fotos/brief.txt",
+            "Media/Fotos/cover.jpg",
+            "Media/Sonstiges/Season 1/Coral S01E01.mkv",
+            "Media/Sonstiges/testament.txt",
+            "Media/Sonstiges/poster.jpg",
+            "Media/Sonstiges/season01-poster.jpg",
+            "Media/Sonstiges/tvshow.nfo",
+        ],
+    );
+    let site = open(&shelf).await;
+    let gone = [clips[0], clips[1], "Media/Fotos/3/"];
+    let question = takes(&shelf, &site, &series(&site, "Fotos"), &gone).await;
+    assert!(question.others_stay);
+    let gone = [
+        "Media/Sonstiges/Season 1/Coral S01E01.mkv",
+        "Media/Sonstiges/Season 1/",
+        "Media/Sonstiges/poster.jpg",
+        "Media/Sonstiges/season01-poster.jpg",
+        "Media/Sonstiges/tvshow.nfo",
+    ];
+    let episode = video(&site, gone[0]);
+    let question = takes(&shelf, &site, &episode, &gone).await;
+    assert!(question.others_stay);
+}
+
+/// However many videos there are.
+#[tokio::test]
+async fn more_than_thirty_pictures_and_texts_are_a_collection() {
+    let gone = [
+        "Media/Coral/Season 1/Coral S01E01.mkv",
+        "Media/Coral/Season 1/Coral S01E02.mkv",
+    ];
+    let shelf = shelf_of(&gone);
+    for number in 0..31 {
+        shelf.add(&format!("Media/Coral/Season 1/{number}.nfo"));
+    }
+    let site = open(&shelf).await;
+    let question = takes(&shelf, &site, &series(&site, "Coral"), &gone).await;
+    assert!(question.others_stay);
+}
+
+#[tokio::test]
+async fn subtitles_in_a_folder_of_their_episode_go_with_it() {
+    let season = "Media/Coral.S01.1080p.WEB-GROUP";
+    let episode = |number| format!("{season}/Coral.S01E0{number}.1080p.WEB-GROUP");
+    let [first, second] = [1, 2].map(|number| format!("{}.mkv", episode(number)));
+    let subtitles = |number: usize| {
+        let folder = format!("{season}/Subs/Coral.S01E0{number}.1080p.WEB-GROUP");
+        [
+            format!("{folder}/2_English.srt"),
+            format!("{folder}/._2_English.srt"),
+            format!("{folder}/"),
+        ]
+    };
+    let shelf = shelf_of(&[&first, &second]);
+    for path in [1, 2].into_iter().flat_map(|n| subtitles(n)[..2].to_vec()) {
+        shelf.add(&path);
+    }
+    let site = open(&shelf).await;
+    let with = |number: usize, others: &[&str]| -> Vec<String> {
+        let others = others.iter().map(|path| path.to_string());
+        subtitles(number).into_iter().chain(others).collect()
+    };
+    let gone = with(1, &[&first]);
+    let gone: Vec<&str> = gone.iter().map(String::as_str).collect();
+    let question = takes(&shelf, &site, &video(&site, &first), &gone).await;
+    assert!(!question.others_stay);
+    let [subs, folder] = [format!("{season}/Subs/"), format!("{season}/")];
+    let gone = with(2, &[&second, &subs, &folder]);
+    let gone: Vec<&str> = gone.iter().map(String::as_str).collect();
+    let question = takes(&shelf, &site, &video(&site, &second), &gone).await;
+    assert!(!question.others_stay);
+}
+
+/// It is a film or an episode all the same, and what lies there may be its own.
+#[tokio::test]
+async fn a_video_nobody_plays_keeps_what_may_be_its_own() {
+    for other in ["Aliens.wmv", "Aliens.vob", "Aliens.mkv.part"] {
+        let film = "Media/Alien/Alien.mkv";
+        let shelf = shelf_of(&[film, &format!("Media/Alien/{other}")]);
+        for name in ["Aliens.srt", "Aliens.nfo", "Aliens.jpg", "English.srt"] {
+            shelf.add(&format!("Media/Alien/{name}"));
+        }
+        let site = open(&shelf).await;
+        let question = takes(&shelf, &site, &video(&site, film), &[film]).await;
+        assert!(question.others_stay, "{other}");
+    }
+    let films = ["Media/Alien.mkv", "Media/Brazil/Brazil.mkv"];
+    let shelf = shelf_of(&films);
+    add(
+        &shelf,
+        &[
+            "Media/Alien.mkv.part",
+            "Media/Alien.srt",
+            "Media/Brazil/poster.jpg",
+            "Media/Brazil/Old/Brazil 1985.wmv",
+        ],
+    );
+    let site = open(&shelf).await;
+    for film in films {
+        takes(&shelf, &site, &video(&site, film), &[film]).await;
+    }
+}
+
+/// On a library that learns nothing by itself any more.
+async fn unaware(shelf: &Shelf) -> Site {
+    let hour = Duration::from_secs(60 * 60);
+    let options = Options {
+        gather: hour,
+        between_rules: hour,
+        ..quick()
+    };
+    Site::open(shelf, options, no_pictures()).await
+}
+
+/// Nobody has seen it on a page yet.
+#[tokio::test]
+async fn a_new_video_keeps_what_may_be_its_own() {
+    let film = "Media/Alien/Alien.mkv";
+    let shelf = shelf_of(&[film]);
+    let site = unaware(&shelf).await;
+    for name in ["Aliens.mkv", "English.srt", "poster.jpg", "Alien.nfo"] {
+        shelf.add(&format!("Media/Alien/{name}"));
+    }
+    let question = takes(&shelf, &site, &video(&site, film), &[film]).await;
+    assert!(question.others_stay);
+}
+
+/// A folder is named by its place and year like a release. What a camera made is larger than what comes with one.
+#[tokio::test]
+async fn a_release_has_no_large_pictures() {
+    let film = "Media/Lisbon 2019/Lisbon 2019.mp4";
+    let shelf = shelf_of(&[film]);
+    shelf.write("Media/Lisbon 2019/beach.jpg", vec![0; 3 << 20]);
+    let site = open(&shelf).await;
+    let question = takes(&shelf, &site, &video(&site, film), &[film]).await;
+    assert!(question.others_stay);
+}
+
+#[tokio::test]
+async fn a_season_that_is_a_link_keeps_the_pictures_of_the_series() {
+    let first = "Media/Coral/Season 1/Coral S01E01.mkv";
+    let shelf = shelf_of(&[
+        first,
+        "Media/Coral/poster.jpg",
+        "elsewhere/Coral S02E01.mkv",
+    ]);
+    symlink(shelf.path("elsewhere"), shelf.path("Media/Coral/Season 2")).unwrap();
+    let site = open(&shelf).await;
+    let gone = [first, "Media/Coral/Season 1/"];
+    takes(&shelf, &site, &video(&site, first), &gone).await;
+}
+
+#[tokio::test]
+async fn only_a_language_stands_behind_the_name_of_subtitles() {
+    let gone = [
+        "Media/Look.mkv",
+        "Media/Look.de.srt",
+        "Media/Look.pt-BR.forced.srt",
+        "Media/Look.en.cc.srt",
+    ];
+    let shelf = shelf_of(&gone);
+    add(
+        &shelf,
+        &[
+            "Media/Look Up.wmv",
+            "Media/Look Up.srt",
+            "Media/Look ii.srt",
+        ],
+    );
+    let site = open(&shelf).await;
+    takes(&shelf, &site, &video(&site, gone[0]), &gone).await;
+}
+
+/// The folder of a disc or a quality goes, but not the one around it.
+#[tokio::test]
+async fn the_question_tells_of_what_stays_around_a_disc() {
+    for (folder, file) in [
+        ("Coral/Season 1/1080p", "Coral S01E01.mkv"),
+        ("Coral/Season 1/Disc 1", "Coral S01E01.mkv"),
+        ("Alien/CD1", "Alien.mkv"),
+    ] {
+        let video_there = format!("Media/{folder}/{file}");
+        let around = folder.rsplit_once('/').unwrap().0;
+        let shelf = shelf_of(&[&video_there, &format!("Media/{around}/cover.jpg")]);
+        let site = open(&shelf).await;
+        let gone = [&*video_there, &format!("Media/{folder}/")];
+        let question = takes(&shelf, &site, &video(&site, &video_there), &gone).await;
+        assert!(question.others_stay, "{folder}");
+    }
+    let shelf = shelf_of(&["Media/Alien/CD1/Alien.mkv", "Media/Alien/CD2/Alien.mkv"]);
+    let site = open(&shelf).await;
+    let first = "Media/Alien/CD1/Alien.mkv";
+    assert!(!question(&site, &video(&site, first)).await.others_stay);
+    // An empty folder is no file.
+    std::fs::create_dir(shelf.path("Media/Alien/empty")).unwrap();
+    shelf.remove_folder("Media/Alien/CD2");
+    site.library.rescan().await;
+    let gone = [first, "Media/Alien/CD1/"];
+    let question = takes(&shelf, &site, &video(&site, first), &gone).await;
+    assert!(!question.others_stay);
+}
+
+/// Beside a loose film may lie thousands of files.
+#[tokio::test]
+async fn beside_a_loose_film_no_other_file_is_looked_at() {
+    for folder in ["Media", "Media/Films"] {
+        let in_folder = |name: &str| format!("{folder}/{name}");
+        let gone = ["Alien.mkv", "Alien.en.srt", "Subs/Alien.de.srt"].map(in_folder);
+        let shelf = shelf_of(&gone.each_ref().map(String::as_str));
+        for name in [
+            "Alien.nfo",
+            "Alien.jpg",
+            "Alien-trailer.mkv",
+            "poster.jpg",
+            "notes.txt",
+            ".DS_Store",
+            "Brazil.mkv",
+            "Brazil.srt",
+            "Screens/screen.png",
+            "Subs/German.srt",
+        ] {
+            shelf.add(&in_folder(name));
+        }
+        let touched: Arc<Mutex<Vec<PathBuf>>> = Arc::default();
+        let seen = Arc::clone(&touched);
+        let options = Options {
+            on_disk: Box::new(move |path| {
+                seen.lock().unwrap().push(path.to_owned());
+                Ok(())
+            }),
+            ..quick()
+        };
+        let site = Site::open(&shelf, options, no_pictures()).await;
+        // All that is to see is seen already.
+        site.library.rescan().await;
+        touched.lock().unwrap().clear();
+        let query = video(&site, &gone[0]);
+        question(&site, &query).await;
+        let mut touched = std::mem::take(&mut *touched.lock().unwrap());
+        touched.sort();
+        touched.dedup();
+        let mut own: Vec<PathBuf> = gone.iter().map(|path| shelf.path(path)).collect();
+        own.push(shelf.path("Media/.mediaignore"));
+        own.sort();
+        assert_eq!(touched, own);
+        takes(&shelf, &site, &query, &gone.each_ref().map(String::as_str)).await;
+    }
+}
+
+/// Such names may only seem the same.
+#[tokio::test]
+async fn nothing_belongs_to_a_name_that_is_no_text() {
+    let shelf = shelf_of(&["Media/Brazil/Brazil.mkv"]);
+    let folder = shelf.path("Media/Coral");
+    std::fs::create_dir(&folder).unwrap();
+    let path = |name: &[u8]| folder.join(OsStr::from_bytes(name));
+    for name in [&b"F\xe4hre.mkv"[..], b"F\xf6hre.mkv", b"F\xf6hre.srt"] {
+        if std::fs::write(path(name), name).is_err() {
+            // A Mac's disk takes no such names.
+            return;
+        }
+    }
+    let site = open(&shelf).await;
+    let there = site.library.folder("Media/Coral").unwrap().files;
+    let first = there
+        .iter()
+        .find(|item| item.inside.ends_with(OsStr::from_bytes(b"F\xe4hre.mkv")));
+    let query = format!("item={}", first.unwrap().id);
+    let asked = question(&site, &query).await;
+    assert_eq!((asked.videos, asked.files), (1, 1));
+}
+
+#[tokio::test]
+async fn nothing_goes_while_nobody_can_tell_what_is_left_out() {
+    let film = "Media/Alien.mkv";
+    let shelf = shelf_of(&[film]);
+    let site = open(&shelf).await;
+    let rules = "Media/.mediaignore";
+    shelf.write(rules, "Alien*");
+    let permissions = PermissionsExt::from_mode(0o000);
+    std::fs::set_permissions(shelf.path(rules), permissions).unwrap();
+    let reply = asked(&site, &video(&site, film)).await;
+    assert_eq!(reply.status, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn the_question_tells_of_a_season_that_is_left_out_just_now() {
+    let gone = ["Media/Coral S02/Coral S02E01.mkv", "Media/Coral S02/"];
+    let shelf = shelf_of(&[gone[0], "Media/Coral S01/Coral S01E01.mkv"]);
+    let site = unaware(&shelf).await;
+    shelf.write("Media/.mediaignore", "Coral S01E*\n");
+    let question = takes(&shelf, &site, &series(&site, "Coral"), &gone).await;
+    assert!(question.others_stay);
+}
+
+#[tokio::test]
+async fn what_is_let_in_again_just_now_goes_along() {
+    let gone = [
+        "Media/Alien/Alien.mkv",
+        "Media/Alien/poster.jpg",
+        "Media/Alien/",
+    ];
+    let shelf = shelf_of(&gone[..2]);
+    shelf.write("Media/.mediaignore", "poster.jpg\n");
+    let site = unaware(&shelf).await;
+    shelf.remove("Media/.mediaignore");
+    takes(&shelf, &site, &video(&site, gone[0]), &gone).await;
+}
+
+/// Photos are numbered, too, but nobody calls them `thumb`.
+#[tokio::test]
+async fn the_last_episode_takes_the_picture_made_for_it() {
+    let gone = [
+        "Media/Coral/Coral S01E03.mkv",
+        "Media/Coral/Coral S01E03-thumb.jpg",
+    ];
+    let shelf = shelf_of(&gone);
+    shelf.add("Media/Coral/Coral S01E02-thumb.jpg");
+    let site = open(&shelf).await;
+    takes(&shelf, &site, &video(&site, gone[0]), &gone).await;
+}

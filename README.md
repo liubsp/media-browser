@@ -21,8 +21,9 @@ Videos open in Just Player or VLC on Android and Google TV, and in VLC on iPhone
 a small playlist for it. What was played lately is remembered in each browser alone.
 
 Deleting a film, an episode, a season or a series asks first, and takes the files from the disk at once, not to a trash. Its
-subtitles go with it, and once no other video is left in its folder, so do samples, extras, pictures and small texts, and
-the folder once it is empty. Files of any other kind stay.
+subtitles go with it. Once no other video is left in its folder, so do samples, extras and those pictures and texts that
+surely came with it, such as `poster.jpg`, and then the folder if it is empty. In doubt a file stays, and the question says
+so.
 
     cargo test --workspace
     node --test --test-concurrency=1 crates/web/assets/test/*.test.mjs
