@@ -9,17 +9,8 @@
 //   data-start  on the link or button that has the focus when the page opens: Play, the last opened episode, the
 //               first search result. Without it, that is the first one in <main>. Coming back to a page finds the
 //               place it had instead, except with data-start="always": Keep, on the question before deleting.
-//   data-danger on the button that deletes, one to a page. The server sends it switched off, as type="button" with
-//               aria-disabled="true": without this script it does nothing, yet the focus can reach it. It comes on when
-//               the question was in sight for a second, and goes off again, with the focus back on data-start, when the
-//               page is left or hidden, the screen slept or turned, or anything on the page changed. A press that
-//               begins too early doesn't count and starts the second anew. Once pressed, the form carries
-//               data-sending until it is replaced.
 //   data-up     on the link one level up; the first one in sight counts. Escape follows it too. When the page before is
 //               the one it names, it goes back in the history, so that the place there is kept.
-//   data-refresh  on the form with the button that has the disks looked at again. The script then sends it without
-//               leaving the page, shows how it goes in the elements with data-says and in data-refresh itself (empty,
-//               "busy" or "said"), and brings what is new into the page. See "Refresh" in style.css.
 //   data-spot   on the header that shows the details of the focused tile, see style.css. It holds elements with the
 //               classes spot-over, spot-title, spot-meta and spot-text; the server fills them for a page where no
 //               tile has the focus. `data-over` is the line above the title while a tile has the focus. A title
@@ -34,6 +25,8 @@
 //
 // The script sets `data-input` on <html> to "keys", "mouse" or "touch", whichever was used last; the focus shows
 // only with "keys". It runs on Chrome 91 and later, the WebView that Android 12 came with.
+//
+// question.js holds what guards the question before deleting, library.js what keeps an open page up to date.
 
 (() => {
   "use strict";
@@ -46,7 +39,6 @@
     ArrowLeft: { side: true, sign: -1 }, ArrowRight: { side: true, sign: 1 },
     ArrowUp: { side: false, sign: -1 }, ArrowDown: { side: false, sign: 1 },
   };
-  const LATE = 1000; // ms for which the question must be in sight before Delete comes on
   const HOLD_STEP = 120; // ms between two steps while an arrow is held
   const SAFE = 0.05; // the part of the height that a TV may cut off at the top and the bottom
 
@@ -468,154 +460,19 @@
     glides = [];
     forget();
     fit();
-    switchOff();
   });
   addEventListener("pagehide", save);
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "hidden") save();
   });
 
-  // The question before deleting
+  // Content that changes later
 
-  let since = 0; // when it was first drawn since the last interruption; 0 before that
-  let drawn = 0; // when it was last drawn, by the clock, which goes on while the device sleeps
-  let watching = 0; // the request for its next picture
-  let press = null; // the Delete on which a key or finger went down; false if it was off then, or went off since
-
-  const DANGER = "[data-danger]";
-  const isOn = (button) => button && button.getAttribute("aria-disabled") !== "true"
-    && Math.abs(Date.now() - drawn) < LATE;
-
-  function switchOff() {
-    const button = document.querySelector(DANGER);
-    since = 0;
-    if (press) press = false;
-    if (!button) return;
-    button.type = "button";
-    button.setAttribute("aria-disabled", "true");
-    const start = document.querySelector("[data-start]");
-    if (document.activeElement === button && onPage(start)) start.focus({ preventScroll: true });
-    if (!watching) watching = requestAnimationFrame(watch);
-  }
-
-  /** Runs at every picture the page draws while the question is there, so it stands still while nobody can see it. */
-  function watch() {
-    const button = document.querySelector(DANGER);
-    watching = button ? requestAnimationFrame(watch) : 0;
-    if (!button) return;
-    const now = Date.now();
-    if (drawn && Math.abs(now - drawn) >= LATE) switchOff(); // before the first picture it is off anyway
-    drawn = now;
-    since = since || now;
-    if (now - since < LATE || document.visibilityState === "hidden" || button.closest("[data-sending]")) return;
-    button.type = "submit";
-    button.removeAttribute("aria-disabled");
-  }
-
-  addEventListener("pagehide", switchOff);
-  document.addEventListener("visibilitychange", switchOff);
-  addEventListener("pageshow", ({ persisted }) => { // back on a page kept in memory: it asks anew
-    if (!persisted) return;
-    document.querySelectorAll("[data-sending]").forEach((form) => form.removeAttribute("data-sending"));
-    switchOff();
-  });
-
-  const began = ({ target }) => {
-    const button = target.closest(DANGER);
-    press = button ? isOn(button) && button : null;
-    if (press === false) since = 0; // too early: the second starts anew, or tapping on and on would delete
-  };
-  addEventListener("pointerdown", began, true);
-  addEventListener("keydown", (event) => {
-    if (!event.repeat) began(event);
-    if (event.key === "Enter" && event.target.closest(DANGER)) event.preventDefault(); // it would press at once
-  }, true);
-  addEventListener("keyup", ({ key, target }) => {
-    if (key === "Enter" && press && press === target.closest(DANGER)) press.click();
-  }, true);
-  addEventListener("click", (event) => {
-    const button = event.target.closest(DANGER);
-    if (button && (press === false || !isOn(button))) {
-      event.preventDefault();
-      event.stopImmediatePropagation();
-    }
-    press = null;
-  }, true);
-  addEventListener("submit", ({ target: form }) => {
-    const button = form.querySelector(DANGER);
-    if (!button) return;
-    form.dataset.sending = "";
-    button.setAttribute("aria-disabled", "true"); // unlike `disabled`, this keeps the focus
-  });
-
-  // Refreshing the library
-
-  const SAYS = 6000; // ms for which it says what came of it
-  // ms after which a press asks again: a TV that slept or a server without power may leave neither answer nor error
-  const PATIENCE = 5000;
-  let refreshing = null; // stops the request that is under way
-  let asked = 0; // when it was sent, by the clock, which goes on while the device sleeps
-  let saying = 0;
-
-  function say(form, state, words) {
-    clearTimeout(saying);
-    form.dataset.refresh = state;
-    form.querySelectorAll("[data-says]").forEach((element) => { element.textContent = words; });
-    if (state === "said") saying = setTimeout(say, SAYS, form, "", "");
-  }
-
-  /** What came of it, in words: the server tells how many videos came and went, and which disks didn't answer. */
-  function outcome({ added, gone, silent }) {
-    const videos = (number) => (number === 1 ? "video" : "videos");
-    const disks = silent.length > 1 ? `${silent.length} disks` : `the disk "${silent[0]}"`;
-    const words = [added && `${added} new ${videos(added)}`, gone && `${gone} ${videos(gone)} gone`,
-      silent.length && `${disks} didn't answer`].filter(Boolean).join(", ");
-    return words && words[0].toUpperCase() + words.slice(1);
-  }
-
-  addEventListener("submit", async (event) => {
-    const form = event.target;
-    if (!form.matches("[data-refresh]")) return;
-    event.preventDefault();
-    if (refreshing) {
-      if (Math.abs(Date.now() - asked) < PATIENCE) return;
-      refreshing.abort();
-    }
-    asked = Date.now();
-    refreshing = new AbortController();
-    const { signal } = refreshing;
-    say(form, "busy", "Refreshing…");
-    let words = "The server didn't answer";
-    let fresh = null;
-    try {
-      const answer = await fetch(form.action,
-        { method: "POST", body: new URLSearchParams(new FormData(form)), headers: { accept: "application/json" }, signal });
-      if (answer.ok) {
-        words = outcome(await answer.json());
-        const page = await fetch(location.href, { cache: "no-store", signal });
-        if (page.ok) fresh = new DOMParser().parseFromString(await page.text(), "text/html");
-      }
-    } catch (_) { /* the server is gone, or the page is being left */ }
-    if (signal.aborted) return;
-    refreshing = null;
-    const changed = fresh && renew(fresh);
-    // The server may have found something by itself since this page was opened.
-    say(form, "said", words || (changed ? "Up to date now" : "Nothing new"));
-    if (changed === null && fresh) setTimeout(() => location.reload(), SAYS);
-  });
-  addEventListener("pagehide", () => {
-    if (!refreshing) return;
-    refreshing.abort();
-    refreshing = null;
-    say(document.querySelector("[data-refresh]"), "", "");
-  });
-
-  /** Brings the page up to date without moving what the person looks at. Tells whether anything changed, or null where
-   *  the page is of another kind now, such as a library that was empty. */
-  function renew(fresh) {
-    const [main, now] = [document, fresh].map((page) => page.querySelector("main"));
-    if (!now || main.className !== now.className) return null;
+  /** Runs `change`, which brings the page up to date and tells whether anything changed, without moving what the person
+   *  looks at. `heading` is the new header, or null. For library.js. */
+  window.holdStill = (change, heading) => {
     settle();
+    const main = document.querySelector("main");
     const active = document.activeElement;
     const inPlace = root.dataset.input === "keys" && onPage(active) ? active
       : (scrollY > 0 && allZones().filter((zone) => main.contains(zone)).map(inView).find(Boolean)) || null;
@@ -628,8 +485,7 @@
     }).filter(Boolean);
 
     root.style.overflowAnchor = "none"; // the browser would correct the place a second time
-    const changed = merge(main, now);
-    const heading = fresh.querySelector("[data-spot]");
+    const changed = change();
     for (const [name, line] of Object.entries(lines)) {
       const element = heading && heading.querySelector(`.spot-${name}`);
       if (!element) continue;
@@ -647,91 +503,7 @@
     if (inPlace && inPlace.isConnected) scrollBy({ top: inPlace.getBoundingClientRect().top - top, behavior: "auto" });
     requestAnimationFrame(() => requestAnimationFrame(() => { root.style.overflowAnchor = ""; }));
     return changed;
-  }
-
-  // Keeping up with the library while the page stays open or was away: new videos, artwork that came later
-
-  const OFTEN = 60000; // ms between two looks at the server
-  const AWAY = 30000; // ms hidden after which it looks at once
-  let tag = null; // what the server called the page it sent last
-  let hiddenAt = Date.now();
-
-  async function update() {
-    if (refreshing || document.visibilityState === "hidden" || document.querySelector(`${DANGER},[data-retry]`)) return;
-    try {
-      const page = await fetch(location.href, { cache: "no-cache" });
-      if (page.redirected) location.replace(page.url); // a video turned out to be a film
-      else if (page.status === 404) location.reload();
-      if (!page.ok || page.redirected || refreshing || page.headers.get("etag") === tag) return;
-      const fresh = new DOMParser().parseFromString(await page.text(), "text/html");
-      tag = page.headers.get("etag");
-      if (renew(fresh) === null) location.reload();
-    } catch (_) { /* no answer; the page stays as it is */ }
-  }
-
-  setInterval(update, OFTEN);
-  addEventListener("pageshow", ({ persisted }) => persisted && update());
-  document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "hidden") hiddenAt = Date.now();
-    else if (Math.abs(Date.now() - hiddenAt) > AWAY) update();
-  });
-
-  const PART = 120;
-  const GRID = "[data-grid]";
-  const nameIn = (element) => keyOf(element) || element.className || element.tagName;
-  const inside = (parent) => (parent.matches(GRID) ? [...parent.querySelectorAll(".part > *")] : [...parent.children]);
-
-  /** Makes the children of `old` those of `now`, keeping every element that is in both, and tells whether any changed. */
-  function merge(old, now) {
-    let changed = false;
-    const known = new Map();
-    for (const element of inside(old)) {
-      if (known.has(nameIn(element))) element.remove();
-      else known.set(nameIn(element), element);
-    }
-    const wanted = inside(now).map((element) => {
-      const kept = known.get(nameIn(element));
-      known.delete(nameIn(element));
-      if (kept && (element.matches("[data-track]") || element.querySelector("[data-track],.part"))) {
-        changed = merge(kept, element) || changed;
-        return kept;
-      }
-      const broken = kept ? [...kept.querySelectorAll("img[style]")] : []; // hidden by `clear`, below
-      broken.forEach((picture) => picture.removeAttribute("style"));
-      if (kept && kept.isEqualNode(element)) {
-        broken.forEach(clear);
-        return kept;
-      }
-      changed = true;
-      const copy = document.importNode(element, true);
-      if (!kept) return copy;
-      for (const { name } of [...kept.attributes]) if (!copy.hasAttribute(name)) kept.removeAttribute(name);
-      for (const { name, value } of copy.attributes) kept.setAttribute(name, value);
-      kept.replaceChildren(...copy.childNodes);
-      return kept;
-    });
-    known.forEach((element) => element.remove());
-    if (!now.matches(GRID)) line(old, wanted);
-    else {
-      for (let i = 0; i * PART < wanted.length; i++) {
-        if (!old.children[i]) old.append(Object.assign(document.createElement("div"), { className: "part" }));
-        line(old.children[i], wanted.slice(i * PART, (i + 1) * PART));
-      }
-      [...old.children].forEach((part) => part.firstElementChild || part.remove());
-    }
-    return changed || known.size > 0;
-  }
-
-  /** Puts the elements in this order, and touches only those that aren't in their place. */
-  function line(parent, elements) {
-    let next = parent.firstElementChild;
-    for (const element of elements) {
-      if (element === next) next = next.nextElementSibling;
-      else parent.insertBefore(element, next);
-    }
-  }
-
-  // Content that changes later
+  };
 
   /** Finds a new place for a focus that went away with its item. */
   function rescue() {
@@ -747,19 +519,12 @@
     if (records.every(({ target }) => own.some((element) => element.contains(target)))) return;
     glides = [];
     forget();
-    switchOff();
     for (const [name, { track, by }] of tracks) if (!track.isConnected) scrollTrack(name, by);
     rescue();
   }).observe(document.body, {
     childList: true, characterData: true, subtree: true,
     attributes: true, attributeFilter: ["hidden", "disabled", "href", "value"],
   });
-
-  // Artwork that can't be loaded leaves the tile's name instead of a broken picture
-
-  const clear = (picture) => { picture.style.visibility = "hidden"; };
-  addEventListener("error", ({ target }) => target instanceof HTMLImageElement && clear(target), true);
-  [...document.images].filter((picture) => picture.complete && !picture.naturalWidth).forEach(clear);
 
   // Opening the page
 
@@ -779,6 +544,4 @@
   } else if (!before && start && start.matches("[data-start]") && start.closest("[data-track]")) {
     reveal(start)(false); // the last opened episode; Play stays below its title
   }
-  switchOff();
-  if (performance.getEntriesByType("navigation")[0]?.type === "back_forward") update(); // it may be an old copy
 })();

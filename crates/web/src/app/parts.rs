@@ -19,6 +19,9 @@ pub async fn page(
     /// What it was about is gone: coming back to it goes further back.
     #[default]
     is_gone: bool,
+    /// It asks before deleting.
+    #[default]
+    is_question: bool,
     #[default] child: Child<'_>,
 ) -> Result<impl View> {
     let visitor = Visitor::of(cx);
@@ -36,6 +39,10 @@ pub async fn page(
                 <link rel="stylesheet" href=(assets::STYLE.address())>
                 <script src=(assets::OPEN.address())></script>
                 <script src=(assets::FOCUS.address()) defer=""></script>
+                <script src=(assets::LIBRARY.address()) defer=""></script>
+                if is_question {
+                    <script src=(assets::QUESTION.address()) defer=""></script>
+                }
             </head>
             <body data-device=(visitor.device.key())>(child)</body>
         </html>

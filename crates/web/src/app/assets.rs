@@ -40,6 +40,21 @@ pub static FOCUS: LazyLock<Addressed> = LazyLock::new(|| {
     })
 });
 
+pub static LIBRARY: LazyLock<Addressed> = LazyLock::new(|| {
+    Addressed::new(Asset {
+        path: "/library.js",
+        kind: "text/javascript; charset=utf-8",
+        content: include_str!("../../assets/library.js"),
+    })
+});
+pub static QUESTION: LazyLock<Addressed> = LazyLock::new(|| {
+    Addressed::new(Asset {
+        path: "/question.js",
+        kind: "text/javascript; charset=utf-8",
+        content: include_str!("../../assets/question.js"),
+    })
+});
+
 pub struct Addressed {
     asset: Asset,
     address: String,
@@ -82,6 +97,16 @@ pub async fn open_route(cx: &Cx) -> Result<Response> {
 #[route(GET "/focus.js")]
 pub async fn focus_route(cx: &Cx) -> Result<Response> {
     FOCUS.answer(cx)
+}
+
+#[route(GET "/library.js")]
+pub async fn library_route(cx: &Cx) -> Result<Response> {
+    LIBRARY.answer(cx)
+}
+
+#[route(GET "/question.js")]
+pub async fn question_route(cx: &Cx) -> Result<Response> {
+    QUESTION.answer(cx)
 }
 
 #[route(GET "/icon.svg")]

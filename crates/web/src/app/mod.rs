@@ -134,6 +134,8 @@ fn router(web: Web) -> Router {
         .route(assets::style_route)
         .route(assets::open_route)
         .route(assets::focus_route)
+        .route(assets::library_route)
+        .route(assets::question_route)
         .route(assets::icon_route)
         .route(assets::icon_for_ios_route)
         .route(assets::manifest_route)

@@ -252,6 +252,7 @@ pub async fn question_page(cx: &Cx) -> Result<impl View> {
         ((CACHE_CONTROL, HeaderValue::from_static("no-store")))
         page(
             title: "Delete",
+            is_question: true,
             <main class="message">
                 <h1 dir="auto">"Delete " (subject.name) "?"</h1>
                 <p class="amount" dir="auto">(amount.join(", "))</p>

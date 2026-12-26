@@ -33,6 +33,8 @@ async fn every_page_opens_and_leads_nowhere_else() {
         "/delete?series=s1&season=2",
         "/style.css",
         "/focus.js",
+        "/library.js",
+        "/question.js",
         "/open.js",
         "/icon.png",
         "/manifest.webmanifest",

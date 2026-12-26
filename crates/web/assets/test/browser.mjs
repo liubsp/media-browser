@@ -158,11 +158,11 @@ async function openPage(send, listeners, { width, height, scale = 1, touch = fal
       }
     },
 
-    /** From now on the script that moves the focus arrives this much later. */
+    /** From now on the scripts that work on a drawn page arrive this much later. */
     async delayScript(ms) {
       slow = ms;
       await call("Network.setCacheDisabled", { cacheDisabled: true });
-      await call("Fetch.enable", { patterns: [{ urlPattern: "*/focus.js*" }] });
+      await call("Fetch.enable", { patterns: ["focus", "library", "question"].map((name) => ({ urlPattern: `*/${name}.js*` })) });
     },
 
     /** Has the browser keep the question before deleting in memory too, as Safari may: Chrome loads it anew, since the
