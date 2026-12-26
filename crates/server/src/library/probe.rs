@@ -14,6 +14,7 @@ use tokio::time::timeout;
 use super::catalogue::Item;
 use super::{Options, scan};
 use crate::disk::Disk;
+use crate::reads;
 
 /// How long a disk may take to hand over a file's first byte, which includes spinning up.
 pub const DISK_LIMIT: Duration = Duration::from_secs(30);
@@ -81,6 +82,8 @@ pub enum Outcome {
     Read(Technical),
     /// ffprobe finds no video in it, takes too long, or was killed: by what is in the file now, or for no fault of it.
     Unreadable(String),
+    /// What it is asked for isn't in what it may read of the video, and won't be before the file changes.
+    TooFar,
     /// The file couldn't be opened, or is another by now.
     NotNow(io::Error),
     /// The disk is at fault.
@@ -96,6 +99,7 @@ pub async fn probe(options: &Options, disk: &Disk, item: &Item, limit: Duration)
     let read = timeout(limit, read(&options.ffprobe, &item.path)).await;
     let failed = match read {
         Ok(Ok(technical)) => return Outcome::Read(technical),
+        Ok(Err(Failure::TooFar)) => return Outcome::TooFar,
         Ok(Err(Failure::NotStarted(error))) => return Outcome::NoFfprobe(error),
         Ok(Err(Failure::Failed(reason))) => Outcome::Unreadable(reason),
         Ok(Err(Failure::Killed(status))) => Outcome::Unreadable(status.to_string()),
@@ -125,6 +129,7 @@ pub async fn trouble(disk: &Disk, item: &Item, limit: Duration) -> Option<Outcom
 
 enum Failure {
     NotStarted(io::Error),
+    TooFar,
     Failed(String),
     Killed(ExitStatus),
 }
@@ -163,7 +168,7 @@ async fn run<T: for<'de> Deserialize<'de>>(
     // Says that it is a file, whatever its name looks like. ffmpeg lets files name other files only, never an address.
     let mut input = std::ffi::OsString::from("file:");
     input.push(file);
-    let output = Command::new(ffprobe)
+    let child = Command::new(ffprobe)
         .args(["-v", "error", "-print_format", "json"])
         .args(show)
         .arg("-i")
@@ -173,10 +178,13 @@ async fn run<T: for<'de> Deserialize<'de>>(
         .stderr(Stdio::piped())
         .kill_on_drop(true)
         .spawn()
-        .map_err(Failure::NotStarted)?
-        .wait_with_output()
-        .await
-        .map_err(|error| Failure::Failed(error.to_string()))?;
+        .map_err(Failure::NotStarted)?;
+    let reads_too_much = reads::too_much(child.id());
+    let output = tokio::select! {
+        output = child.wait_with_output() => output,
+        () = reads_too_much => return Err(Failure::TooFar),
+    };
+    let output = output.map_err(|error| Failure::Failed(error.to_string()))?;
     if output.status.code().is_none() {
         return Err(Failure::Killed(output.status));
     }

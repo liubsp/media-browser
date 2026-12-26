@@ -1,6 +1,6 @@
 //! A frame out of a video.
 
-use std::io;
+use std::io::{self, ErrorKind};
 use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
@@ -8,6 +8,7 @@ use std::time::Duration;
 use tokio::process::Command;
 use tokio::time::timeout;
 
+use super::Trouble;
 use crate::library::Light;
 
 /// Goes up when frames are to look different from now on. Those of an earlier recipe are taken again.
@@ -15,6 +16,9 @@ pub const RECIPE: u32 = 2;
 
 /// How far into the video it is taken: behind the opening, before anything is given away.
 const AT: f64 = 0.2;
+
+/// Where it is taken instead, in seconds, if that is out of reach: without an index the way there is read as well.
+const NEAR: f64 = 10.0;
 
 /// What makes an HDR picture fit every screen, by what this ffmpeg can do.
 #[derive(Clone, Copy, Debug)]
@@ -89,12 +93,21 @@ pub async fn frame(
     duration: Duration,
     tones: &str,
     limit: Duration,
-) -> io::Result<Vec<u8>> {
-    let at = format!("{:.3}", duration.as_secs_f64() * AT);
-    // The nearest whole picture before that place needs no other to be read.
-    let before = ["-noaccurate_seek", "-ss", &at];
+) -> Result<Vec<u8>, Trouble> {
     // Discs keep some pictures squeezed.
     let filters = format!("scale=iw*sar:ih,scale='min(1280,iw)':-2{tones},format=rgb24");
-    let after = ["-map", "0:V:0", "-vf", &filters];
-    super::picture(ffmpeg, &before, file, &after, limit).await
+    // Else ffmpeg keeps to an even pace: it would make all pictures from the whole one to the place, and drop them.
+    let any_pace = ["-fps_mode", "passthrough"];
+    let after = [&["-map", "0:V:0", "-vf", &filters], &any_pace[..]].concat();
+    let at = async |seconds: f64| {
+        // The nearest whole picture before that place needs no other to be read.
+        let before = ["-noaccurate_seek", "-ss", &format!("{seconds:.3}")];
+        super::picture(ffmpeg, &before, file, &after, limit).await
+    };
+    let best = duration.as_secs_f64() * AT;
+    match at(best).await {
+        Err(Trouble::TooFar) if best > NEAR => at(NEAR).await,
+        Err(Trouble::Failed(e)) if best > NEAR && e.kind() == ErrorKind::TimedOut => at(NEAR).await,
+        made => made,
+    }
 }

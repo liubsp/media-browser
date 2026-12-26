@@ -31,7 +31,7 @@ const SCHEDULE: [(u32, u32); 6] = [
 const LAST: u32 = 24 * 60;
 
 /// How long to wait for the next try of what has been failing for a time.
-pub fn wait(failing: Duration, minute: Duration) -> Duration {
+fn wait(failing: Duration, minute: Duration) -> Duration {
     let step = SCHEDULE.iter().find(|(until, _)| failing < *until * minute);
     step.map_or(LAST, |(_, wait)| *wait) * minute
 }
@@ -43,8 +43,8 @@ pub struct Queue(Mutex<Held>);
 #[derive(Default)]
 struct Held {
     running: HashMap<MediaId, Run>,
-    /// When these versions are tried again. One that isn't here is due.
-    due: HashMap<MediaId, (Version, Instant)>,
+    /// When these versions are tried again, or that they never are. One that isn't here is due.
+    due: HashMap<MediaId, (Version, Option<Instant>)>,
     /// Roots whose disk stopped answering, or for which ffprobe is missing. The next scan clears this.
     paused: HashSet<usize>,
     /// What was logged already: by root, and by file.
@@ -87,10 +87,10 @@ impl Queue {
         self.held().paused.remove(&root);
     }
 
-    /// Everything that can't be read is due.
+    /// Everything that can't be read is due, but for what would only be read in vain again, and much of it.
     pub fn wish(&self) {
         let mut held = self.held();
-        held.due.clear();
+        held.due.retain(|_, (_, due)| due.is_none());
         for run in held.running.values_mut() {
             run.is_wanted_again = true;
         }
@@ -122,9 +122,13 @@ impl Queue {
                 let due = held.due.get(&item.id);
                 let has_changed = due.is_some_and(|(version, _)| *version != item.version);
                 let is_retry = item.failing.is_some() && !has_changed;
-                if let Some((_, due)) = due.filter(|(_, due)| !has_changed && *due > now) {
-                    later = Some(later.map_or(*due, |later| later.min(*due)));
-                    return None;
+                match due.filter(|_| !has_changed) {
+                    Some((_, None)) => return None,
+                    Some((_, Some(due))) if *due > now => {
+                        later = Some(later.map_or(*due, |later| later.min(*due)));
+                        return None;
+                    }
+                    _ => {}
                 }
                 (!is_retry || !is_retrying).then_some((is_retry, item))
             });
@@ -211,12 +215,22 @@ fn settle(inner: &Inner, item: &Item, outcome: Outcome, minute: Duration) {
             }
             failing = Some(item.failing.unwrap_or(now));
         }
+        Outcome::TooFar => {
+            tracing::warn!(
+                "{path} can't be read without reading too much of it, and is tried again once it changes"
+            );
+            held.unreadable.insert(item.id);
+            held.due.insert(item.id, (item.version, None));
+            drop(held);
+            inner.read_by_ffprobe(item, None, Some(item.failing.unwrap_or(now)));
+            return;
+        }
         // One that vanished or changed is the next scan's business.
         Outcome::NotNow(error)
             if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::Other) =>
         {
             held.due
-                .insert(item.id, (item.version, Instant::now() + minute));
+                .insert(item.id, (item.version, Some(Instant::now() + minute)));
             return;
         }
         Outcome::NotNow(error) => {
@@ -255,7 +269,7 @@ fn settle(inner: &Inner, item: &Item, outcome: Outcome, minute: Duration) {
         Some(since) if !run.is_wanted_again => {
             let failing = now.duration_since(since).unwrap_or_default();
             let due = Instant::now() + wait(failing, minute);
-            held.due.insert(item.id, (item.version, due));
+            held.due.insert(item.id, (item.version, Some(due)));
         }
         _ => {
             held.due.remove(&item.id);

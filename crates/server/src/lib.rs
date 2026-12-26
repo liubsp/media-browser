@@ -6,6 +6,7 @@ mod disk;
 pub mod library;
 pub mod link;
 pub mod metadata;
+mod reads;
 pub mod settings;
 mod store;
 pub mod stream;

@@ -59,9 +59,9 @@ fn program(shelf: &Shelf, script: &str) -> PathBuf {
     path
 }
 
-/// The real one, which notes when it starts and ends.
-const NOTED: &str =
-    "echo start >> \"$here/runs\"\nffmpeg \"$@\"\ncode=$?\necho end >> \"$here/runs\"\nexit $code";
+/// The real one, which notes when it starts and ends. It hands over the picture last, since it may be ended then.
+const NOTED: &str = "echo start >> \"$here/runs\"\nffmpeg \"$@\" > \"$here/made.$$\"\ncode=$?\n\
+    echo end >> \"$here/runs\"\ncat \"$here/made.$$\"\nexit $code";
 
 fn runs(shelf: &Shelf) -> Vec<String> {
     let runs = std::fs::read_to_string(shelf.path("runs")).unwrap_or_default();
@@ -73,6 +73,7 @@ fn with(ffmpeg: PathBuf) -> metadata::Options {
         artwork: artwork::Options {
             ffmpeg,
             minute: Duration::from_millis(100),
+            between: Duration::ZERO,
             ..artwork::Options::default()
         },
         ..no_pictures()
@@ -273,6 +274,100 @@ fn covered(shelf: &Shelf, from: &str, part: f64) -> Vec<u8> {
     std::fs::read(shelf.path("covered.mkv")).unwrap()
 }
 
+/// Lets the file go on with nothing for longer than anybody could read it in the test's time.
+fn lengthen(shelf: &Shelf, name: &str) {
+    let film = std::fs::File::options().write(true).open(shelf.path(name));
+    film.unwrap().set_len(1 << 40).unwrap();
+}
+
+#[tokio::test]
+async fn a_cover_is_taken_without_reading_the_film_to_its_end() {
+    let shelf = Shelf::new(&["Media"]);
+    shelf.write(
+        "Media/Alien.1979.mkv",
+        covered(&shelf, "color=red:s=400x600", 1.0),
+    );
+    lengthen(&shelf, "Media/Alien.1979.mkv");
+    let site = Site::open(&shelf, real(), with("ffmpeg".into())).await;
+    let has_poster = |tiles: &Vec<Tile>| {
+        tiles.len() == 1 && tiles[0].art.poster.as_ref().is_some_and(|p| p.is_tall)
+    };
+    let tiles = site.until("/api/films", has_poster).await;
+    let address = format!("/api/art/{}/poster", tiles[0].id);
+    let (_, _, colour) = seen(&site.server.get(&address, &[]).await);
+    assert!(is_like(colour, [254, 0, 0]), "{colour:?}");
+}
+
+/// The real one, on Linux, where the system tells what a program has read. That is noted all the time, since ffmpeg may be
+/// ended at any.
+#[cfg(target_os = "linux")]
+const COUNTED: &str = "(while cat /proc/$$/io > \"$here/new.$$\" 2>&1\n\
+    do mv \"$here/new.$$\" \"$here/io.$$\"; sleep 0.01; done) > /dev/null 2>&1 &\nexec ffmpeg \"$@\"";
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_large_cover_takes_a_few_mb_of_a_large_film() {
+    let shelf = Shelf::new(&["Media"]);
+    // The film has about 80 Mbit/s, and its cover takes ffmpeg a while.
+    let run = |arguments: &str| {
+        let mut command = Command::new("ffmpeg");
+        command.current_dir(shelf.path("")).args(["-v", "error"]);
+        let status = command.args(arguments.split(' ')).status();
+        assert!(status.unwrap().success());
+    };
+    run(
+        "-f lavfi -i color=gray:s=640x360:r=25:d=1,noise=alls=100:allf=t -c:v libx264 -preset ultrafast \
+         -b:v 80M -minrate 80M -maxrate 80M -bufsize 80M second.mkv",
+    );
+    run("-f lavfi -i testsrc2=s=2000x3000 -frames:v 1 cover.png");
+    run(
+        "-stream_loop 59 -i second.mkv -c copy -attach cover.png -metadata:s:t mimetype=image/png \
+         -metadata:s:t filename=cover.png Media/Alien.1979.mkv",
+    );
+    let size = std::fs::metadata(shelf.path("Media/Alien.1979.mkv"))
+        .unwrap()
+        .len();
+    assert!(size > 400_000_000, "{size}");
+
+    let site = Site::open(&shelf, real(), with(program(&shelf, COUNTED))).await;
+    let have_art = |tiles: &Vec<Tile>| {
+        tiles.len() == 1
+            && tiles[0].art.poster.as_ref().is_some_and(|p| p.is_tall)
+            && tiles[0].art.wide.is_some()
+    };
+    site.until("/api/films", have_art).await;
+    let files = std::fs::read_dir(shelf.path("")).unwrap().flatten();
+    let counts = files.filter(|file| file.file_name().to_string_lossy().starts_with("io."));
+    let read: Vec<u64> = counts
+        .map(|file| {
+            let told = std::fs::read_to_string(file.path()).unwrap();
+            let line = told.lines().find_map(|line| line.strip_prefix("rchar: "));
+            line.unwrap().parse().unwrap()
+        })
+        .collect();
+    // The cover and the frame.
+    assert_eq!(read.len(), 2);
+    assert!(
+        read.iter().all(|read| (100_000..60_000_000).contains(read)),
+        "{read:?}"
+    );
+}
+
+/// Only on Linux ffmpeg is ended when it has read too much, which nothing but this film makes it do.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_damaged_cover_holds_up_no_other_picture() {
+    let shelf = Shelf::new(&["Media"]);
+    shelf.write("Media/Alien.1979.mkv", squeezed(&shelf));
+    let damaged = covered(&shelf, "testsrc2=s=400x600", 0.5);
+    shelf.write("Media/Brazil.1985.mkv", damaged);
+    lengthen(&shelf, "Media/Brazil.1985.mkv");
+    let site = Site::open(&shelf, real(), with("ffmpeg".into())).await;
+    let have_art =
+        |tiles: &Vec<Tile>| tiles.len() == 2 && tiles.iter().all(|t| t.art.wide.is_some());
+    site.until("/api/films", have_art).await;
+}
+
 #[tokio::test]
 async fn a_cover_comes_before_the_poster_of_tmdb_unless_it_is_tiny_or_damaged() {
     let mut shelf = Shelf::new(&["Media"]);
@@ -374,20 +469,29 @@ async fn while_tmdb_is_down_a_frame_is_taken_after_a_while() {
 }
 
 #[tokio::test]
-async fn while_a_video_streams_no_picture_is_taken_from_its_disk() {
+async fn a_disk_has_time_for_others_between_two_pictures_and_more_while_a_video_streams() {
+    let hour = Duration::from_secs(3600);
+    second_picture_waits(hour, Duration::ZERO, false).await;
+    second_picture_waits(Duration::ZERO, hour, true).await;
+}
+
+async fn second_picture_waits(between: Duration, beside_streams: Duration, streams: bool) {
     let shelf = Shelf::new(&["Media", "More"]);
     shelf.video("Media/Alien.1979.mkv", 117);
     let mut options = with(program(
         &shelf,
         "echo \"$*\" >> \"$here/runs\"; cat \"$here/frame.png\"",
     ));
-    options.artwork.beside_streams = Duration::from_secs(3600);
+    options.artwork.between = between;
+    options.artwork.beside_streams = beside_streams;
     shelf.write("frame.png", crate::tmdb::picture("frame"));
     let site = Site::open(&shelf, shelf.lengths(), options).await;
     soon(|| runs(&shelf).len() == 1).await;
-    let link = shelf.link(&site.library, "Media/Alien.1979.mkv");
-    let link = link.strip_prefix("https://media.example").unwrap();
-    assert_eq!(site.server.get(link, &[]).await.status, StatusCode::OK);
+    if streams {
+        let link = shelf.link(&site.library, "Media/Alien.1979.mkv");
+        let link = link.strip_prefix("https://media.example").unwrap();
+        assert_eq!(site.server.get(link, &[]).await.status, StatusCode::OK);
+    }
 
     shelf.video("Media/Brazil.1985.mkv", 143);
     site.shows("/api/films", &["Alien", "Brazil"]).await;

@@ -10,13 +10,16 @@ use media_browser_names::Recognised;
 use tokio::task::spawn_blocking;
 use tokio::time::sleep_until;
 
+use super::Trouble;
 use super::cover::cover;
 use super::frame::{ToneMapping, frame};
 use super::store::Key;
-use crate::library::reading::wait;
 use crate::library::{Item, Library, Light, Version, probe};
 use crate::metadata::Metadata;
 use crate::stream::MediaFiles;
+
+/// The longest wait before a picture is tried again that couldn't be taken.
+const LONGEST: u32 = 24 * 60;
 
 /// What only tests change.
 #[derive(Clone, Debug)]
@@ -29,7 +32,9 @@ pub struct Options {
     pub disk_limit: Duration,
     /// A minute of the schedule by which a picture is tried again that couldn't be taken.
     pub minute: Duration,
-    /// The least time between two pictures from a disk while a video streams from it.
+    /// The least time between two pictures from a disk, so that it has time for others.
+    pub between: Duration,
+    /// The same while a video streams from it.
     pub beside_streams: Duration,
 }
 
@@ -40,6 +45,7 @@ impl Default for Options {
             limit: Duration::from_secs(60),
             disk_limit: probe::DISK_LIMIT,
             minute: Duration::from_secs(60),
+            between: Duration::from_secs(2),
             beside_streams: Duration::from_secs(30),
         }
     }
@@ -49,20 +55,8 @@ impl Default for Options {
 struct Failure {
     version: Version,
     since: Instant,
-    due: Instant,
-}
-
-/// Why there is no picture.
-enum Trouble {
-    /// The disk says nothing, which tells nothing of the video.
-    Silent,
-    Failed(io::Error),
-}
-
-impl From<io::Error> for Trouble {
-    fn from(error: io::Error) -> Self {
-        Self::Failed(error)
-    }
+    /// None if only another version can have it.
+    due: Option<Instant>,
 }
 
 #[derive(Default)]
@@ -85,8 +79,8 @@ pub async fn keep_making(library: Library, metadata: Metadata, options: Options)
     loop {
         let due = match maker.next(&library, &metadata, &options) {
             Ok((key, item)) => {
-                maker.last.insert(Arc::clone(&item.root), Instant::now());
                 let made = make(&library, &metadata, &options, &mut maker.tones, &key, &item).await;
+                maker.last.insert(Arc::clone(&item.root), Instant::now());
                 maker.settle(key, &item, made, &options);
                 continue;
             }
@@ -131,16 +125,24 @@ impl Maker {
             for key in wanted.keys {
                 let failure = self.failures.get(&key);
                 let failure = failure.filter(|failure| failure.version == item.version);
-                let last = self.last.get(&item.root);
-                let pause = last.map(|last| *last + options.beside_streams);
+                if failure.is_some_and(|failure| failure.due.is_none()) {
+                    continue;
+                }
                 let is_streaming = || {
                     library
                         .file(&item.id)
                         .is_some_and(|f| f.disk.is_streaming())
                 };
-                let pause = pause.filter(|pause| *pause > now && is_streaming());
+                let pause = self.last.get(&item.root).and_then(|last| {
+                    let beside_streams = *last + options.beside_streams;
+                    let is_streaming = beside_streams > now && is_streaming();
+                    Some(*last + options.between).max(is_streaming.then_some(beside_streams))
+                });
                 let silent = self.silent.get(&item.root).copied();
-                let due = failure.map(|failure| failure.due).max(pause).max(silent);
+                let due = failure
+                    .and_then(|failure| failure.due)
+                    .max(pause)
+                    .max(silent);
                 match due.filter(|due| *due > now) {
                     Some(due) => later = Some(later.map_or(due, |later| later.min(due))),
                     None if failure.is_none() => return Ok((key, item)),
@@ -168,33 +170,47 @@ impl Maker {
                 }
                 return;
             }
-            Err(Trouble::Failed(error)) => error,
+            Err(Trouble::TooFar) => None,
+            Err(Trouble::Failed(error)) => Some(error),
         };
-        let is_missing = error.kind() == io::ErrorKind::NotFound;
+        let is_missing = (error.as_ref()).is_some_and(|e| e.kind() == io::ErrorKind::NotFound);
         let now = Instant::now();
         let before = self.failures.get(&key);
         let before = before.filter(|before| before.version == item.version);
         let since = before.map_or(now, |before| before.since);
-        if is_missing && !std::mem::replace(&mut self.is_missing_told, true) {
-            tracing::error!(
-                "cannot run {}, so videos show no frame and no cover: {error}",
-                options.ffmpeg.display()
-            );
-        } else if before.is_none() && !is_missing {
-            let what = if matches!(key, Key::Cover(_)) {
-                "cover"
-            } else {
-                "frame"
-            };
-            tracing::warn!(
-                "no {what} can be taken from {} yet, it is tried again: {error}",
-                item.path.display()
-            );
+        let what = if matches!(key, Key::Cover(_)) {
+            "cover"
+        } else {
+            "frame"
+        };
+        let path = item.path.display();
+        match &error {
+            Some(error) if is_missing => {
+                if !std::mem::replace(&mut self.is_missing_told, true) {
+                    tracing::error!(
+                        "cannot run {}, so videos show no frame and no cover: {error}",
+                        options.ffmpeg.display()
+                    );
+                }
+            }
+            Some(error) if before.is_none() => {
+                tracing::warn!(
+                    "no {what} can be taken from {path} yet, it is tried again: {error}"
+                );
+            }
+            Some(_) => {}
+            None => tracing::warn!(
+                "no {what} can be taken from {path} without reading too much of it, so it is left out"
+            ),
         }
         let failure = Failure {
             version: item.version,
             since,
-            due: now + wait(now - since, options.minute),
+            // Each try may read a lot, so they get rare soon.
+            due: error.map(|_| {
+                let wait = ((now - since) * 4).clamp(options.minute, options.minute * LONGEST);
+                now + wait
+            }),
         };
         self.failures.insert(key, failure);
     }

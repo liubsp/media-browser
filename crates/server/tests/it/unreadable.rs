@@ -301,3 +301,27 @@ async fn a_video_that_was_readable_stays_while_it_is_not() {
     until(&library, |library| item(library, FILM).failing.is_none()).await;
     is_as_before(&library);
 }
+
+/// Without a limit ffprobe would look for the rest until its time is up, and again at every try.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_large_file_of_which_little_has_arrived_is_not_read_again_before_it_changes() {
+    let shelf = Shelf::new(&["Media"]);
+    shelf.write(FILM, &samples().full[..2000]);
+    let film = std::fs::File::options().write(true).open(shelf.path(FILM));
+    film.unwrap().set_len(1 << 40).unwrap();
+    let options = Options {
+        minute: Duration::from_millis(10),
+        first_probe_limit: NEVER,
+        ..counted(&shelf)
+    };
+    let library = shelf.open_with(options).await;
+    failed(&library, FILM).await;
+    drop(library.look_now());
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(count(&shelf), 1);
+
+    shelf.write(FILM, &samples().full);
+    library.rescan().await;
+    until(&library, |library| library.films().len() == 1).await;
+}
