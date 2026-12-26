@@ -87,12 +87,16 @@
   let hiddenAt = Date.now();
 
   async function update() {
-    if (refreshing || document.visibilityState === "hidden" || document.querySelector("[data-danger],[data-retry]")) return;
+    const isLeftAlone = location.pathname.startsWith("/delete") || document.querySelector("[data-retry]");
+    if (refreshing || document.visibilityState === "hidden" || isLeftAlone) return;
     try {
       const page = await fetch(location.href, { cache: "no-cache" });
       if (page.redirected) location.replace(page.url); // a video turned out to be a film
-      else if (page.status === 404) location.reload();
-      if (!page.ok || page.redirected || refreshing || page.headers.get("etag") === tag) return;
+      else if (page.status === 404 && !("gone" in document.documentElement.dataset)) location.reload();
+      if (!page.ok || page.redirected || refreshing) return;
+      // The server may have been away when a picture was asked for.
+      [...document.images].filter((picture) => picture.style.visibility).forEach((picture) => { picture.src = picture.src; });
+      if (page.headers.get("etag") === tag) return;
       const fresh = new DOMParser().parseFromString(await page.text(), "text/html");
       tag = page.headers.get("etag");
       if (renew(fresh) === null) location.reload();
@@ -165,6 +169,7 @@
 
   const clear = (picture) => { picture.style.visibility = "hidden"; };
   addEventListener("error", ({ target }) => target instanceof HTMLImageElement && clear(target), true);
+  addEventListener("load", ({ target }) => target instanceof HTMLImageElement && target.removeAttribute("style"), true);
   [...document.images].filter((picture) => picture.complete && !picture.naturalWidth).forEach(clear);
 
   if (performance.getEntriesByType("navigation")[0]?.type === "back_forward") update(); // it may be an old copy

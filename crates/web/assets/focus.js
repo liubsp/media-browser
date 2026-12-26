@@ -442,12 +442,21 @@
     tracks.set(nameOf(target.closest("[data-row]")), { track: target, by: target.scrollLeft });
   }, { capture: true, passive: true });
 
+  /** How many steps back this page is; 0 where others than questions before deleting lie between. */
+  function stepsBackTo(address) {
+    if (!window.navigation) return document.referrer === address && history.length > 1 ? 1 : 0;
+    const pages = navigation.entries().slice(0, navigation.currentEntry.index).reverse();
+    const at = pages.findIndex(({ url }) => !url || !new URL(url).pathname.startsWith("/delete"));
+    return at >= 0 && pages[at].url === address ? at + 1 : 0;
+  }
+
   addEventListener("click", (event) => {
     const link = event.target.closest("a[href]");
     if (!link || event.defaultPrevented || event.button || event.ctrlKey || event.metaKey || event.shiftKey) return;
-    if (link.matches("[data-up]") && history.length > 1 && document.referrer === link.href) {
+    const steps = link.matches("[data-up]") && stepsBackTo(link.href);
+    if (steps) {
       event.preventDefault();
-      history.back();
+      history.go(-steps);
     } else if (link.matches("[href^='#']")) { // a letter: leads to its first title, without a step in the history
       const item = document.getElementById(link.hash.slice(1));
       if (!item) return;

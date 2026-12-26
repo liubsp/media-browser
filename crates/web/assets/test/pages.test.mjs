@@ -3,7 +3,11 @@
 //   node --test --test-concurrency=1 crates/web/assets/test/*.test.mjs
 
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
+import { sleep } from "./browser.mjs";
 import { COMPUTER, PHONE, SCREENS, TABLET, TV, stage } from "./stage.mjs";
 
 let plain; // an Android WebView loads every page again
@@ -11,6 +15,7 @@ let keeping; // phones and computers keep pages in memory
 before(async () => { [plain, keeping] = [await stage(), await stage({ memory: true })]; });
 after(() => Promise.all([plain?.close(), keeping?.close()]));
 
+const PICTURE = "/9j/4AAQSkZJRgABAgAAAQABAAD//gAQTGF2YzYzLjI0LjEwMAD/2wBDAAgEBAQEBAUFBQUFBQYGBgYGBgYGBgYGBgYHBwcICAgHBwcGBgcHCAgICAkJCQgICAgJCQoKCgwMCwsODg4RERT/xABMAAEBAAAAAAAAAAAAAAAAAAAABgEBAQAAAAAAAAAAAAAAAAAABgcQAQAAAAAAAAAAAAAAAAAAAAARAQAAAAAAAAAAAAAAAAAAAAD/wAARCAAQABADASIAAhEAAxEA/9oADAMBAAIRAxEAPwCLAE1/f//Z";
 const WHERE = "location.pathname + location.search";
 const FOCUS = "document.activeElement.innerText.trim()";
 const NOTICE = `document.querySelector("[role=status]:not([hidden])")?.textContent ?? ""`;
@@ -76,6 +81,20 @@ describe("playing", { concurrency: 3 }, () => {
     await opens(page, "intent://");
     await page.run(`dispatchEvent(new Event("blur")); new Promise((done) => setTimeout(done, 600))`);
     assert.equal(await page.run(NOTICE), "");
+  }));
+
+  test("a player that comes up late takes back what was said", () => plain.on(TV, "/film/3", async (page) => {
+    await page.run(`window.setTimeout = ((real) => (done, ms, ...rest) => real(done, ms > 3000 ? 300 : ms, ...rest))(window.setTimeout); 0`);
+    await page.key("Enter");
+    await page.until(`(${NOTICE}).startsWith("Just Player didn't open")`);
+    await page.run(`dispatchEvent(new Event("blur"))`);
+    assert.equal(await page.run(NOTICE), "");
+  }));
+
+  test("Play on a film that was just deleted says that it isn't there", () => plain.on(TV, "/film/3", async (page, { order }) => {
+    await order({ take: "3" });
+    await page.key("Enter");
+    await page.until(`document.querySelector("h1").textContent === "It isn't there any more"`);
   }));
 
   test("when the server is away, Play says so and nothing opens", () => plain.on(TV, "/film/3", async (page, { order }) => {
@@ -151,6 +170,34 @@ describe("keeping up with the library", { concurrency: 3 }, () => {
     await page.until(`document.querySelector("#films img")`);
     assert.deepEqual(await page.look(), before);
   }, { order: { art: false } }));
+
+  /** Makes the minute between two looks 0.3 seconds, from the next page on. */
+  const oftener = (page) => page.call("Page.addScriptToEvaluateOnNewDocument",
+    { source: `window.setInterval = ((real) => (done, ms) => real(done, ms / 200))(window.setInterval)` });
+
+  test("pictures that failed once come as soon as the server gives them", async (t) => {
+    const pictures = mkdtempSync(join(tmpdir(), "pictures-"));
+    t.after(() => rmSync(pictures, { recursive: true }));
+    for (let i = 0; i < 8; i++) for (const shape of ["wide", "poster"]) writeFileSync(join(pictures, `${shape}-${i}.jpg`), PICTURE, "base64");
+    await plain.on(TV, "/", async (page) => {
+      await page.call("Network.enable");
+      await page.call("Network.setBlockedURLs", { urls: ["*/art/*"] });
+      await oftener(page);
+      await page.open(`${await page.run("location.origin")}/films`);
+      const hidden = `[...document.images].filter((image) => getComputedStyle(image).visibility === "hidden").length`;
+      await page.until(`${hidden} > 5`);
+      await page.call("Network.setBlockedURLs", { urls: [] });
+      await page.until(`${hidden} === 0 && [...document.images].slice(0, 5).every((image) => image.naturalWidth)`);
+    }, { pictures });
+  });
+
+  test("a page that says something is gone stays as it is", () => plain.on(TV, "/", async (page) => {
+    await oftener(page);
+    await page.open(`${await page.run("location.origin")}/film/none`);
+    await page.run("window.stays = true");
+    await sleep(1500);
+    assert.equal(await page.run("window.stays"), true);
+  }));
 
   test("an open page of a video that became a film goes on to the film", () => plain.on(TV, "/video/v7", async (page, { order }) => {
     await order({ read: true });
@@ -234,6 +281,41 @@ describe("after deleting", { concurrency: 3 }, () => {
     await at(page, "/films");
     assert.deepEqual((await seen()).deleted, ["item=0"]);
   }, { clock: true }));
+
+  test("after files changed, Keep and then Back lead where they did before", () => plain.on(TV, "/films", async (page, { order }) => {
+    await page.keys("ArrowRight", "Enter");
+    await at(page, "/film/1");
+    await page.keys("ArrowRight", "Enter");
+    await at(page, "/delete?item=1");
+    await order({ changed: true });
+    await confirm(page);
+    await page.until(`document.querySelector(".notice") && ${FOCUS} === "Keep"`);
+    await page.key("Enter");
+    await at(page, "/film/1");
+    await page.run("history.back()");
+    await at(page, "/films");
+  }, { clock: true }));
+
+  test("Back hides nothing that wasn't deleted, and what was for a second at most while the server says nothing", () =>
+    plain.on(TV, "/film/2", async (page, { order }) => {
+      const origin = await page.run("location.origin");
+      await page.open(`${origin}/film/3`);
+      await page.open(`${origin}/delete?item=3`);
+      await confirm(page);
+      await at(page, "/films");
+      await page.call("Page.addScriptToEvaluateOnNewDocument", { source: `window.shades = [];
+        new MutationObserver(() => shades.push(document.documentElement.style.opacity))
+          .observe(document, { subtree: true, attributes: true, attributeFilter: ["style"] })` });
+      await order({ hangs: true }); // the pictures too, so that no page is complete meanwhile
+      await page.run("history.go(-3)");
+      await page.until(`${WHERE} === "/film/2" && document.readyState !== "loading"`);
+      assert.ok(!(await page.run("window.shades")).includes("0"), "a film that is still there was hidden");
+      await page.run("history.forward()");
+      await page.until(`${WHERE} === "/film/3" && document.readyState !== "loading"`);
+      await page.until(`document.documentElement.style.opacity === ""`, 3000);
+      await order({ hangs: false });
+      await at(page, "/film/2");
+    }, { clock: true }));
 
   test("a page of something gone that is opened by its address says so", () => plain.on(TV, "/film/none", async (page) => {
     assert.equal(await page.run(`document.querySelector("h1").textContent`), "It isn't there any more");

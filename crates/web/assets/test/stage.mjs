@@ -84,9 +84,10 @@ export async function stage(options) {
 
     /** Runs the steps on a fresh page, and fails if its script threw. With `clock`, time passes in the page only when
      *  the steps say so with `page.pass(ms)`, so that a busy machine changes nothing. `order` is for the stand-in, see
-     *  its `Order`, before the page opens. */
-    async on(screen, path, steps, { clock = false, played = PLAYED, order } = {}) {
-      const server = await serve();
+     *  its `Order`, before the page opens,
+     *  `pictures` for `serve`. */
+    async on(screen, path, steps, { clock = false, played = PLAYED, order, pictures } = {}) {
+      const server = await serve({ pictures });
       if (order) await server.order(order);
       const page = await browser.page(screen);
       page.pass = async (ms) => { // when the page is left meanwhile, all of the time passes on the next one

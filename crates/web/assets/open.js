@@ -27,8 +27,9 @@
   if (navigator.maxTouchPoints > 0 && isCoarse) root.removeAttribute("data-screen");
 
   // Going back after a deletion must not stop at pages of what is gone, which the browser may have kept. They stay unseen
-  // until the server was asked. (With `visibility` they couldn't take the focus either.)
-  const DELETED = "deleted";
+  // until the server was asked, but no longer than this. (With `visibility` they couldn't take the focus either.)
+  const UNSEEN = 1000; // ms
+  const DELETED = "deleted"; // the queries of the questions that were answered with Delete in this tab
   const [visit] = performance.getEntriesByType("navigation");
   const isBack = visit && visit.type === "back_forward";
   const show = () => { root.style.opacity = ""; };
@@ -36,16 +37,29 @@
   function goOnBack() {
     root.style.opacity = "0";
     history.back();
-    setTimeout(show, 1000); // there was nothing before it
+    setTimeout(show, UNSEEN); // there was nothing before it
+  }
+
+  function deleted() {
+    try {
+      return JSON.parse(sessionStorage.getItem(DELETED)) || [];
+    } catch (_) {
+      return []; // then pages kept by the browser show until they are brought up to date
+    }
+  }
+
+  /** Whether this page may be about what this question was about. Which series an episode belongs to can't be told here. */
+  function isAbout(question) {
+    const asked = new URLSearchParams(question);
+    const [kind, id] = asked.has("item") ? ["item", asked.get("item")] : ["series", asked.get("series")];
+    return location.pathname.split("/").includes(id) || new URLSearchParams(location.search).get(kind) === id
+      || (kind === "series" && location.pathname.startsWith("/episode/"));
   }
 
   async function check() {
-    try {
-      if (!sessionStorage.getItem(DELETED)) return;
-    } catch (_) {
-      return;
-    }
+    if (!deleted().some(isAbout)) return;
     root.style.opacity = "0";
+    setTimeout(show, UNSEEN);
     const status = await fetch(location.href, { cache: "no-store" }).then((answer) => answer.status, () => 0);
     if (status === 404) goOnBack();
     else show();
@@ -55,9 +69,10 @@
   else if (isBack) check();
   addEventListener("pageshow", ({ persisted }) => persisted && check());
   addEventListener("submit", ({ target }) => {
+    if (!target.querySelector("[data-danger]")) return;
     try {
-      if (target.querySelector("[data-danger]")) sessionStorage.setItem(DELETED, "1");
-    } catch (_) { /* then pages kept by the browser show until they are loaded again */ }
+      sessionStorage.setItem(DELETED, JSON.stringify([...deleted(), location.search]));
+    } catch (_) { /* see `deleted` */ }
   });
 
   function say(which) {
@@ -68,23 +83,30 @@
     notice.hidden = !words;
   }
 
+  let opening = new AbortController(); // ends the wait for the player of the last press
+
   addEventListener("click", async (event) => {
     const play = event.target.closest("[data-play]");
     if (!play || event.button || event.ctrlKey || event.metaKey || event.shiftKey) return;
     event.preventDefault();
     say(null);
+    opening.abort();
+    const { signal } = opening = new AbortController();
     let link = null;
     try {
       const answer = await fetch(play.href, { headers: { accept: "application/json" }, cache: "no-store" });
+      if (answer.status === 404) return location.reload(); // the page then says that it isn't there any more
       if (answer.ok) ({ link } = await answer.json());
     } catch (_) { /* no answer */ }
+    if (signal.aborted) return;
     if (!link) return say("noAnswer");
-    const left = new AbortController();
-    const late = setTimeout(() => { left.abort(); say("noPlayer"); }, PLAYER_WAIT);
-    const gone = () => { clearTimeout(late); left.abort(); };
-    addEventListener("blur", gone, { signal: left.signal });
-    addEventListener("pagehide", gone, { signal: left.signal });
-    document.addEventListener("visibilitychange", gone, { signal: left.signal });
+    const late = setTimeout(say, PLAYER_WAIT, "noPlayer");
+    signal.addEventListener("abort", () => clearTimeout(late));
+    // A slow player may come up after that was said.
+    const came = () => { opening.abort(); say(null); };
+    addEventListener("blur", came, { signal });
+    addEventListener("pagehide", came, { signal });
+    document.addEventListener("visibilitychange", came, { signal });
     location.href = link;
   });
 
