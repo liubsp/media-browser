@@ -375,6 +375,7 @@ async fn only_a_language_stands_behind_the_name_of_subtitles() {
         "Media/Look.de.srt",
         "Media/Look.pt-BR.forced.srt",
         "Media/Look.en.cc.srt",
+        "Media/Look.en.2.srt",
     ];
     let shelf = shelf_of(&gone);
     add(
@@ -383,6 +384,10 @@ async fn only_a_language_stands_behind_the_name_of_subtitles() {
             "Media/Look Up.wmv",
             "Media/Look Up.srt",
             "Media/Look ii.srt",
+            "Media/Look.2.srt",
+            "Media/Look no 2.srt",
+            "Media/Look.en.1979.srt",
+            "Media/Look.forced.2.srt",
         ],
     );
     let site = open(&shelf).await;

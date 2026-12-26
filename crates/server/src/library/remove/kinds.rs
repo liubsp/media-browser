@@ -63,8 +63,8 @@ const USUAL_WITH: &str = "all back disc front season specials";
 /// These stand behind the name of a video as well.
 const BEHIND_VIDEO: &str = "landscape preview proof sample screen screens screenshot thumbs";
 
-/// What may stand between a video's name and the ending of its subtitles: languages, regions and marks.
-const MARKS: &str = "ar bg bn bs ca cs cy da de el en es et eu fa fi fr ga gl he hi hr hu hy id is it ja ka kk ko lt lv mk \
+/// What may stand between a video's name and the ending of its subtitles: languages with their regions, and marks.
+const LANGUAGES: &str = "ar bg bn bs ca cs cy da de el en es et eu fa fi fr ga gl he hi hr hu hy id is it ja ka kk ko lt lv mk \
     ml mn ms nb nl nn no pl pt ro ru sk sl sq sr sv ta te th tl tr uk ur uz vi zh \
     br cn gb hk la mx tw us hans hant \
     ara bul cat ces chi cze dan deu dut ell eng est fin fra fre ger gre heb hin hrv hun ind ita jpn \
@@ -72,8 +72,10 @@ const MARKS: &str = "ar bg bn bs ca cs cy da de el en es et eu fa fi fr ga gl he
     arabic brazilian bulgarian chinese croatian czech danish deutsch dutch english español estonian finnish français \
     french german greek hebrew hindi hungarian italian italiano japanese korean latvian lithuanian nederlands \
     norwegian polish polski português portuguese romanian russian serbian simplified slovak slovenian spanish suomi \
-    svenska swedish thai traditional turkish ukrainian vietnamese русский \
-    captions cc closed commentary default forced foreign full only sdh signs songs sub subs subtitles";
+    svenska swedish thai traditional turkish ukrainian vietnamese русский";
+
+const MARKS: &str = "captions cc closed commentary default forced foreign full only sdh signs songs sub subs \
+    subtitles";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -212,7 +214,8 @@ fn has(list: &str, word: &str) -> bool {
 }
 
 /// The videos, by their names, that subtitles surely belong to: several if they differ in nothing but the ending. None
-/// if the name has more in it than languages and marks: `Alien 2.srt` and `Alien.Covenant.srt` aren't of `Alien.mkv`.
+/// if the name has more in it than languages and marks: `Alien 2.srt` and `Alien.Covenant.srt` aren't of `Alien.mkv`, but
+/// `Alien.en.2.srt` is.
 pub fn videos_of<'a>(videos: &[&'a str], subtitles: &str) -> Vec<&'a str> {
     let Some(video) = video_of_subtitles(videos.iter().copied(), subtitles) else {
         return Vec::new();
@@ -220,9 +223,16 @@ pub fn videos_of<'a>(videos: &[&'a str], subtitles: &str) -> Vec<&'a str> {
     let between = stem(subtitles)
         .strip_prefix(stem(video))
         .unwrap_or_default();
-    let mut words = between.split(|c: char| !c.is_alphabetic());
-    let is_mark = |word: &str| word.is_empty() || has(MARKS, &word.to_lowercase());
-    if between.contains(char::is_numeric) || !words.all(is_mark) {
+    let is_language = |word: &str| has(LANGUAGES, &word.to_lowercase());
+    let is_mark = |word: &str| is_language(word) || has(MARKS, &word.to_lowercase());
+    // Behind a language, a small number counts several of it.
+    let counted = between.rsplit_once('.').filter(|(before, number)| {
+        let word = before.rsplit('.').next().unwrap_or_default();
+        is_language(word) && matches!(number.as_bytes(), [b'0'..=b'9'])
+    });
+    let between = counted.map_or(between, |(before, _)| before);
+    let mut words = between.split(|letter: char| !letter.is_alphanumeric());
+    if !words.all(|word| word.is_empty() || is_mark(word)) {
         return Vec::new();
     }
     videos_named(videos, stem(video))
