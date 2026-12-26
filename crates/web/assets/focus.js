@@ -229,8 +229,19 @@
 
   /** Ends the scrolling that still runs, so that quick steps are measured from where things come to rest. */
   function settle() {
-    for (const { of, axis, to } of glides) of.scrollTo({ [axis]: to, behavior: "auto" });
-    glides = [];
+    if (!glides.length) return;
+    const ended = glides;
+    const none = glides = [];
+    const end = () => ended.forEach(({ of, axis, to }) => of.scrollTo({ [axis]: to, behavior: "auto" }));
+    end();
+    // Chrome may still add what the scrolling did meanwhile, and rest a little further on: a few pictures later it no
+    // longer does. Until then the place holds, unless anything else moves.
+    const start = performance.now();
+    requestAnimationFrame(function hold(now) {
+      if (glides !== none || none.length) return;
+      end();
+      if (now - start < 300) requestAnimationFrame(hold);
+    });
   }
 
   function go(item, smooth) {
@@ -273,12 +284,13 @@
     else if (start < before) to = at + start - before;
     else if (start + size > view - after) to = at + start + size + after - view;
     if (Math.abs(to - at) < 1) return;
+    smooth = smooth && Math.abs(to - at) > 40; // Chrome may drop a short one, and nobody sees it glide
     if (smooth) { // begins with half of the item in view, never with the focus out of sight
       const half = Math.min(size, view) / 2;
       const near = Math.min(Math.max(at, at + start + half - view), at + start + size - half);
       if (Math.abs(near - at) >= 1) of.scrollTo({ [axis]: near, behavior: "auto" });
       glides.push({ of, axis, to });
-    }
+    } else glides = [];
     of.scrollTo({ [axis]: to, behavior: smooth ? "smooth" : "auto" });
   }
 
@@ -525,6 +537,7 @@
       event.preventDefault();
       settle();
       go(item, false);
+      glides = [];
       scrollBy({ top: item.getBoundingClientRect().top - (stuck() || innerHeight * SAFE), behavior: "auto" });
     }
   });
