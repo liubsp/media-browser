@@ -344,6 +344,72 @@ describe("after deleting", { concurrency: 3 }, () => {
     });
   }
 
+  for (const [name, set] of [["loads pages again", () => plain], ["keeps them in memory", () => keeping]]) {
+    test(`Back to a film that was the tab's first page says that it isn't there, in a browser that ${name}`, async () => {
+      // Played before or not: a link to a player or a playlist counts as a page that comes, for a while.
+      for (const [screen, path, isPlayed] of [[TV, "/film/0"], [TV, "/film/0", true], [COMPUTER, "/film/0", true], [TV, "/episode/e25"]]) {
+        await set().on(screen, path, async (page) => {
+          await page.call("Page.resetNavigationHistory"); // or an empty page would come before it
+          await page.run(`${FOCUS} === "Play" || document.querySelector("[data-play]").focus()`);
+          if (isPlayed) {
+            await page.key("Enter");
+            await opens(page, screen === TV ? "intent:" : "http");
+            await sleep(200);
+          }
+          await page.keys(...Array(path === "/film/0" ? 1 : 2).fill("ArrowRight"), "Enter");
+          await page.until(`(${WHERE}).startsWith("/delete?") && document.readyState === "complete"`);
+          await confirm(page);
+          await page.until(`!(${WHERE}).startsWith("/delete") && document.readyState === "complete"`);
+          const list = await page.run(WHERE);
+          await page.run(`location.href = "/"; 0`); // and Home, which stands between here
+          await at(page, "/");
+          await page.run("history.back()");
+          await at(page, list);
+          await page.run("history.back()");
+          await page.until(`${WHERE} === "${path}" && document.querySelector("h1").textContent === "It isn't there any more"
+            && document.documentElement.style.opacity === ""`, 4000);
+          assert.equal(await page.run("navigation.currentEntry.index"), 0);
+          await page.run("window.stays = true");
+          await sleep(1500);
+          assert.equal(await page.run("window.stays"), true, "it was loaded again");
+        }, { clock: true });
+      }
+    });
+  }
+
+  // Not every browser tells a page that it is about to be left.
+  for (const tells of [true, false]) {
+    test(`Back past what is gone waits for a page that takes long, in a browser that ${tells ? "tells" : "doesn't tell"} when it leaves`, () =>
+      plain.on(TV, "/delete?item=2", async (page, { order }) => { // the browser keeps no question
+        await page.open(`${await page.run("location.origin")}/film/3`);
+        await page.keys("ArrowRight", "Enter");
+        await at(page, "/delete?item=3");
+        await confirm(page);
+        await at(page, "/films");
+        await page.call("Page.addScriptToEvaluateOnNewDocument", { source: `{
+          addEventListener("beforeunload", (event) => {
+            sessionStorage.setItem("left", [sessionStorage.getItem("left"), location.pathname].filter(Boolean).join());
+            if (!${tells}) event.stopImmediatePropagation();
+          });
+          const real = window.fetch;
+          window.fetch = async (...asked) => {
+            const answer = await real(...asked);
+            window.asked = answer.status;
+            await new Promise((done) => setTimeout(done, 600));
+            return answer;
+          };
+        }` });
+        await page.run("history.go(-2)");
+        await page.until(`${WHERE} === "/film/3" && window.asked === 404`);
+        await order({ hangs: true });
+        await sleep(3000);
+        await order({ hangs: false });
+        await at(page, "/delete?item=2");
+        // Chrome goes on where it goes to even when the page is loaded again meanwhile; others may not.
+        assert.equal(await page.run(`sessionStorage.getItem("left")`), "/film/3", "it was left more than once");
+      }, { clock: true }));
+  }
+
   test("a page of what is gone that couldn't be shown for lack of an answer is passed too, once there is one", () => plain.on(TV, "/", async (page, { order }) => {
     await page.key("Enter");
     await at(page, "/film/0");

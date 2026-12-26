@@ -45,10 +45,13 @@
     root.style.opacity = "0";
     isGoingBack = true;
     history.go(-steps);
-    setTimeout(() => { // there was nothing before it, or that takes long
+    setTimeout(() => {
+      const isGone = isAfterDeletion;
       isGoingBack = isAfterDeletion = false;
       delete root.dataset.passing;
-      show();
+      const isFirst = !isLeaving() && !window.navigation?.canGoBack; // else the page before it takes long
+      if (isGone && isFirst) location.reload(); // it then says that it is gone
+      else show();
     }, UNSEEN);
   }
 
