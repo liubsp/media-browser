@@ -255,8 +255,10 @@ pub struct Removal {
     /// Of the film, episode, video or series; `None` for an episode without a title of its own.
     pub title: Option<String>,
     pub videos: usize,
-    /// With the subtitles and whatever else goes along.
-    pub files: usize,
+    pub subtitles: usize,
+    /// Pictures, texts, samples and whatever else goes along.
+    pub extras: usize,
+    /// Of all of them together.
     pub bytes: u64,
     /// Whether files of other kinds stay, and their folder with them.
     pub others_stay: bool,

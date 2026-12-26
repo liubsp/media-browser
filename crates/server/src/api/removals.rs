@@ -94,7 +94,8 @@ pub async fn question(
     let removal = Removal {
         title,
         videos: plan.videos(),
-        files: plan.files(),
+        subtitles: plan.subtitles(),
+        extras: plan.extras(),
         bytes: plan.bytes(),
         others_stay: plan.others_stay(),
         token: api.questions.ask(plan),

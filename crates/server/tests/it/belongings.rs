@@ -387,7 +387,7 @@ async fn nothing_belongs_to_a_name_that_is_no_text() {
         .find(|item| item.inside.ends_with(OsStr::from_bytes(b"F\xe4hre.mkv")));
     let query = format!("item={}", first.unwrap().id);
     let asked = question(&site, &query).await;
-    assert_eq!((asked.videos, asked.files), (1, 1));
+    assert_eq!((asked.videos, asked.subtitles, asked.extras), (1, 0, 0));
 }
 
 #[tokio::test]

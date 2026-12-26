@@ -89,8 +89,8 @@ fn target(cx: &Cx) -> Result<Target> {
 struct Subject {
     /// After "Delete".
     name: String,
-    /// Before the number of files.
-    amount: Option<String>,
+    /// An episode's own title, before what goes.
+    title: Option<String>,
     /// Where Keep leads.
     before: String,
     /// Where it is found, which the way out leads to.
@@ -140,7 +140,7 @@ impl Subject {
     }
 
     fn item(item: &Item) -> Self {
-        let (name, amount, place) = match item {
+        let (name, title, place) = match item {
             Item::Film(film) => (format!("the film {}", film.title), None, Place::Films),
             Item::Episode(episode) => {
                 let place = &episode.place;
@@ -160,36 +160,32 @@ impl Subject {
         };
         Self {
             name,
-            amount,
+            title,
             before: item_address(item),
             place,
         }
     }
 
     fn season(series: &Series, number: u16) -> Result<Self, Problem> {
-        let season = series.seasons.iter().find(|season| season.number == number);
-        let episodes = season.ok_or(Problem::Missing)?.episodes.len();
+        if !series.seasons.iter().any(|season| season.number == number) {
+            return Err(Problem::Missing);
+        }
         let name = match number {
             0 => "the specials".to_owned(),
             number => words::season(number),
         };
         Ok(Self {
             name: format!("{name} of {}", series.title),
-            amount: Some(words::count(episodes, "episode", "episodes")),
+            title: None,
             before: choice_address(series),
             place: Place::Series(series.id.clone()),
         })
     }
 
     fn series(series: &Series) -> Self {
-        let episodes = series
-            .seasons
-            .iter()
-            .map(|season| season.episodes.len())
-            .sum();
         Self {
             name: format!("all of {}", series.title),
-            amount: Some(words::count(episodes, "episode", "episodes")),
+            title: None,
             before: choice_address(series),
             place: Place::AllSeries,
         }
@@ -244,18 +240,32 @@ pub async fn question_page(cx: &Cx) -> Result<impl View> {
     }
     let (subject, removal) = found?;
     let Removal {
-        files,
+        videos,
+        subtitles,
+        extras,
         bytes,
         others_stay,
         token,
         ..
     } = removal;
-    let amount = [
-        subject.amount,
-        Some(words::count(files, "file", "files")),
-        Some(words::size(bytes)),
+    // Only the question knows what is there now. The library may have seen a file last that is gone.
+    let kinds = [
+        (videos, "video", "videos"),
+        (subtitles, "subtitle", "subtitles"),
+        (
+            extras,
+            "picture, text or extra",
+            "pictures, texts and extras",
+        ),
     ];
-    let amount: Vec<String> = amount.into_iter().flatten().collect();
+    let kinds = kinds.into_iter().filter(|(number, ..)| *number > 0);
+    let kinds = kinds.map(|(number, one, many)| words::count(number, one, many));
+    let amount: Vec<String> = subject
+        .title
+        .into_iter()
+        .chain(kinds)
+        .chain([words::size(bytes)])
+        .collect();
     let out = subject.place.page(web).await;
     Ok(view! {
         ((CACHE_CONTROL, HeaderValue::from_static("no-store")))
@@ -264,7 +274,7 @@ pub async fn question_page(cx: &Cx) -> Result<impl View> {
             is_question: true,
             <main class="message">
                 <h1 dir="auto">"Delete " (subject.name) "?"</h1>
-                <p class="amount" dir="auto">(amount.join(", "))</p>
+                <p class="amount" dir="auto">(amount.join(" · "))</p>
                 <p>
                     "This deletes the files from the disk. It can't be undone."
                     if others_stay {

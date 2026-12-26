@@ -28,42 +28,42 @@ async fn the_question_names_what_goes_and_waits_switched_off() {
         (
             "/delete?item=0",
             "Delete the film Harbour Lights?",
-            "3 files, 33.5 GiB",
+            "1 video · 1 subtitle · 2 pictures, texts and extras · 33.5 GiB",
             "/film/0",
             "/films",
         ),
         (
             "/delete?item=e25",
             "Delete episode 5 of season 2 of Harbour Lights?",
-            "A Visitor from the Mainland, 3 files, 21.0 GiB",
+            "A Visitor from the Mainland · 1 video · 1 subtitle · 2 pictures, texts and extras · 21.0 GiB",
             "/episode/e25",
             "/series/s1",
         ),
         (
             "/delete?item=e26",
             "Delete episode 6 of season 2 of Harbour Lights?",
-            "3 files, 21.4 GiB",
+            "1 video · 1 subtitle · 2 pictures, texts and extras · 21.4 GiB",
             "/episode/e26",
             "/series/s1",
         ),
         (
             "/delete?item=v7",
             "Delete the video Paper.Moons.2024",
-            "3 files, 7.0 GiB",
+            "1 video · 1 subtitle · 2 pictures, texts and extras · 7.0 GiB",
             "/video/v7",
             "/folders",
         ),
         (
             "/delete?series=s1&season=2",
             "Delete Season 2 of Harbour Lights?",
-            "8 episodes, 10 files, 166 GiB",
+            "8 videos · 1 subtitle · 2 pictures, texts and extras · 166 GiB",
             "/series/s1/delete",
             "/series/s1",
         ),
         (
             "/delete?series=s1",
             "Delete all of Harbour Lights?",
-            "24 episodes, 26 files, 497 GiB",
+            "24 videos · 1 subtitle · 2 pictures, texts and extras · 497 GiB",
             "/series/s1/delete",
             "/series",
         ),
@@ -96,6 +96,17 @@ async fn the_question_names_what_goes_and_waits_switched_off() {
         assert!(main.contains("data-start=\"always\""));
     }
     assert_eq!(site.server.seen().deleted.len(), 0);
+}
+
+/// What the library knows may be older than the question.
+#[tokio::test]
+async fn the_question_counts_what_is_there_and_not_what_the_series_page_shows() {
+    let site = Site::new().await;
+    let tv = site.browser(TV);
+    order(&site.server, json!({ "taken": true }));
+    let page = tv.open("/delete?series=s1&season=2").await;
+    let main = page.main();
+    assert!(main.contains("7 videos") && !main.contains("8 "), "{main}");
 }
 
 #[tokio::test]

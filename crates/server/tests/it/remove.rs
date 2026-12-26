@@ -94,7 +94,7 @@ pub async fn agree(site: &Site, query: &str, question: &Removal) -> Removed {
 
 /// How many files the question tells of.
 pub fn count(question: &Removal) -> usize {
-    question.files
+    question.videos + question.subtitles + question.extras
 }
 
 /// Deletes it, and checks that exactly `gone` went, folders included, and that the question had told so.
@@ -164,6 +164,8 @@ async fn a_film_takes_its_own_folder_along() {
         (question.title.as_deref(), question.videos),
         (Some("Alien"), 1)
     );
+    // The rest are a trailer, a sample, an extra, a poster, a description and what a Mac adds.
+    assert_eq!((question.subtitles, question.extras), (3, 6));
     assert!(!question.others_stay);
     // It is gone at once, and its extras with it.
     let films: Vec<Tile> = site.json("/api/films").await;

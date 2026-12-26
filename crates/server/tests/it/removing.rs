@@ -12,7 +12,7 @@ use media_browser_server::library::Options;
 use tokio::time::sleep;
 
 use crate::ignored::log;
-use crate::remove::{agree, answer, asked, later, open, question, series, tree, video};
+use crate::remove::{agree, answer, asked, count, later, open, question, series, tree, video};
 use crate::shelf::{Shelf, at, quick, until};
 use crate::site::{Site, no_pictures};
 use crate::support::{collect, pattern, send};
@@ -145,7 +145,7 @@ async fn nothing_goes_if_the_files_are_others_than_the_question_said() {
         site.library.rescan().await;
     }
     let asked = question(&site, &query).await;
-    assert_eq!((asked.videos, asked.files), (3, 5));
+    assert_eq!((asked.videos, asked.subtitles, asked.extras), (3, 1, 1));
     assert!(asked.others_stay);
     assert_eq!(agree(&site, &query, &asked).await.deleted, 5);
     let left = tree(&shelf, "Media");
@@ -187,7 +187,7 @@ async fn what_another_program_took_first_counts_as_deleted() {
     shelf.remove(FIRST);
     let asked = question(&site, &query).await;
     // The subtitles of the one that went belong to nothing else.
-    assert_eq!((asked.videos, asked.files), (2, 4));
+    assert_eq!((asked.videos, asked.subtitles, asked.extras), (2, 2, 0));
     shelf.remove(SECOND);
     let done = agree(&site, &query, &asked).await;
     assert_eq!((done.deleted, done.refused.len()), (4, 0));
@@ -604,7 +604,7 @@ async fn a_folder_goes_once_the_last_player_is_done() {
     let site = Site::open(&shelf, options(), no_pictures()).await;
     let query = video(&site, FIRST);
     let asked = question(&site, &query).await;
-    assert_eq!((asked.files, asked.others_stay), (1, false));
+    assert_eq!((count(&asked), asked.others_stay), (1, false));
     let done = agree(&site, &query, &asked).await;
     assert_eq!((done.deleted, done.refused.len()), (1, 0));
     sleep(Duration::from_millis(200)).await;

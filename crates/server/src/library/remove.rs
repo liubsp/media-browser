@@ -84,8 +84,13 @@ impl Plan {
         self.count(What::Asked)
     }
 
-    pub fn files(&self) -> usize {
-        self.going().count()
+    pub fn subtitles(&self) -> usize {
+        self.count(What::Subtitles)
+    }
+
+    /// Pictures, texts, samples and whatever else goes along.
+    pub fn extras(&self) -> usize {
+        self.count(What::Other)
     }
 
     pub fn bytes(&self) -> u64 {

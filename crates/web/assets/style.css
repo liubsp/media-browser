@@ -104,7 +104,7 @@
  *
  * Delete  From a series: .bar with the way back, h1.head and a .list as for folders: its seasons, and the whole series last.
  *         Then, for every kind, the question:
- *         <main class="message"><h1>Delete Season 2 of …?</h1><p class="amount">8 episodes, 11 files, 61.4 GiB</p>
+ *         <main class="message"><h1>Delete Season 2 of …?</h1><p class="amount">8 videos · 3 subtitles · 61.4 GiB</p>
  *           <p>This deletes the files from the disk. It can't be undone.</p>
  *           <form method="post" class="actions" data-row id="actions">
  *             <input type="hidden" name="shown" value="…">

@@ -70,6 +70,8 @@ pub struct Order {
     folderless: bool,
     /// The files are others than those a question showed.
     changed: bool,
+    /// Another program took one of whatever is asked about, and the library doesn't know yet.
+    taken: bool,
     /// Finds this film by itself.
     add: Option<u32>,
     take: Option<String>,
@@ -120,6 +122,7 @@ struct Inner {
     hangs: bool,
     breaks: bool,
     folderless: bool,
+    taken: bool,
     /// The tokens that are still good, and how many there were.
     tokens: Vec<String>,
     given: usize,
@@ -151,6 +154,7 @@ impl StandIn {
             hangs: false,
             breaks: false,
             folderless: false,
+            taken: false,
             tokens: Vec::new(),
             given: 0,
             looking: None,
@@ -193,6 +197,7 @@ impl StandIn {
         inner.hangs = order.hangs.unwrap_or(inner.hangs);
         inner.breaks = order.breaks.unwrap_or(inner.breaks);
         inner.folderless |= order.folderless;
+        inner.taken |= order.taken;
         if order.finish {
             inner.finish.send_replace(());
         }
@@ -408,8 +413,9 @@ impl StandIn {
         inner.tokens.push(token.clone());
         Ok(Json(Removal {
             title: None,
-            videos: going.len(),
-            files: going.len() + 2,
+            videos: going.len() - usize::from(inner.taken),
+            subtitles: 1,
+            extras: 2,
             bytes: going.iter().map(|going| going.size_bytes).sum(),
             others_stay: asked.season.is_none() && asked.series.is_some(),
             token,
