@@ -5,6 +5,7 @@
 //! again, and both are begun anew whenever they don't fit. So is `emptied.sqlite`, which holds the folders that are to be
 //! removed once a player lets go of the last file in them.
 
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -55,6 +56,11 @@ impl<C> Writer<C> {
         let _ = self.0.send(Write::Change(change));
     }
 
+    /// Completes when nothing can be written any more, since the thread died, or once it was closed.
+    pub async fn died(&self) {
+        self.0.closed().await;
+    }
+
     /// Returns once everything is written or can't be.
     pub async fn close(&self) {
         let (closed, done) = oneshot::channel();
@@ -76,7 +82,7 @@ pub async fn open<T: Table>(data_dir: &Path) -> anyhow::Result<(T::Stored, Write
     std::thread::Builder::new()
         .name(T::FILE.to_owned())
         .spawn(move || {
-            runtime.block_on(async {
+            let work = async {
                 match open_or_begin::<T>(&file).await {
                     Ok((db, stored)) => {
                         let _ = opened.send(Ok(stored));
@@ -86,7 +92,14 @@ pub async fn open<T: Table>(data_dir: &Path) -> anyhow::Result<(T::Stored, Write
                         let _ = opened.send(Err(error));
                     }
                 }
-            });
+            };
+            // Nothing of it is used after a panic.
+            if catch_unwind(AssertUnwindSafe(|| runtime.block_on(work))).is_err() {
+                tracing::error!(
+                    "nothing is written to {} any more until the next start: the thread for it died",
+                    T::FILE
+                );
+            }
         })?;
     Ok((result.await??, Writer(writes)))
 }
@@ -266,4 +279,61 @@ async fn carry_out<T: Table>(db: &mut Db, changes: &[T::Change]) -> toasty::Resu
         T::carry_out(&mut transaction, change).await?;
     }
     transaction.commit().await
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use tokio::time::timeout;
+
+    use super::*;
+
+    #[derive(Clone, Debug, toasty::Model)]
+    struct Row {
+        #[key]
+        id: String,
+    }
+
+    struct Fragile;
+
+    impl Table for Fragile {
+        const FILE: &str = "fragile.sqlite";
+        const VERSION: i64 = 1;
+        const LOSS: &str = "";
+
+        type Stored = ();
+        type Change = &'static str;
+
+        fn models() -> toasty::ModelSet {
+            toasty::models!(Row)
+        }
+
+        async fn load(_: &mut Db) -> toasty::Result<()> {
+            Ok(())
+        }
+
+        async fn carry_out(
+            _: &mut toasty::Transaction<'_>,
+            change: &Self::Change,
+        ) -> toasty::Result<()> {
+            assert_ne!(*change, "deadly", "a test lets the thread die");
+            Ok(())
+        }
+    }
+
+    /// Nothing from outside lets the thread die, so this is tested in here.
+    #[tokio::test]
+    async fn a_writer_tells_when_its_thread_died() {
+        let folder = tempfile::tempdir().unwrap();
+        let ((), writer) = open::<Fragile>(folder.path()).await.unwrap();
+        writer.write("harmless");
+        let soon = Duration::from_millis(300);
+        assert!(timeout(soon, writer.died()).await.is_err());
+        writer.write("deadly");
+        let limit = Duration::from_secs(5);
+        timeout(limit, writer.died()).await.expect("it is told");
+        // Nor does it hold up the end of the server.
+        timeout(limit, writer.close()).await.expect("it ends");
+    }
 }

@@ -2,7 +2,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
 
-use anyhow::Context;
+use anyhow::{Context, anyhow};
 use media_browser_program::start;
 use media_browser_server::api::Api;
 use media_browser_server::library::{Library, Options};
@@ -43,12 +43,21 @@ async fn run(settings: Settings) -> anyhow::Result<()> {
         settings.public_url.clone(),
     );
     let files = Arc::new(library.clone());
-    let stop = start::told_to_stop()?;
+    let told = start::told_to_stop()?;
+    let mut ended = Ok(());
+    let stop = async {
+        tokio::select! {
+            () = told => {}
+            () = library.links_lost() => {
+                ended = Err(anyhow!("the links of the videos can't be kept any more: start the server again"));
+            }
+        }
+    };
 
     tracing::info!("listening on {}", listener.local_addr()?);
     let router = router(AppState { files }).merge(api.router());
     serve::serve(listener, tls, router, stop).await;
     metadata.close().await;
     library.close().await;
-    Ok(())
+    ended
 }

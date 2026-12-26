@@ -230,6 +230,12 @@ impl Library {
         Ok(Self(inner))
     }
 
+    /// Completes when links can't be kept any more: renamed videos would lose theirs at the next start. Then the server has
+    /// to end, and the next one goes on with what was written.
+    pub async fn links_lost(&self) {
+        self.0.links.died().await;
+    }
+
     /// Stops scanning, ends running ffprobes, lets no deletion begin with another file and writes what is left. The
     /// library still answers afterwards.
     pub async fn close(&self) {
