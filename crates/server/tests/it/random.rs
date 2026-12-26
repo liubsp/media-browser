@@ -16,6 +16,7 @@ use crate::replaced::Inodes;
 use crate::shelf::quick;
 use crate::support::serve_library;
 
+mod deletions;
 mod world;
 
 /// The first two are on one disk. The third is on another, which keeps only every other second.
@@ -496,10 +497,11 @@ async fn no_ordinary_action_breaks_a_link_where_inodes_are_used_again() {
     run_for_long(|_| Disks::Reusing(Inodes::default())).await;
 }
 
+fn number(name: &str, default: u64) -> u64 {
+    std::env::var(name).map_or(default, |value| value.parse().unwrap())
+}
+
 async fn run_for_long(disks: fn(u64) -> Disks) {
-    let number = |name: &str, default: u64| {
-        std::env::var(name).map_or(default, |value| value.parse().unwrap())
-    };
     let time = Duration::from_secs(number("RANDOM_SECONDS", 60));
     let started = Instant::now();
     let mut seed = number("RANDOM_SEED", 1000);

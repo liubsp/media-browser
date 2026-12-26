@@ -18,7 +18,7 @@ use crate::shelf::{Shelf, at};
 use crate::support::{Server, serve_library};
 
 /// SplitMix64.
-pub struct Random(u64);
+pub struct Random(pub u64);
 
 impl Random {
     pub fn next(&mut self) -> u64 {
