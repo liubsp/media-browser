@@ -10,10 +10,8 @@
  * Page    <html lang="en" [data-screen="tv"]> <body> <header class="bar"> [.spot] <main> </main> </body>
  *
  * Menu    <header class="bar"><nav class="menu" data-row id="menu">
- *           <a href="/" data-icon="home" aria-current="page">Home</a> …
- *         and then the form of "Refresh library", see Refresh.
- *         data-icon: home film video series folder search settings refresh play back delete offline later
- *         Settings is there only on Android, where there is a player to choose: six or seven entries.
+ *           <a href="/" data-icon="home" aria-current="page">Home</a> …: Home, Films, Series, Search, More.
+ *         data-icon: home film video series folder search more refresh play back delete offline later
  *         A page below the menu's pages has only the way back in its header:
  *           <header class="bar" data-row id="bar"><a class="up" data-up data-icon="back" href="/films">Films</a>
  *             [<a class="up" data-icon="delete" href="…">Delete</a>]</header>
@@ -31,9 +29,9 @@
  *         which fills whole lines at every number of columns; the browser skips the parts that are out of sight.
  *         A row has no parts: keep it to some 40 tiles, with the page of all of them behind its last one.
  *         Below the rows of Home: [<p class="source">whose texts and pictures these are</p>]
- *         They stand on the right, under the thumb; on a TV on the left, one step from the first tile.
  * Letters <main class="lettered">, a grid, and then <nav class="letters" data-grid id="letters" aria-label="…">
  *           <a href="#at-61">A</a> … </nav>: at most 20 links to the ids of tiles, where the grid is long.
+ *         They stand on the right, under the thumb; on a TV on the left, one step from the first tile.
  *
  * Tile    <a class="tile" href="…" [data-text="description"]>
  *           <span class="tile-art">
@@ -79,24 +77,24 @@
  * Search  <form class="search" data-row role="search"><input type="search" name="q" aria-label="Search">
  *           <button class="button">Search</button></form>, then a grid.
  *
- * Settings <main class="settings"><h1 class="head">…</h1> <section class="setting"><h2>Player</h2> [<p>help</p>]
- *           <div class="actions" data-row id="player"><button class="button" aria-pressed="true">VLC</button> …
- *
- * Refresh <form method="post" action="…" data-refresh="">
- *           <input type="hidden" name="page" value="(this page's own path)">
- *           <button id="refresh" data-icon="refresh"><span class="refresh-name">Refresh<span> library</span></span>
- *             <span class="refresh-now" data-says></span></button>
- *           <p class="refresh-said" role="status" data-says></p></form>
- *         The last entry of the menu, on every page that has one. A TV and a computer show how it goes in the button, a
- *         phone and a tablet in a line of its own; screen readers read that line on all of them.
- *         The server looks at the disks when the form arrives; a form that comes meanwhile waits for the same look. While
- *         there is no answer, focus.js sends the form again on a press, but at most every 5 seconds.
- *         - Sent by focus.js, with "accept: application/json": once the look is done, however long it takes,
+ * More    <main class="more"><h1 class="head">More</h1>
+ *           <form method="post" action="/refresh" data-refresh=""><button class="entry" id="refresh" data-icon="refresh">
+ *             <span class="entry-name">Refresh library</span>
+ *             <span class="entry-note" data-says="what it does">what it does</span></button>
+ *             <p class="unseen" role="status" data-says=""></p></form>
+ *           <a class="entry" data-icon="folder" href="/folders"> as above, with what is there as its note </a>
+ *           [<section class="setting"><h2>Player</h2> [<p>help</p>]
+ *             <div class="actions" data-row id="player"><button class="button" aria-pressed="true">VLC</button> … ]</main>
+ *         The entries say below their names what they do, and the first one then how it goes and what came of it. The server
+ *         looks at the disks when the form arrives; a form that comes meanwhile waits for the same look. While there is no
+ *         answer, library.js sends the form again on a press, but at most every 5 seconds.
+ *         - Sent by library.js, with "accept: application/json": once the look is done, however long it takes,
  *           200 {"added": 2, "gone": 1, "silent": ["Attic"]}: how many videos came and went, and the names of the media
  *           folders that didn't answer.
- *         - Sent by the browser itself, without the script: 303 to `page` once the look is done, if that is a path of ours.
- *         After it focus.js fetches this page again and takes over the tiles, rows, entries, .head and the heading that
- *         changed; the others stay as they are. For that, links and `id`s must stay the same.
+ *         - Sent by the browser itself, without the script: 303 to this page once the look is done.
+ *         The other pages keep themselves up to date: library.js fetches each now and then and takes over the tiles, rows,
+ *         entries, .head and the heading that changed; the others stay as they are. For that, links and `id`s must stay the
+ *         same.
  *
  * Message <main class="message"><h1>…</h1><p>…</p> [<ul class="files" tabindex="0"><li>…</li></ul>]
  *           [<div class="actions" data-row id="actions">…</div>]</main>
@@ -183,7 +181,7 @@ button, input { font: inherit; color: inherit; }
 [data-icon=folder] { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M2 5h7.500l2 2.500H22V20H2z'/%3E%3C/svg%3E"); }
 [data-icon=search] { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill-rule='evenodd' d='M10 2.500a7.500 7.500 0 1 0 4.500 13.500l5.500 5.500 1.800-1.800-5.500-5.500A7.500 7.500 0 0 0 10 2.500zM10 5a5 5 0 1 1 0 10 5 5 0 0 1 0-10z'/%3E%3C/svg%3E"); }
 [data-icon=refresh] { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 4a8 8 0 1 0 7.700 10.200h-2.700A5.500 5.500 0 1 1 12 6.500c1.500 0 2.900.600 3.900 1.600L12.800 11.200H20.500V3.500L17.700 6.300A8 8 0 0 0 12 4z'/%3E%3C/svg%3E"); }
-[data-icon=settings] { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M3 6h9V4h4v2h5v2h-5v2h-4V8H3zm0 10h3v-2h4v2h11v2H10v2H6v-2H3z'/%3E%3C/svg%3E"); }
+[data-icon=more] { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M3 5h18v2.600H3zM3 10.700h18v2.600H3zM3 16.400h18V19H3z'/%3E%3C/svg%3E"); }
 [data-icon=play] { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M6 3.500v17L20.500 12z'/%3E%3C/svg%3E"); }
 [data-icon=back] { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M15.500 4 17.300 5.800 11 12l6.300 6.200-1.800 1.800-8-8z'/%3E%3C/svg%3E"); }
 [data-icon=delete] { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill-rule='evenodd' d='M9 2.500h6V4.500h5.500V7h-17V4.500H9zM5 8.500h14L18 21.500H6zM9 11v8h1.800v-8zm4.200 0v8H15v-8z'/%3E%3C/svg%3E"); }
@@ -205,9 +203,7 @@ button, input { font: inherit; color: inherit; }
   background: var(--seat);
 }
 
-.menu form { flex: 1 1 0; display: flex; min-width: 0; }
-.menu button { border: 0; background: none; cursor: pointer; }
-.menu a, .menu button {
+.menu a {
   flex: 1 1 0;
   display: flex;
   flex-direction: column;
@@ -219,26 +215,8 @@ button, input { font: inherit; color: inherit; }
   font-size: 0.7rem;
   line-height: 1.2;
 }
-.menu a::before, .menu button::before { width: 1.4rem; height: 1.4rem; }
+.menu a::before { width: 1.4rem; height: 1.4rem; }
 .menu [aria-current] { color: var(--exit); }
-
-/* How a refresh goes: in a line above a phone's menu, at the bottom of a tablet, in the button itself on large screens */
-.refresh-name span, .refresh-now { display: none; }
-.refresh-said {
-  position: absolute;
-  right: 0.75rem;
-  bottom: calc(100% + 0.75rem);
-  left: 0.75rem;
-  padding: 0.75rem 1rem;
-  border-radius: 0.5rem;
-  background: var(--seat-lit);
-  text-align: center;
-  overflow-wrap: anywhere;
-  pointer-events: none;
-}
-.refresh-said:empty { background: none; } /* stays, or screen readers miss the first words in it */
-[data-refresh=busy] button::before { animation: turn 1.2s linear infinite; }
-@keyframes turn { to { transform: rotate(360deg); } }
 
 .up {
   display: inline-flex;
@@ -460,7 +438,7 @@ html:not([data-input]) :focus-visible:not(.tile) { box-shadow: 0 0 0 0.2rem var(
 @media (hover: hover) {
   [data-input=mouse] .tile:hover .tile-art { transform: scale(1.035); }
   [data-input=mouse] .entry:hover, [data-input=mouse] .up:hover { background: var(--seat-lit); color: var(--word); }
-  [data-input=mouse] .menu a:hover, [data-input=mouse] .menu button:hover { color: var(--word); }
+  [data-input=mouse] .menu a:hover { color: var(--word); }
   [data-input=mouse] .letters a:hover { background: var(--seat-lit); color: var(--word); }
   [data-input=mouse] .button:hover { background: var(--seat-lit); }
   [data-input=mouse] .button--main:hover { background: #fff; }
@@ -498,7 +476,7 @@ html:not([data-input]) :focus-visible:not(.tile) { box-shadow: 0 0 0 0.2rem var(
 .button--danger { background: none; box-shadow: inset 0 0 0 0.13rem var(--danger); color: var(--danger); font-weight: 700; }
 .button--danger[aria-disabled=true] { box-shadow: inset 0 0 0 0.13rem rgba(165, 179, 172, 0.4); color: var(--word-dim); cursor: default; }
 .button[aria-pressed=true]::after { content: "\2713"; color: var(--exit); font-weight: 700; }
-[data-input=keys] .button:focus, [data-input=keys] .menu a:focus, [data-input=keys] .menu button:focus, [data-input=keys] .up:focus {
+[data-input=keys] .button:focus, [data-input=keys] .menu a:focus, [data-input=keys] .up:focus {
   background: var(--exit);
   box-shadow: none;
   color: var(--exit-ink);
@@ -545,7 +523,7 @@ main > .about { margin: 0 calc(var(--edge) - 0.75rem) 0.75rem; }
 .facts dt { color: var(--word-dim); }
 .facts dd { overflow-wrap: anywhere; }
 
-/* Folders, search, settings and messages */
+/* Folders, search, more and messages */
 
 .head { padding: 0.75rem var(--edge) 0.75rem; font: 700 2rem/1.1 var(--narrow); overflow-wrap: anywhere; }
 .head small { margin-left: 0.5rem; color: var(--word-dim); font: 400 1rem/1 Roboto, system-ui, sans-serif; white-space: nowrap; }
@@ -596,9 +574,31 @@ main > .about { margin: 0 calc(var(--edge) - 0.75rem) 0.75rem; }
 }
 .search input:focus { border-color: var(--exit); }
 
-.setting { max-width: 48rem; padding: 0.75rem var(--edge) 1.25rem; }
+/* What it says may take several lines, and changes. */
+.more .entry {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-content: center;
+  gap: 0.1rem 1rem;
+  width: calc(100% - 2 * var(--edge) + 1.5rem);
+  max-width: 40rem;
+  height: auto;
+  min-height: 4rem;
+  margin: 0.15rem calc(var(--edge) - 0.75rem);
+  padding: 0.5rem 0.75rem;
+  border: 0;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+.more .entry::before { grid-row: 1 / 3; align-self: center; }
+[data-refresh=busy] .entry::before { animation: turn 1.2s linear infinite; }
+@keyframes turn { to { transform: rotate(360deg); } }
+.unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+
+.setting { max-width: 58rem; padding: 0.75rem var(--edge) 0.5rem; } /* all of them fit a TV, without scrolling */
 .setting h2 { font: 600 1.25rem/1.4 var(--narrow); }
-.setting p { margin-bottom: 0.75rem; color: var(--word-dim); }
+.setting p { margin-bottom: 0.5rem; color: var(--word-dim); }
 
 .message { max-width: 44rem; padding: 14vh var(--edge) 2rem; }
 .message h1 { font: 700 2.2rem/1.12 var(--narrow); }
@@ -622,20 +622,11 @@ main > .about { margin: 0 calc(var(--edge) - 0.75rem) 0.75rem; }
   .bar { padding-bottom: 0.6rem; }
   .menu { position: static; margin-left: -0.75rem; padding: 0; background: none; overflow-x: auto; scrollbar-width: none; }
   .menu::-webkit-scrollbar { display: none; }
-  .menu form { flex: none; }
-  .menu a, .menu button { flex: none; flex-direction: row; gap: 0.5rem; padding: 0.5rem 0.75rem; border-radius: 0.5rem; font-size: 1rem; }
-  .menu a::before, .menu button::before { width: 1.2rem; height: 1.2rem; }
-  .refresh-name span { display: inline; }
-  .refresh-said { position: fixed; bottom: 1.5rem; left: auto; right: var(--edge); }
+  .menu a { flex: none; flex-direction: row; gap: 0.5rem; padding: 0.5rem 0.75rem; border-radius: 0.5rem; font-size: 1rem; }
+  .menu a::before { width: 1.2rem; height: 1.2rem; }
   .video-art--wide { height: 46vw; }
   .lettered { --aside: calc(1.9rem + var(--pad)); }
   .letters { right: var(--edge); bottom: 1.5rem; }
-}
-
-/* Too narrow for the whole menu in a line */
-@media (min-width: 600px) and (max-width: 819px) {
-  .menu a, .menu button { gap: 0.3rem; padding: 0.5rem 0.4rem; font-size: 0.85rem; }
-  .refresh-name span { display: none; }
 }
 
 /* A phone on its side: the picture beside the words, so that Play is on the first screen */
@@ -663,25 +654,10 @@ main > .about { margin: 0 calc(var(--edge) - 0.75rem) 0.75rem; }
     --spot: 7.6rem;
   }
   html { font-size: 1.66667vw; scroll-padding: var(--spot) 0 2rem; }
-  .refresh-said { right: auto; bottom: auto; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); }
-  [data-refresh]:not([data-refresh=""]) .refresh-name { display: none; }
-  [data-refresh]:not([data-refresh=""]) .refresh-now {
-    display: -webkit-box;
-    max-width: 14.5rem; /* what the other entries leave */
-    margin: -0.6rem 0; /* two lines leave the menu as high as it is */
-    overflow: hidden;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
-    font-size: 0.85rem;
-    line-height: 1.1;
-    text-align: left;
-  }
-  .menu a, .menu button, .up { font-size: 0.95rem; padding-top: 0.35rem; padding-bottom: 0.35rem; }
+  .menu a, .up { font-size: 0.95rem; padding-top: 0.35rem; padding-bottom: 0.35rem; }
   .up { min-height: 2.2rem; }
 
   .spot, .spot:not(.spot--page) {
-  [data-screen=tv] .lettered .grid { margin-right: 0; margin-left: var(--aside); }
-  [data-screen=tv] .letters { right: auto; left: calc(var(--edge) - 0.6rem); }
     position: sticky;
     z-index: 2;
     top: 0;
@@ -704,6 +680,8 @@ main > .about { margin: 0 calc(var(--edge) - 0.75rem) 0.75rem; }
     display: -webkit-box;
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 2;
+  [data-screen=tv] .lettered .grid { margin-right: 0; margin-left: var(--aside); }
+  [data-screen=tv] .letters { right: auto; left: calc(var(--edge) - 0.6rem); }
     font-size: 1.45rem;
     white-space: normal;
   }

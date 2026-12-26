@@ -8,7 +8,7 @@ use reqwest::header::{
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
-use crate::site::{MAC, PHONE, Site, TV};
+use crate::site::{IPHONE, MAC, PHONE, Site, TV};
 use crate::stand_in::StandIn;
 use crate::stand_in::library::{Library, UNREAD};
 
@@ -27,7 +27,7 @@ async fn every_page_opens_and_leads_nowhere_else() {
         "/folders",
         "/folders/films/",
         "/search",
-        "/settings",
+        "/more",
         "/delete?item=0",
         "/delete?series=s1",
         "/delete?series=s1&season=2",
@@ -292,7 +292,7 @@ async fn while_the_server_is_away_every_page_says_so() {
         );
     }
     assert_eq!(
-        tv.open("/settings").await.status,
+        tv.open("/more").await.status,
         StatusCode::OK,
         "it needs no server"
     );
@@ -305,9 +305,7 @@ async fn while_the_server_is_away_every_page_says_so() {
 async fn a_player_can_be_chosen_only_on_android() {
     let site = Site::new().await;
     let (tv, phone, mac) = (site.browser(TV), site.browser(PHONE), site.browser(MAC));
-    assert!(!mac.open("/").await.body.contains("href=\"/settings\""));
-    assert_eq!(mac.open("/settings").await.status, StatusCode::NOT_FOUND);
-    assert!(phone.open("/").await.body.contains("href=\"/settings\""));
+    assert!(!mac.open("/more").await.body.contains("Player"));
 
     let pressed = |body: &str| {
         let buttons = body
@@ -317,38 +315,35 @@ async fn a_player_can_be_chosen_only_on_android() {
             .map(|button| button.split(['>', '<']).nth(1).unwrap().to_owned())
             .collect::<Vec<_>>()
     };
-    let settings = phone.open("/settings").await;
-    assert_eq!(pressed(&settings.body), ["Just Player"]);
-    assert!(settings.body.contains("VLC may start from the beginning"));
+    let more = phone.open("/more").await;
+    assert_eq!(pressed(&more.body), ["Just Player"]);
+    assert!(more.body.contains("VLC may start from the beginning"));
     assert!(
         phone
             .play("0")
             .await
             .contains("package=com.brouken.player;")
     );
-    assert_eq!(
-        phone.post("/settings", "player=vlc").await.leads_to(),
-        "/settings"
-    );
-    assert_eq!(pressed(&phone.open("/settings").await.body), ["VLC"]);
+    assert_eq!(phone.post("/more", "player=vlc").await.leads_to(), "/more");
+    assert_eq!(pressed(&phone.open("/more").await.body), ["VLC"]);
     assert!(phone.play("0").await.contains("package=org.videolan.vlc;"));
     assert!(
         tv.play("0").await.contains("package=com.brouken.player;"),
         "each device has its own"
     );
     assert_eq!(
-        phone.post("/settings", "player=other").await.status,
+        phone.post("/more", "player=other").await.status,
         StatusCode::BAD_REQUEST
     );
 
     // Only the app can change where it finds the pages.
     assert!(
-        tv.open("/settings")
+        tv.open("/more")
             .await
             .body
             .contains("href=\"mediabrowser:change-address\"")
     );
-    assert!(!settings.body.contains("mediabrowser:"));
+    assert!(!more.body.contains("mediabrowser:"));
 }
 
 #[tokio::test]
@@ -372,6 +367,28 @@ async fn a_tv_is_told_from_a_phone() {
 }
 
 #[tokio::test]
+async fn the_menu_is_the_same_everywhere() {
+    let site = Site::new().await;
+    for agent in [TV, PHONE, IPHONE, MAC] {
+        let page = site.browser(agent).open("/more").await;
+        let menu = page.body.split("</nav>").next().unwrap();
+        let (_, menu) = menu.split_once("id=\"menu\"").unwrap();
+        let links: Vec<_> = menu
+            .split("href=\"")
+            .skip(1)
+            .map(|link| link.split('"').next().unwrap())
+            .collect();
+        assert_eq!(links, ["/", "/films", "/series", "/search", "/more"]);
+        let (refresh, folders) = page.main().split_once("href=\"/folders\"").unwrap();
+        assert!(refresh.contains("Refresh library"));
+        assert_eq!(
+            folders.contains("Just Player"),
+            [TV, PHONE].contains(&agent)
+        );
+    }
+}
+
+#[tokio::test]
 async fn refreshing_tells_the_script_what_came_and_leads_a_plain_form_back() {
     let site = Site::new().await;
     let tv = site.browser(TV);
@@ -384,7 +401,7 @@ async fn refreshing_tells_the_script_what_came_and_leads_a_plain_form_back() {
     let order = |order: Value| site.server.order(serde_json::from_value(order).unwrap());
     order(json!({ "look": 0, "finds": "all" }));
     let answer = tv
-        .send(Method::POST, "/refresh", asks(), "page=%2F".to_owned())
+        .send(Method::POST, "/refresh", asks(), String::new())
         .await;
     assert_eq!(answer.status, StatusCode::OK);
     let answer: Value = serde_json::from_str(&answer.body).unwrap();
@@ -392,36 +409,11 @@ async fn refreshing_tells_the_script_what_came_and_leads_a_plain_form_back() {
         answer,
         json!({ "added": 2, "gone": 1, "silent": ["Attic"] })
     );
-
-    order(json!({ "finds": "nothing" }));
-    let sent = format!("page={}", "%2Fsearch%3Fq%3Dlow%2520tide");
-    assert_eq!(
-        tv.post("/refresh", &sent).await.leads_to(),
-        "/search?q=low%20tide"
-    );
-    for elsewhere in [
-        "https%3A%2F%2Fevil.example%2F",
-        "%2F%2Fevil.example",
-        "%2F%5Cevil.example",
-        "%5C%5Cevil.example",
-        "%2F%09%2Fevil.example",
-        "%2F.%2F%2Fevil.example",
-        "evil",
-        "",
-        "javascript%3Aalert(1)",
-    ] {
-        assert_eq!(
-            tv.post("/refresh", &format!("page={elsewhere}"))
-                .await
-                .leads_to(),
-            "/",
-            "{elsewhere}"
-        );
-    }
+    assert_eq!(tv.post("/refresh", "").await.leads_to(), "/more");
 
     order(json!({ "finds": "broken" }));
     let answer = tv
-        .send(Method::POST, "/refresh", asks(), "page=%2F".to_owned())
+        .send(Method::POST, "/refresh", asks(), String::new())
         .await;
     assert_eq!(answer.status, StatusCode::SERVICE_UNAVAILABLE);
 }
@@ -437,8 +429,8 @@ async fn only_our_own_pages_change_anything() {
     let origin = |value: &str| HeaderMap::from_iter([(ORIGIN, value.parse().unwrap())]);
     for (path, form) in [
         ("/delete?item=0", format!("shown={token}")),
-        ("/refresh", "page=%2F".to_owned()),
-        ("/settings", "player=vlc".to_owned()),
+        ("/refresh", String::new()),
+        ("/more", "player=vlc".to_owned()),
     ] {
         for headers in [
             HeaderMap::new(),

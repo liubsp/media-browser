@@ -94,7 +94,7 @@ async fn a_broken_cookie_breaks_no_page() {
                 .borrow_mut()
                 .insert(cookie.to_owned(), broken.to_owned());
         }
-        for path in ["/", "/series/s1", "/settings", "/delete?item=0", "/film/0"] {
+        for path in ["/", "/series/s1", "/more", "/delete?item=0", "/film/0"] {
             assert_eq!(
                 tv.open(path).await.status,
                 StatusCode::OK,

@@ -83,7 +83,8 @@ export async function stage(options) {
     browser,
 
     /** Runs the steps on a fresh page, and fails if its script threw. With `clock`, time passes in the page only when
-     *  the steps say so with `page.pass(ms)`, so that a busy machine changes nothing. `order` is for the stand-in, see
+     *  the steps say so with `page.pass(ms)`, so that a busy machine changes nothing. `page.away(ms)` is as when the page
+     *  was hidden that long: a browser without a window hides nothing. `order` is for the stand-in, see
      *  its `Order`, before the page opens,
      *  `pictures` for `serve`. */
     async on(screen, path, steps, { clock = false, played = PLAYED, order, pictures } = {}) {
@@ -100,6 +101,10 @@ export async function stage(options) {
         })()`);
         await page.run("delete window.passed").catch(() => {});
       };
+      page.away = (ms) => page.run(`(() => {
+        const state = (value) => { Object.defineProperty(document, "visibilityState", { value, configurable: true });
+          document.dispatchEvent(new Event("visibilitychange")); };
+        state("hidden"); jump(${ms}); state("visible"); })()`);
       page.look = async () => {
         await page.still();
         return page.run(LOOK);

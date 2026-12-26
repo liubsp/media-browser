@@ -1,8 +1,8 @@
 // Has the disks looked at again, and keeps an open page up to date with the library.
 //
-//   data-refresh  on the form with the button that has the disks looked at again. The script then sends it without
-//                 leaving the page, shows how it goes in the elements with data-says and in data-refresh itself (empty,
-//                 "busy" or "said"), and brings what is new into the page. See "Refresh" in style.css.
+//   data-refresh  on the form with the button that has the disks looked at again. The script sends it without leaving the
+//                 page, and shows how it goes in data-refresh itself (empty, "busy" or "said") and in the elements with
+//                 data-says, which holds what they say before. See "More" in style.css.
 //
 // It comes after focus.js, whose `holdStill` keeps in place what the person looks at.
 
@@ -11,18 +11,15 @@
 
   // Refreshing the library
 
-  const SAYS = 6000; // ms for which it says what came of it
   // ms after which a press asks again: a TV that slept or a server without power may leave neither answer nor error
   const PATIENCE = 5000;
   let refreshing = null; // stops the request that is under way
   let asked = 0; // when it was sent, by the clock, which goes on while the device sleeps
-  let saying = 0;
 
+  /** Without words it says again what it said at first. */
   function say(form, state, words) {
-    clearTimeout(saying);
     form.dataset.refresh = state;
-    form.querySelectorAll("[data-says]").forEach((element) => { element.textContent = words; });
-    if (state === "said") saying = setTimeout(say, SAYS, form, "", "");
+    form.querySelectorAll("[data-says]").forEach((element) => { element.textContent = words || element.dataset.says; });
   }
 
   /** What came of it, in words: the server tells how many videos came and went, and which disks didn't answer. */
@@ -31,7 +28,7 @@
     const disks = silent.length > 1 ? `${silent.length} disks` : `the disk "${silent[0]}"`;
     const words = [added && `${added} new ${videos(added)}`, gone && `${gone} ${videos(gone)} gone`,
       silent.length && `${disks} didn't answer`].filter(Boolean).join(", ");
-    return words && words[0].toUpperCase() + words.slice(1);
+    return words ? words[0].toUpperCase() + words.slice(1) : "Nothing new";
   }
 
   addEventListener("submit", async (event) => {
@@ -47,53 +44,50 @@
     const { signal } = refreshing;
     say(form, "busy", "Refreshing…");
     let words = "The server didn't answer";
-    let fresh = null;
     try {
-      const answer = await fetch(form.action,
-        { method: "POST", body: new URLSearchParams(new FormData(form)), headers: { accept: "application/json" }, signal });
-      if (answer.ok) {
-        words = outcome(await answer.json());
-        const page = await fetch(location.href, { cache: "no-store", signal });
-        if (page.ok) fresh = new DOMParser().parseFromString(await page.text(), "text/html");
-      }
+      const answer = await fetch(form.action, { method: "POST", headers: { accept: "application/json" }, signal });
+      if (answer.ok) words = outcome(await answer.json());
     } catch (_) { /* the server is gone, or the page is being left */ }
     if (signal.aborted) return;
     refreshing = null;
-    const changed = fresh && renew(fresh);
-    // The server may have found something by itself since this page was opened.
-    say(form, "said", words || (changed ? "Up to date now" : "Nothing new"));
-    if (changed === null && fresh) setTimeout(() => location.reload(), SAYS);
+    say(form, "said", words);
   });
   addEventListener("pagehide", () => {
     if (!refreshing) return;
     refreshing.abort();
     refreshing = null;
-    say(document.querySelector("[data-refresh]"), "", "");
+    say(document.querySelector("[data-refresh]"), "");
   });
+
+  // The page of a video as the server sent it, before anything was said on it, such as that no player came up.
+  const sent = document.querySelector("main.video")?.cloneNode(true);
+  sent?.querySelectorAll("img").forEach((picture) => picture.removeAttribute("style"));
 
   /** Brings the page up to date without moving what the person looks at. Tells whether anything changed, or null where
    *  the page is of another kind now, such as a library that was empty. */
   function renew(fresh) {
     const [main, now] = [document, fresh].map((page) => page.querySelector("main"));
     if (!now || main.className !== now.className) return null;
+    if (sent?.isEqualNode(now)) return false;
     return window.holdStill(() => merge(main, now), fresh.querySelector("[data-spot]"));
   }
 
   // Keeping up with the library while the page stays open or was away: new videos, artwork that came later
 
   const OFTEN = 60000; // ms between two looks at the server
+  const SOON = 5000; // ms after opening a page, for which the server looks at the disks: by then it knows what is new
   const AWAY = 30000; // ms hidden after which it looks at once
   let tag = null; // what the server called the page it sent last
   let hiddenAt = Date.now();
 
   async function update() {
-    const isLeftAlone = location.pathname.startsWith("/delete") || document.querySelector("[data-retry]");
-    if (refreshing || document.visibilityState === "hidden" || isLeftAlone) return;
+    const isLeftAlone = location.pathname.startsWith("/delete") || document.querySelector("[data-retry],[data-refresh]");
+    if (document.visibilityState === "hidden" || isLeftAlone) return;
     try {
       const page = await fetch(location.href, { cache: "no-cache" });
       if (page.redirected) location.replace(page.url); // a video turned out to be a film
       else if (page.status === 404 && !("gone" in document.documentElement.dataset)) location.reload();
-      if (!page.ok || page.redirected || refreshing) return;
+      if (!page.ok || page.redirected) return;
       // The server may have been away when a picture was asked for.
       [...document.images].filter((picture) => picture.style.visibility).forEach((picture) => { picture.src = picture.src; });
       if (page.headers.get("etag") === tag) return;
@@ -104,6 +98,7 @@
   }
 
   setInterval(update, OFTEN);
+  setTimeout(update, SOON);
   addEventListener("pageshow", ({ persisted }) => persisted && update());
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "hidden") hiddenAt = Date.now();

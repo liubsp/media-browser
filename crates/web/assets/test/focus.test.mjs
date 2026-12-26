@@ -245,8 +245,9 @@ test("content that is swapped or removed never takes the focus with it", () => o
   assert.equal((await page.look()).row, "menu");
 }));
 
-test("focus moves on when its control is disabled or hidden", () => on(TV, "/settings", async (page) => {
+test("focus moves on when its control is disabled or hidden", () => on(TV, "/more", async (page) => {
   const focus = async () => (await page.look()).text;
+  await page.keys("ArrowDown", "ArrowDown");
   assert.equal(await focus(), "Just Player");
   for (const [away, back] of [
     ["window.was.disabled = true", "window.was.disabled = false"],
@@ -261,7 +262,7 @@ test("focus moves on when its control is disabled or hidden", () => on(TV, "/set
     assert.equal(await focus(), "Just Player");
   }
   await page.run(`for (const id of ["change", "player"]) document.getElementById(id).hidden = true`);
-  await page.until(`document.activeElement.closest("#menu")`, 1000);
+  await page.until(`document.activeElement.id === "folders"`, 1000);
   await page.open((await page.run("location.origin")) + "/");
   await page.keys("ArrowDown", "ArrowDown");
   await page.run(`document.getElementById("films").hidden = true`);
@@ -414,23 +415,21 @@ test("titles and menus fit in every font they may get", async (t) => {
   const server = await serve({ tiles: 60 });
   t.after(() => server.close());
   for (const screen of [TV, PHONE, SMALL_PHONE, { ...PHONE, width: 600, height: 960 }, { ...PHONE, width: 820, height: 1180 }]) {
-    const pages = { 6: await set.browser.page({ ...screen, agent: COMPUTER.agent }), 7: await set.browser.page(screen) };
-    for (const page of [pages[6], pages[7]]) await remember(page, server.address, ["0"]);
+    const page = await set.browser.page(screen);
+    await remember(page, server.address, ["0"]);
     for (const font of ["Avenir Next Condensed", "Arial Narrow", "Roboto", "Arial", "Verdana"]) {
       if (font === "Verdana" && screen.height > 900) continue; // no tablet has so wide a font
-      for (const [entries, path] of [[7, "/"], [6, "/films"], [7, "/film/6"], [6, "/film/21"], [7, "/film/8"], [7, "/series/s1"]]) {
-        const page = pages[entries];
+      for (const path of ["/", "/films", "/more", "/film/6", "/film/21", "/film/8", "/episode/e25", "/series/s1"]) {
         await page.open(server.address + path);
-        assert.equal(await page.run(`document.querySelectorAll(".menu a").length || ${entries - 1}`), entries - 1);
         await page.run(`document.documentElement.style.setProperty("--narrow", "${font}")`);
         if (font === "Verdana") await page.run(`document.documentElement.style.fontFamily = "Verdana"`);
-        const cut = await page.run(`[...document.querySelectorAll(".video-title, .spot-title, .menu a, .menu button, .menu, .tile-name, .button")]
+        const cut = await page.run(`[...document.querySelectorAll(".video-title, .spot-title, .menu a, .menu, .tile-name, .button, .entry-name, .entry-note")]
           .filter((part) => part.clientWidth && part.scrollWidth > part.clientWidth + 1 && !part.closest(".video-art--wide"))
           .map((part) => part.className + ": " + part.textContent).slice(0, 3)`);
-        assert.deepEqual(cut, [], `${path} in ${font} at ${screen.width}, ${entries} menu entries`);
+        assert.deepEqual(cut, [], `${path} in ${font} at ${screen.width}`);
       }
     }
-    await Promise.all([pages[6].close(), pages[7].close()]);
+    await page.close();
   }
 });
 
@@ -454,7 +453,7 @@ test("nothing is wider than the screen or cut off in its tile, at any size", asy
     await remember(page, server.address, ["0", "6", "e25"]);
     for (const path of ["/", "/films", "/film/0", "/film/6", "/film/40", "/series", "/series/s1", "/folders", "/folders/films/Harbour%20Lights%20(1961)",
       "/search?q=a", "/search?q=zzz", "/episode/e25", "/episode/e38", "/video/v7", "/series/s1/delete", "/delete?item=6", "/delete?item=e25",
-      "/delete?item=v7", "/delete?series=s1&season=2", "/delete?series=s1", "/film/none", ...(screen.agent.includes("Android") ? ["/settings"] : [])]) {
+      "/delete?item=v7", "/delete?series=s1&season=2", "/delete?series=s1", "/film/none", "/more"]) {
       await page.open(server.address + path);
       const wide = await page.run("document.documentElement.scrollWidth - innerWidth");
       assert.ok(wide <= 0, `${path} is ${wide} px too wide at ${screen.width} x ${screen.height}`);

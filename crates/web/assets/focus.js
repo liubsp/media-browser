@@ -144,7 +144,7 @@
     const { items, line } = shapeOf(zone);
     let near = items;
     if (!zone.matches("[data-grid]")) {
-      const known = recall(zone) || items.find((item) => item.matches("[data-start],[aria-current]"));
+      const known = recall(zone) || items.find((item) => item.matches("[data-start],[aria-current],[aria-pressed=true]"));
       if (known) return known;
     } else if (side) {
       const known = letterOf(items, from) || recall(zone);

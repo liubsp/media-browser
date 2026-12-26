@@ -142,19 +142,18 @@ test("a letter leads to its first title, at every size", async () => {
 });
 
 describe("keeping up with the library", { concurrency: 3 }, () => {
-  /** As when the page was hidden that long: a browser without a window hides nothing. */
-  const away = (page, ms) => page.run(`(() => {
-    const state = (value) => { Object.defineProperty(document, "visibilityState", { value, configurable: true });
-      document.dispatchEvent(new Event("visibilitychange")); };
-    state("hidden"); jump(${ms}); state("visible"); })()`);
   const clock = { clock: true };
+
+  /** Makes the minute between two looks 0.3 seconds, from the next page on. */
+  const oftener = (page) => page.call("Page.addScriptToEvaluateOnNewDocument",
+    { source: `window.setInterval = ((real) => (done, ms) => real(done, ms / 200))(window.setInterval)` });
 
   test("after a TV's standby the page shows what is new, and the focus stays", () => plain.on(TV, "/", async (page, { order }) => {
     await page.keys("ArrowDown", "ArrowRight", "ArrowRight");
     const before = await page.look();
     await order({ add: 3001 });
     await order({ film: { id: "23", title: "Its Real Title" } });
-    await away(page, 3600000);
+    await page.away(3600000);
     await page.until(`(${LINKS("added")})[0] === "/film/3001"`);
     const { link, left, top } = await page.look();
     assert.deepEqual({ link, left, top }, { link: before.link, left: before.left, top: before.top });
@@ -162,8 +161,7 @@ describe("keeping up with the library", { concurrency: 3 }, () => {
   }, clock));
 
   test("artwork that comes later appears by itself while one looks on", () => plain.on(TV, "/", async (page, { order }) => {
-    // The minute between two looks, made short.
-    await page.call("Page.addScriptToEvaluateOnNewDocument", { source: `window.setInterval = ((real) => (done, ms) => real(done, ms / 200))(window.setInterval)` });
+    await oftener(page);
     await page.call("Page.reload");
     await page.until(`document.readyState === "complete" && document.querySelectorAll(".tile").length && !document.querySelector("#films img")`);
     const before = await page.look();
@@ -171,10 +169,6 @@ describe("keeping up with the library", { concurrency: 3 }, () => {
     await page.until(`document.querySelector("#films img")`);
     assert.deepEqual(await page.look(), before);
   }, { order: { art: false } }));
-
-  /** Makes the minute between two looks 0.3 seconds, from the next page on. */
-  const oftener = (page) => page.call("Page.addScriptToEvaluateOnNewDocument",
-    { source: `window.setInterval = ((real) => (done, ms) => real(done, ms / 200))(window.setInterval)` });
 
   test("pictures that failed once come as soon as the server gives them", async (t) => {
     const pictures = mkdtempSync(join(tmpdir(), "pictures-"));
@@ -192,6 +186,18 @@ describe("keeping up with the library", { concurrency: 3 }, () => {
     }, { pictures });
   });
 
+  test("what was said when no player came up stays while nothing new comes", () => plain.on(TV, "/film/3", async (page) => {
+    await oftener(page);
+    await page.call("Page.addScriptToEvaluateOnNewDocument", { source: `window.setTimeout = ((real) => (done, ms, ...rest) => real(done, ms > 3000 ? 300 : ms, ...rest))(window.setTimeout)` });
+    await page.call("Page.reload");
+    await page.until(`document.readyState === "complete" && ${FOCUS} === "Play"`);
+    await page.key("Enter");
+    await page.until(`(${NOTICE}).startsWith("Just Player didn't open")`);
+    await sleep(1000);
+    assert.match(await page.run(NOTICE), /^Just Player didn't open/);
+    assert.equal(await page.run(FOCUS), "Play");
+  }));
+
   test("a page that says something is gone stays as it is", () => plain.on(TV, "/", async (page) => {
     await oftener(page);
     await page.open(`${await page.run("location.origin")}/film/none`);
@@ -202,14 +208,14 @@ describe("keeping up with the library", { concurrency: 3 }, () => {
 
   test("an open page of a video that became a film goes on to the film", () => plain.on(TV, "/video/v7", async (page, { order }) => {
     await order({ read: true });
-    await away(page, 60000);
+    await page.away(60000);
     await at(page, "/film/v7");
     assert.equal(await page.run(FOCUS), "Play");
   }, clock));
 
   test("the question before deleting is never touched", () => plain.on(TV, "/delete?item=0", async (page) => {
     const before = await page.run(`document.querySelector("[name=shown]").value`);
-    await away(page, 3600000);
+    await page.away(3600000);
     await page.pass(1500);
     assert.equal(await page.run(`document.querySelector("[name=shown]").value`), before);
     assert.equal(await page.run(FOCUS), "Keep");
@@ -262,12 +268,6 @@ describe("after deleting", { concurrency: 3 }, () => {
     });
   }
 
-  test("files that changed bring the question again, which says so once", () => keeping.on(TV, "/film/0", async (page, { order, seen }) => {
-    await page.keys("ArrowRight", "Enter");
-    await at(page, "/delete?item=0");
-    await order({ changed: true });
-    await confirm(page);
-    await page.until(`document.querySelector(".notice")?.textContent.startsWith("Nothing was deleted") && ${FOCUS} === "Keep"`);
   test("where the page it goes on to wasn't seen before, Back goes past the film and its question", () => plain.on(TV, "/", async (page) => {
     await page.key("Enter");
     await at(page, "/film/0");
@@ -279,6 +279,12 @@ describe("after deleting", { concurrency: 3 }, () => {
     await at(page, "/");
   }, { clock: true }));
 
+  test("files that changed bring the question again, which says so once", () => keeping.on(TV, "/film/0", async (page, { order, seen }) => {
+    await page.keys("ArrowRight", "Enter");
+    await at(page, "/delete?item=0");
+    await order({ changed: true });
+    await confirm(page);
+    await page.until(`document.querySelector(".notice")?.textContent.startsWith("Nothing was deleted") && ${FOCUS} === "Keep"`);
     assert.deepEqual((await seen()).deleted, []);
     await page.call("Page.reload");
     await page.until(`!document.querySelector(".notice") && ${FOCUS} === "Keep"`);

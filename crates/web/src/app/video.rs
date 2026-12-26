@@ -262,8 +262,8 @@ async fn about_player(cx: &Cx) -> Result<impl View> {
         }
     };
     let other = match (visitor.device, visitor.player) {
-        (Device::Android, Player::JustPlayer) => " Settings has VLC to choose instead.",
-        (Device::Android, Player::Vlc) => " Settings has Just Player to choose instead.",
+        (Device::Android, Player::JustPlayer) => " More has VLC to choose instead.",
+        (Device::Android, Player::Vlc) => " More has Just Player to choose instead.",
         _ => "",
     };
     // A page can't tell whether a downloaded file was opened.

@@ -5,11 +5,11 @@ mod delete;
 mod folders;
 mod letters;
 mod listing;
+mod more;
 mod parts;
 mod play;
 mod refresh;
 mod series;
-mod settings;
 mod video;
 mod words;
 
@@ -123,8 +123,8 @@ fn router(web: Web) -> Router {
         .page(video::other_page)
         .page(folders::roots_page)
         .page(folders::folder_page)
-        .page(settings::settings_page)
-        .route(settings::choose_route)
+        .page(more::more_page)
+        .route(more::choose_route)
         .page(delete::choice_page)
         .page(delete::question_page)
         .route(delete::delete_route)

@@ -3,11 +3,10 @@
 use media_browser_api::{Art, Picture, Tile, TileKind};
 use topcoat::Result;
 use topcoat::context::Cx;
-use topcoat::router::request::uri;
 use topcoat::view::{Child, View, class, component, view};
 
 use super::{assets, words};
-use crate::device::{Device, Visitor};
+use crate::device::Visitor;
 
 /// The browser skips parts that are out of sight. This many fill whole lines at every number of columns.
 const PART: usize = 120;
@@ -54,20 +53,18 @@ pub enum Entry {
     Home,
     Films,
     Series,
-    Folders,
     Search,
-    Settings,
+    More,
 }
 
 impl Entry {
-    fn all() -> [(Self, &'static str, &'static str, &'static str); 6] {
+    fn all() -> [(Self, &'static str, &'static str, &'static str); 5] {
         [
             (Self::Home, "/", "home", "Home"),
             (Self::Films, "/films", "film", "Films"),
             (Self::Series, "/series", "series", "Series"),
-            (Self::Folders, "/folders", "folder", "Folders"),
             (Self::Search, "/search", "search", "Search"),
-            (Self::Settings, "/settings", "settings", "Settings"),
+            (Self::More, "/more", "more", "More"),
         ]
     }
 }
@@ -75,25 +72,12 @@ impl Entry {
 /// `at` is the entry whose page this is.
 #[component]
 pub async fn menu(cx: &Cx, at: Entry) -> Result<impl View> {
-    // Only there is a player to choose.
-    let has_settings = Visitor::of(cx).device == Device::Android;
-    let entries = Entry::all().into_iter();
-    let entries = entries.filter(move |(entry, ..)| *entry != Entry::Settings || has_settings);
-    let here = uri(cx).path_and_query().map_or("/", |here| here.as_str());
     Ok(view! {
         <header class="bar">
             <nav class="menu" data-row="" id="menu">
-                for (entry, address, icon, name) in entries {
+                for (entry, address, icon, name) in Entry::all() {
                     <a href=(address) data-icon=(icon) aria-current=((entry == at).then_some("page"))>(name)</a>
                 }
-                <form method="post" action="/refresh" data-refresh="">
-                    <input type="hidden" name="page" value=(here)>
-                    <button id="refresh" data-icon="refresh">
-                        <span class="refresh-name">"Refresh"<span>" library"</span></span>
-                        <span class="refresh-now" data-says=""></span>
-                    </button>
-                    <p class="refresh-said" role="status" data-says=""></p>
-                </form>
             </nav>
         </header>
     })

@@ -8,7 +8,7 @@ use topcoat::router::error::redirect;
 use topcoat::router::{page as route_page, path_param};
 use topcoat::view::{View, component, view};
 
-use super::parts::{AWAY, Entry, Line, address as video_address, list, menu, message, page, up};
+use super::parts::{AWAY, Line, address as video_address, list, message, page, up};
 use super::{Web, words};
 use crate::client::Problem;
 
@@ -68,7 +68,7 @@ pub async fn roots_page(cx: &Cx) -> Result<impl View> {
     Ok(view! {
         page(
             title: "Folders",
-            menu(at: Entry::Folders)
+            up(address: "/more", name: "More", is_start: is_empty)
             if is_empty {
                 message(
                     title: "No videos yet",
