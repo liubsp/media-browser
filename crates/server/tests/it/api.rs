@@ -8,6 +8,7 @@ use axum::http::{Method, StatusCode};
 use media_browser_api::*;
 use media_browser_server::library::Options;
 use tokio::join;
+use tokio::time::timeout;
 
 use crate::probing::stand_in;
 use crate::shelf::{Shelf, at, quick};
@@ -330,8 +331,13 @@ async fn opening_a_page_asks_for_a_look_at_the_disks() {
         "/api/search?q=a",
     ] {
         let before = looked();
-        site.server.get(path, &[]).await;
-        soon(|| looked() > before).await;
+        let opened = timeout(Duration::from_secs(5), async {
+            // The disk rests a little after the last look.
+            while looked() == before {
+                site.server.get(path, &[]).await;
+            }
+        });
+        opened.await.expect(path);
         // The look is over, or the next page would join it.
         site.library.rescan().await;
     }

@@ -302,8 +302,47 @@ async fn a_visitor_asks_for_a_look_only_when_the_last_is_long_ago() {
     };
     let library = shelf.open_with(options).await;
     let before = looked();
-    library.look_soon();
+    let visited = || {
+        library.look_soon();
+        looked() > before
+    };
+    soon(visited).await;
+}
+
+/// However many pages are open, a slow disk is left alone most of the time. Whoever presses the button doesn't wait.
+#[tokio::test]
+async fn visitors_let_a_slow_disk_rest_and_the_button_does_not() {
+    const TAKES: Duration = Duration::from_millis(400);
+    let shelf = Shelf::new(&["Media"]);
+    let looks = Arc::new(AtomicUsize::new(0));
+    let looked = || looks.load(Ordering::Relaxed);
+    let counted = counting(&shelf, &looks);
+    let options = Options {
+        between_visits: Duration::ZERO,
+        gather: counted.gather,
+        on_disk: Box::new(move |path| {
+            (counted.on_disk)(path)?;
+            std::thread::sleep(TAKES);
+            Ok(())
+        }),
+        ..quick()
+    };
+    let library = shelf.open_with(options).await;
+    let (ended, before) = (Instant::now(), looked());
+    let visited = || {
+        library.look_soon();
+        looked() > before
+    };
+    soon(visited).await;
+    let rested = ended.elapsed();
+    assert!(rested > 3 * TAKES, "after {rested:?}");
+
+    library.look_now().await;
+    let (pressed, before) = (Instant::now(), looked());
+    drop(library.look_now());
     soon(|| looked() > before).await;
+    let waited = pressed.elapsed();
+    assert!(waited < 2 * TAKES, "after {waited:?}");
 }
 
 /// Neither do many of them make one look follow another.
@@ -330,8 +369,11 @@ async fn visitors_do_not_ask_for_a_look_while_one_runs() {
     let library = shelf.open_with(options).await;
     let before = looked();
     silence.begin();
-    library.look_soon();
-    soon(|| silence.waiting() > 0).await;
+    let visited = || {
+        library.look_soon();
+        silence.waiting() > 0
+    };
+    soon(visited).await;
     for _ in 0..10 {
         library.look_soon();
     }

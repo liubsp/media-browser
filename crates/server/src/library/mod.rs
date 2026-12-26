@@ -260,7 +260,7 @@ impl Library {
     }
 
     /// Asks for a scan because somebody opens the library. It returns at once, and does nothing for a root that is
-    /// being scanned or was less than a minute ago.
+    /// being scanned or was less than a minute ago, or longer where its disk is slow.
     pub fn look_soon(&self) {
         for scans in &self.0.scans {
             scans.ask_if_rested(self.0.options.between_visits);

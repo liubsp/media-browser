@@ -20,6 +20,9 @@ const BETWEEN_LOOKS: Duration = Duration::from_secs(3);
 /// A disk isn't scanned again unasked before it had this many times as long a rest.
 const REST: u32 = 10;
 
+/// The same for a scan because something changed, because a video isn't where it was, or because a page is open.
+const SHORT_REST: u32 = 4;
+
 /// The scans of one root, by number.
 pub struct Scans {
     /// The last one someone asked for.
@@ -82,12 +85,14 @@ impl Scans {
         next
     }
 
-    /// Asks for a scan unless one runs or began less than `rest` ago.
+    /// Asks for a scan unless one runs, began less than `rest` ago, or ended so lately that a slow disk had no rest yet.
     pub fn ask_if_rested(&self, rest: Duration) {
         let is_rested = {
             let begun = lock(&self.begun);
+            let done = *self.done.borrow();
+            let rest = rest.max(done.took + SHORT_REST * done.took);
             let is_long_ago = |at: Instant| at.elapsed() >= rest;
-            self.is_done(begun.number) && begun.at.is_none_or(is_long_ago)
+            done.number >= begun.number && begun.at.is_none_or(is_long_ago)
         };
         if is_rested {
             self.ask();
@@ -132,7 +137,7 @@ impl Scans {
             let pause = {
                 let mut look = lock(&self.look);
                 let took = self.done.borrow().took;
-                let next = look.asked.map(|asked| asked + BETWEEN_LOOKS.max(4 * took));
+                let next = look.asked.map(|asked| asked + BETWEEN_LOOKS.max(SHORT_REST * took));
                 let next = next.filter(|next| *next > Instant::now());
                 if !self.is_done(look.number) {
                     Err(look.number)
@@ -224,7 +229,7 @@ pub async fn keep_scanning(mut scanner: Scanner, interval: Duration) {
         };
         let mut next_scan = Instant::now() + pause;
         // A slow disk that changes all the time isn't scanned all the time.
-        let gather = scanner.options.gather.max(4 * took);
+        let gather = scanner.options.gather.max(SHORT_REST * took);
         while Instant::now() < next_scan {
             let next_look = open.next().unwrap_or(next_scan).min(scanner.next_look());
             tokio::select! {
