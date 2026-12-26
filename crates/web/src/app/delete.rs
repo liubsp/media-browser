@@ -230,13 +230,17 @@ pub async fn question_page(cx: &Cx) -> Result<impl View> {
     let why = cookies(cx)
         .get(AGAIN)
         .and_then(|why| match why.value() {
-            CHANGED => Some("Nothing was deleted: the files changed meanwhile, or the question was open for too long."),
-            UNSURE => Some("The server didn't say whether anything was deleted. This is what is there now."),
+            CHANGED => Some((CHANGED, "Nothing was deleted: the files changed meanwhile, or the question was open for too long.")),
+            UNSURE => Some((UNSURE, "The server didn't say whether anything was deleted. This is what is there now.")),
             _ => None,
         });
-    // While the server is away, the question is still to come.
-    if why.is_some() && !matches!(found, Err(Problem::Unreachable)) {
-        cookies(cx).remove(again(""));
+    if let Some((why, _)) = why {
+        // While the server is away, the question is still to come, however long that takes.
+        if matches!(&found, Err(problem) if problem.leaves_open()) {
+            cookies(cx).add(again(why));
+        } else {
+            cookies(cx).remove(again(""));
+        }
     }
     let (subject, removal) = found?;
     let Removal {
@@ -293,7 +297,7 @@ pub async fn question_page(cx: &Cx) -> Result<impl View> {
                         " Some other files stay."
                     }
                 </p>
-                if let Some(why) = why {
+                if let Some((_, why)) = why {
                     <p class="notice">(why)</p>
                 }
                 <form method="post" class="actions" data-row="" id="actions">
@@ -335,7 +339,7 @@ pub async fn delete_route(cx: &Cx, Form(Answered { shown }): Form<Answered>) -> 
             return Ok(see_other(asked));
         }
         // Nobody knows whether it was deleted. The question does, once the server answers.
-        Err(Problem::Unreachable) => {
+        Err(problem) if problem.leaves_open() => {
             cookies(cx).add(again(UNSURE));
             return Ok(see_other(asked));
         }

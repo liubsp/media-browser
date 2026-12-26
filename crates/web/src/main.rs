@@ -38,7 +38,10 @@ async fn run() -> anyhow::Result<()> {
     let tried = client.clone();
     tokio::spawn(async move {
         if let Err(why) = tried.try_out().await {
-            tracing::warn!("the server doesn't answer at {}: {why}", tried.address());
+            tracing::warn!(
+                "the server doesn't answer as it should at {}: {why}",
+                tried.address()
+            );
             // It may have been started at the same time.
             while tried.try_out().await.is_err() {
                 sleep(TRY_AGAIN).await;

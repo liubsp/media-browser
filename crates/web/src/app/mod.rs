@@ -261,6 +261,17 @@ impl Wrong {
                 "The library can't be reached",
                 "The server with the videos doesn't answer. This page goes on by itself once it does.",
             ),
+            // `open.js` asks on where the status says that the server is away, and shows these pages at any other.
+            Self::Problem(Problem::OtherVersion) => (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "The server and these pages are of different versions",
+                "Update both programs, media-browser-server and media-browser-web, to the same version.",
+            ),
+            Self::Problem(Problem::Unclear) => (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "The server's answer can't be understood",
+                "Something is wrong with the server or with these pages. The logs of both programs say more.",
+            ),
             Self::Nowhere => (
                 StatusCode::NOT_FOUND,
                 "There is no such page",

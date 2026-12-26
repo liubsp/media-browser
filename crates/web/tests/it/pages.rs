@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use media_browser_api::Item;
+use media_browser_api::{API_VERSION, Item};
 use reqwest::header::{
     ACCEPT, CACHE_CONTROL, CONTENT_SECURITY_POLICY, CONTENT_TYPE, ETAG, HeaderMap, IF_NONE_MATCH,
     ORIGIN,
@@ -8,7 +8,7 @@ use reqwest::header::{
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
-use crate::site::{IPHONE, MAC, PHONE, Site, TV};
+use crate::site::{Browser, IPHONE, MAC, PHONE, Page, Site, TV};
 use crate::stand_in::StandIn;
 use crate::stand_in::library::{Library, UNREAD, series};
 
@@ -266,39 +266,103 @@ async fn what_is_not_there_has_a_page_that_says_so() {
     }
 }
 
+/// Every page and picture that needs the server.
+const ASKING: [&str; 14] = [
+    "/",
+    "/films",
+    "/film/0",
+    "/film/none",
+    "/series",
+    "/series/s1",
+    "/episode/e25",
+    "/folders",
+    "/search?q=a",
+    "/play/0",
+    "/play/0.xspf",
+    "/art/0/wide",
+    "/series/s1/delete",
+    "/delete?item=0",
+];
+
+/// As the script on the page More does.
+async fn refresh(site: &Site, browser: &Browser) -> Page {
+    let headers = HeaderMap::from_iter([
+        (ORIGIN, site.address.parse().unwrap()),
+        (ACCEPT, "application/json".parse().unwrap()),
+    ]);
+    browser
+        .send(Method::POST, "/refresh", headers, String::new())
+        .await
+}
+
+/// A proxy says by any status that it has no server behind it, and may lead to another web program in its place.
 #[tokio::test]
-async fn while_the_server_is_away_every_page_says_so() {
+async fn while_the_server_is_away_every_page_says_so_whatever_a_proxy_answers() {
     let site = Site::new().await;
     let tv = site.browser(TV);
-    site.server
-        .order(serde_json::from_value(json!({ "away": true })).unwrap());
-    for path in [
-        "/",
-        "/films",
-        "/film/0",
-        "/series/s1",
-        "/folders",
-        "/search?q=a",
-        "/delete?item=0",
-    ] {
-        let page = tv.open(path).await;
+    let order = |order: Value| site.server.order(serde_json::from_value(order).unwrap());
+    for status in [404, 403, 409, 502, 200] {
+        order(json!({ "away": true, "proxy": status }));
+        for path in ASKING {
+            let page = tv.open(path).await;
+            assert_eq!(
+                (page.status, page.header("x-media-browser")),
+                (StatusCode::SERVICE_UNAVAILABLE, "1"),
+                "{path} for {status}"
+            );
+            assert!(
+                page.main().contains("data-retry") && page.main().contains("can't be reached"),
+                "{path} for {status}"
+            );
+        }
         assert_eq!(
-            (page.status, page.header("x-media-browser")),
-            (StatusCode::SERVICE_UNAVAILABLE, "1")
+            refresh(&site, &tv).await.status,
+            StatusCode::SERVICE_UNAVAILABLE
         );
-        assert!(
-            page.main().contains("data-retry") && page.main().contains("can't be reached"),
-            "{path}"
+        assert_eq!(
+            tv.open("/more").await.status,
+            StatusCode::OK,
+            "it needs no server"
         );
+        order(json!({ "away": false }));
+        assert_eq!(tv.open("/").await.status, StatusCode::OK);
     }
-    assert_eq!(
-        tv.open("/more").await.status,
-        StatusCode::OK,
-        "it needs no server"
-    );
-    site.server
-        .order(serde_json::from_value(json!({ "away": false })).unwrap());
-    assert_eq!(tv.open("/").await.status, StatusCode::OK);
+}
+
+/// Only the owner can end that, so no page promises to go on by itself.
+#[tokio::test]
+async fn a_server_that_does_not_fit_is_told_from_one_that_is_away() {
+    let site = Site::new().await;
+    let tv = site.browser(TV);
+    let order = |order: Value| site.server.order(serde_json::from_value(order).unwrap());
+    for (wrong, right, words) in [
+        (
+            json!({ "version": "another" }),
+            json!({ "version": API_VERSION }),
+            "Update both",
+        ),
+        (
+            json!({ "garbled": true }),
+            json!({ "garbled": false }),
+            "can't be understood",
+        ),
+    ] {
+        order(wrong);
+        for path in ASKING.into_iter().filter(|path| !path.starts_with("/art/")) {
+            let page = tv.open(path).await;
+            assert_eq!(page.status, StatusCode::INTERNAL_SERVER_ERROR, "{path}");
+            let main = page.main();
+            assert!(main.contains(words), "{path}: {main}");
+            assert!(
+                !main.contains("data-retry") && !main.contains("by itself"),
+                "{path}: {main}"
+            );
+        }
+        let refreshed = refresh(&site, &tv).await;
+        assert!(refreshed.main().contains(words));
+        order(right);
+        assert_eq!(tv.open("/").await.status, StatusCode::OK);
+    }
 }
 
 #[tokio::test]
@@ -392,17 +456,9 @@ async fn the_menu_is_the_same_everywhere() {
 async fn refreshing_tells_the_script_what_came_and_leads_a_plain_form_back() {
     let site = Site::new().await;
     let tv = site.browser(TV);
-    let asks = || {
-        HeaderMap::from_iter([
-            (ORIGIN, site.address.parse().unwrap()),
-            (ACCEPT, "application/json".parse().unwrap()),
-        ])
-    };
     let order = |order: Value| site.server.order(serde_json::from_value(order).unwrap());
     order(json!({ "look": 0, "finds": "all" }));
-    let answer = tv
-        .send(Method::POST, "/refresh", asks(), String::new())
-        .await;
+    let answer = refresh(&site, &tv).await;
     assert_eq!(answer.status, StatusCode::OK);
     let answer: Value = serde_json::from_str(&answer.body).unwrap();
     assert_eq!(
@@ -412,10 +468,8 @@ async fn refreshing_tells_the_script_what_came_and_leads_a_plain_form_back() {
     assert_eq!(tv.post("/refresh", "").await.leads_to(), "/more");
 
     order(json!({ "finds": "broken" }));
-    let answer = tv
-        .send(Method::POST, "/refresh", asks(), String::new())
-        .await;
-    assert_eq!(answer.status, StatusCode::SERVICE_UNAVAILABLE);
+    let answer = refresh(&site, &tv).await;
+    assert_eq!(answer.status, StatusCode::INTERNAL_SERVER_ERROR);
     assert_eq!(tv.post("/refresh", "").await.leads_to(), "/more");
 }
 

@@ -5,7 +5,8 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use media_browser_api::{
-    About, Folder, Found, Home, Item, Refreshed, Removal, Removed, Series, Tile,
+    API_HEADER, API_VERSION, About, Folder, Found, Home, Item, Refreshed, Removal, Removed, Series,
+    Tile,
 };
 use reqwest::header::CACHE_CONTROL;
 use reqwest::{Method, RequestBuilder, Response, StatusCode};
@@ -36,7 +37,19 @@ pub enum Problem {
     Refused,
     /// The files aren't those of the question any more, or the question is too old.
     Changed,
+    /// Nobody answers, or something else in the server's place.
     Unreachable,
+    /// The server is of another version than these pages.
+    OtherVersion,
+    /// The server's answer makes no sense here.
+    Unclear,
+}
+
+impl Problem {
+    /// Whether the server may have done what it was asked all the same.
+    pub fn leaves_open(self) -> bool {
+        matches!(self, Self::Unreachable | Self::OtherVersion | Self::Unclear)
+    }
 }
 
 impl fmt::Display for Problem {
@@ -46,6 +59,8 @@ impl fmt::Display for Problem {
             Self::Refused => "the server refuses",
             Self::Changed => "the files changed",
             Self::Unreachable => "the server can't be reached",
+            Self::OtherVersion => "the server is of another version",
+            Self::Unclear => "the server's answer can't be understood",
         })
     }
 }
@@ -97,11 +112,15 @@ impl Client {
         &self.base
     }
 
-    /// Whether the server answers, and if not, why.
+    /// Whether the server answers as these pages need it, and if not, why.
     pub async fn try_out(&self) -> Result<(), String> {
         let asked = self.request(Method::GET, "about").send().await;
-        let answer = asked.and_then(Response::error_for_status);
-        answer.map(drop).map_err(|error| told(&error))
+        let answer = asked.map_err(|error| told(&error))?;
+        let answer = from_server(answer).map_err(|(_, why)| why)?;
+        answer
+            .error_for_status()
+            .map(drop)
+            .map_err(|error| told(&error))
     }
 
     pub async fn home(&self) -> Answer<Home> {
@@ -194,15 +213,18 @@ async fn json<T: DeserializeOwned>(request: RequestBuilder) -> Answer<T> {
     let address = answer.url().clone();
     let bytes = answer.bytes().await.map_err(|error| lost(&error))?;
     serde_json::from_slice(&bytes).map_err(|error| {
-        tracing::warn!(
-            "the answer of {address} can't be read, is the server of this version? {error}"
-        );
-        Problem::Unreachable
+        tracing::warn!("the answer of {address} can't be understood: {error}");
+        Problem::Unclear
     })
 }
 
 async fn send(request: RequestBuilder) -> Answer<Response> {
     let answer = request.send().await.map_err(|error| lost(&error))?;
+    // Before the status: a proxy whose server is away says that by any.
+    let answer = from_server(answer).map_err(|(problem, why)| {
+        tracing::warn!("{why}");
+        problem
+    })?;
     match answer.status() {
         status if status.is_success() => Ok(answer),
         StatusCode::NOT_FOUND => Err(Problem::Missing),
@@ -210,7 +232,28 @@ async fn send(request: RequestBuilder) -> Answer<Response> {
         StatusCode::CONFLICT => Err(Problem::Changed),
         status => {
             tracing::warn!("{} answers {status}", answer.url());
-            Err(Problem::Unreachable)
+            Err(Problem::Unclear)
+        }
+    }
+}
+
+/// The answer, if it is one of a server that these pages understand, else what is wrong with it, in words too.
+fn from_server(answer: Response) -> Result<Response, (Problem, String)> {
+    match answer.headers().get(API_HEADER) {
+        Some(version) if version == API_VERSION => Ok(answer),
+        Some(version) => {
+            let why = format!(
+                "the server speaks version {version:?} of the interface and these pages speak \"{API_VERSION}\": update \
+                 both, media-browser-server and media-browser-web"
+            );
+            Err((Problem::OtherVersion, why))
+        }
+        None => {
+            let (address, status) = (answer.url(), answer.status());
+            let why = format!(
+                "something else answers {status} at {address} in the server's place, such as a proxy that doesn't reach it"
+            );
+            Err((Problem::Unreachable, why))
         }
     }
 }

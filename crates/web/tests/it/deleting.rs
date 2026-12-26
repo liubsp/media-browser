@@ -1,7 +1,8 @@
 use std::time::Duration;
 
+use media_browser_api::API_VERSION;
 use reqwest::StatusCode;
-use reqwest::header::CACHE_CONTROL;
+use reqwest::header::{CACHE_CONTROL, SET_COOKIE};
 use serde_json::json;
 use tokio::time::timeout;
 
@@ -206,19 +207,71 @@ async fn what_the_disk_refused_is_named() {
     );
 }
 
+const UNSURE: &str = "didn't say whether anything was deleted";
+
+/// Whatever a proxy says in the server's place, nobody knows what came of the deletion until the server is back.
 #[tokio::test]
 async fn while_the_server_is_away_the_answer_leads_back_to_the_question() {
     let site = Site::new().await;
     let tv = site.browser(TV);
     let question = "/delete?item=e25";
-    let token = tv.open(question).await.all("value")[0].clone();
-    order(&site.server, json!({ "away": true }));
-    let answer = tv.post(question, &format!("shown={token}")).await;
-    assert_eq!(answer.leads_to(), question);
-    assert_eq!(
-        tv.open(question).await.status,
-        StatusCode::SERVICE_UNAVAILABLE
-    );
+    for status in [404, 403, 409, 502, 200] {
+        let token = tv.open(question).await.all("value")[0].clone();
+        order(&site.server, json!({ "away": true, "proxy": status }));
+        let answer = tv.post(question, &format!("shown={token}")).await;
+        assert_eq!(answer.leads_to(), question, "{status}");
+        for _ in 0..2 {
+            let page = tv.open(question).await;
+            assert_eq!(page.status, StatusCode::SERVICE_UNAVAILABLE, "{status}");
+            assert!(page.main().contains("data-retry"), "{status}");
+            // However long that lasts, the browser still knows it afterwards.
+            assert!(page.header(SET_COOKIE).contains("unsure"), "{status}");
+        }
+        order(&site.server, json!({ "away": false }));
+        assert!(tv.open(question).await.main().contains(UNSURE), "{status}");
+        assert!(!tv.open(question).await.main().contains(UNSURE), "{status}");
+    }
+}
+
+#[tokio::test]
+async fn a_deletion_whose_answer_was_lost_is_seen_once_the_server_is_back() {
+    for status in [404, 403, 409, 502, 200] {
+        let site = Site::new().await;
+        let tv = site.browser(TV);
+        let question = "/delete?item=0";
+        let token = tv.open(question).await.all("value")[0].clone();
+        order(
+            &site.server,
+            json!({ "lost_deletion": true, "proxy": status }),
+        );
+        let answer = tv.post(question, &format!("shown={token}")).await;
+        assert_eq!(answer.leads_to(), question, "{status}");
+        assert_eq!(site.server.seen().deleted.len(), 1);
+        let page = tv.open(question).await;
+        assert_eq!(page.status, StatusCode::NOT_FOUND, "{status}");
+        assert!(page.main().contains("It isn't there any more"), "{status}");
+    }
+}
+
+/// Such a server may have done it all the same.
+#[tokio::test]
+async fn a_deletion_by_a_server_that_does_not_fit_leaves_it_open_too() {
+    let site = Site::new().await;
+    let tv = site.browser(TV);
+    let question = "/delete?item=0";
+    let right = json!({ "version": API_VERSION, "garbled": false });
+    for (wrong, words) in [
+        (json!({ "version": "another" }), "Update both"),
+        (json!({ "garbled": true }), "can't be understood"),
+    ] {
+        let token = tv.open(question).await.all("value")[0].clone();
+        order(&site.server, wrong);
+        let answer = tv.post(question, &format!("shown={token}")).await;
+        assert_eq!(answer.leads_to(), question);
+        assert!(tv.open(question).await.main().contains(words));
+        order(&site.server, right.clone());
+        assert!(tv.open(question).await.main().contains(UNSURE));
+    }
 }
 
 #[tokio::test]
@@ -230,11 +283,10 @@ async fn a_deletion_that_failed_brings_the_question_back_and_says_so() {
         delete(&tv, "/delete?item=0").await.leads_to(),
         "/delete?item=0"
     );
-    let unsure = "didn't say whether anything was deleted";
     let again = tv.open("/delete?item=0").await;
-    assert!(again.main().contains(unsure), "{}", again.main());
+    assert!(again.main().contains(UNSURE), "{}", again.main());
     assert!(!again.main().contains("Nothing was deleted"));
-    assert!(!tv.open("/delete?item=0").await.main().contains(unsure));
+    assert!(!tv.open("/delete?item=0").await.main().contains(UNSURE));
 
     // If it is gone after all, the next question knows nothing of it.
     delete(&tv, "/delete?item=0").await;
@@ -243,7 +295,7 @@ async fn a_deletion_that_failed_brings_the_question_back_and_says_so() {
         tv.open("/delete?item=0").await.status,
         StatusCode::NOT_FOUND
     );
-    assert!(!tv.open("/delete?item=1").await.main().contains(unsure));
+    assert!(!tv.open("/delete?item=1").await.main().contains(UNSURE));
 }
 
 #[tokio::test]

@@ -8,12 +8,14 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use axum::extract::{Path, Query, State};
 use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE, ETAG, IF_NONE_MATCH};
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::{HeaderMap, HeaderValue, StatusCode};
+use axum::middleware::map_response;
 use axum::response::{IntoResponse, Response};
-use axum::routing::{delete, get, post};
+use axum::routing::{any, delete, get, post};
 use axum::{Json, Router};
 use media_browser_api::{
-    About, Found, Home, Item, MOST_TILES, Refreshed, Series, Source, Tile, WIDTHS,
+    API_HEADER, API_VERSION, About, Found, Home, Item, MOST_TILES, Refreshed, Series, Source, Tile,
+    WIDTHS,
 };
 use serde::Deserialize;
 use tokio::sync::watch;
@@ -62,8 +64,18 @@ impl Api {
             .route("/api/about", get(about))
             .route("/api/removals", get(removals::question))
             .route("/api/removals/{token}", delete(removals::answer))
+            // Unknown addresses are answered here too, and not by the whole server, whose answers aren't marked.
+            .route("/api/", any(StatusCode::NOT_FOUND))
+            .route("/api/{*unknown}", any(StatusCode::NOT_FOUND))
+            .route_layer(map_response(marked))
             .with_state(self)
     }
+}
+
+async fn marked(mut answer: Response) -> Response {
+    let version = HeaderValue::from_static(API_VERSION);
+    answer.headers_mut().insert(API_HEADER, version);
+    answer
 }
 
 async fn home(State(api): State<Api>) -> Json<Home> {

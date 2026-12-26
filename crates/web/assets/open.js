@@ -145,7 +145,7 @@
     let link = null;
     try {
       const answer = await fetch(play.href, { headers: { accept: "application/json" }, cache: "no-store" });
-      if (answer.status === 404) return window.goOn(answer);
+      if ([404, 500].includes(answer.status)) return window.goOn(answer); // it is gone, or the server is of another version
       if (answer.ok) ({ link } = await answer.json());
     } catch (_) { /* no answer */ }
     if (signal.aborted || isLeaving()) return;

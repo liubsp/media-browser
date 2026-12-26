@@ -7,6 +7,7 @@ use mdns_sd::{IfKind, ServiceDaemon, ServiceEvent};
 use media_browser_web::announce::Announced;
 use media_browser_web::settings::{Announce, Settings};
 use reqwest::StatusCode;
+use serde_json::json;
 use tempfile::TempDir;
 use tokio::io::{AsyncBufReadExt, BufReader, Lines};
 use tokio::process::{Child, ChildStderr, Command};
@@ -86,11 +87,26 @@ async fn it_says_whether_it_reaches_the_server() {
     let address = program.address().await;
     let line = program.says("the server ").await;
     assert!(
-        line.contains("doesn't answer at http://127.0.0.1:1"),
+        line.contains("doesn't answer as it should at http://127.0.0.1:1"),
         "{line}"
     );
     let page = reqwest::get(format!("http://{address}/")).await.unwrap();
     assert_eq!(page.status(), StatusCode::SERVICE_UNAVAILABLE);
+
+    for (order, words) in [
+        (json!({ "away": true, "proxy": 200 }), "something else"),
+        (json!({ "version": "another" }), "update both"),
+    ] {
+        let server = StandIn::new(Library::new(3));
+        server.order(serde_json::from_value(order).unwrap());
+        let mut program = Program::start(&settings(
+            &format!("http://{}", server.start().await),
+            "None",
+        ));
+        let line = program.says("the server ").await;
+        assert!(!line.contains("the server answers"), "{line}");
+        assert!(line.contains(words), "{line}");
+    }
 }
 
 #[tokio::test]

@@ -28,7 +28,7 @@ describe("refreshing", { concurrency: 3 }, () => {
   test("it has the focus, says how it goes and then what came of it, and that stays", async () => {
     for (const [finds, words] of [["new", "2 new videos"], ["nothing", "Nothing new"], ["gone", "1 video gone"],
       ["attic", `The disk "Attic" didn't answer`], ["disks", "2 disks didn't answer"],
-      ["all", `2 new videos, 1 video gone, the disk "Attic" didn't answer`], ["broken", "The server didn't answer"]]) {
+      ["all", `2 new videos, 1 video gone, the disk "Attic" didn't answer`], ["broken", "The server's answer can't be understood"]]) {
       await on(TV, "/more", finds, async (page) => {
         assert.deepEqual(await page.run(`[document.activeElement === ${BUTTON}, ${NOTE}, ${STATUS}]`), [true, IDLE, ""]);
         await page.run(`window.said = []; new MutationObserver(() => said.push(${NOTE})).observe(${BUTTON}, { childList: true, subtree: true })`);
@@ -37,6 +37,16 @@ describe("refreshing", { concurrency: 3 }, () => {
         assert.deepEqual(await page.run("said"), ["Refreshing…", words]);
         assert.equal(await page.run(`document.activeElement === ${BUTTON}`), true);
       });
+    }
+  });
+
+  test("it says so when a proxy answers for the server, or when that is of another version", async () => {
+    for (const [order, words] of [[{ away: true, proxy: 404 }, "The server didn't answer"],
+      [{ version: "another" }, "The server and these pages are of different versions"]]) {
+      await on(TV, "/more", "new", async (page) => {
+        await press(page);
+        await page.until(`${STATUS} === ${JSON.stringify(words)}`);
+      }, { order });
     }
   });
 

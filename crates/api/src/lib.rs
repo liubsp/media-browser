@@ -21,6 +21,15 @@
 
 use serde::{Deserialize, Serialize};
 
+/// Every answer under `/api/` has this header, errors and unknown addresses included. One without it isn't the server's: a
+/// proxy or another program answers in its place, whatever the status says.
+pub const API_HEADER: &str = "x-media-browser-api";
+
+/// What that header says. The server and the web programs are updated one by one, and only those of the same version
+/// understand each other: raise it with every change to what stands in this file, be it an address, a status, a field or
+/// what one of them means. A field that is only added counts too, since an older server doesn't send it.
+pub const API_VERSION: &str = "1";
+
 /// More ids are left out of `/api/tiles`.
 pub const MOST_TILES: usize = 40;
 

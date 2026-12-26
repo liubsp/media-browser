@@ -48,6 +48,9 @@
     try {
       const answer = await fetch(form.action, { method: "POST", headers: { accept: "application/json" }, signal });
       if (answer.ok) words = outcome(await answer.json());
+      else if (answer.status === 500) { // it did, but the pages don't understand it, and this answer is a page that says why
+        words = new DOMParser().parseFromString(await answer.text(), "text/html").querySelector("h1")?.textContent ?? words;
+      }
     } catch (_) { /* the server is gone, or the page is being left */ }
     if (signal.aborted) return;
     refreshing = null;

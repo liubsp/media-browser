@@ -11,13 +11,15 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use axum::extract::{Path, Query, RawQuery, Request, State};
-use axum::http::StatusCode;
 use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE};
+use axum::http::{Method, StatusCode};
 use axum::middleware::{Next, from_fn_with_state};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
-use media_browser_api::{About, File, Item, Refreshed, Removal, Removed, Source};
+use media_browser_api::{
+    API_HEADER, API_VERSION, About, File, Item, Refreshed, Removal, Removed, Source,
+};
 use serde::{Deserialize, Serialize};
 use tokio::net::TcpListener;
 use tokio::sync::watch;
@@ -60,8 +62,16 @@ pub struct Order {
     answer: Option<u64>,
     /// The disk refuses to delete some files.
     refuses: Option<bool>,
-    /// As if the server were off.
+    /// As if the server were off: the proxy before it answers in its place.
     away: Option<bool>,
+    /// The status of the proxy's answers. With 200 it shows a page of its own.
+    proxy: Option<u16>,
+    /// Deletes what it is asked to, but the proxy answers, as when the server ends right after.
+    lost_deletion: Option<bool>,
+    /// As if the server were of this version of the interface.
+    version: Option<String>,
+    /// Answers something else than what was asked for.
+    garbled: Option<bool>,
     /// Takes every request and answers none, until this is over.
     hangs: Option<bool>,
     /// Fails at every deletion.
@@ -119,6 +129,10 @@ struct Inner {
     answer: Duration,
     refuses: bool,
     away: bool,
+    proxy: StatusCode,
+    lost_deletion: bool,
+    version: String,
+    garbled: bool,
     hangs: bool,
     breaks: bool,
     folderless: bool,
@@ -151,6 +165,10 @@ impl StandIn {
             answer: Duration::ZERO,
             refuses: false,
             away: false,
+            proxy: StatusCode::BAD_GATEWAY,
+            lost_deletion: false,
+            version: API_VERSION.to_owned(),
+            garbled: false,
             hangs: false,
             breaks: false,
             folderless: false,
@@ -194,6 +212,13 @@ impl StandIn {
         inner.deaf = order.deaf.unwrap_or(inner.deaf);
         inner.refuses = order.refuses.unwrap_or(inner.refuses);
         inner.away = order.away.unwrap_or(inner.away);
+        let proxy = order
+            .proxy
+            .map(|status| StatusCode::from_u16(status).unwrap());
+        inner.proxy = proxy.unwrap_or(inner.proxy);
+        inner.lost_deletion = order.lost_deletion.unwrap_or(inner.lost_deletion);
+        inner.version = order.version.unwrap_or(inner.version.clone());
+        inner.garbled = order.garbled.unwrap_or(inner.garbled);
         inner.hangs = order.hangs.unwrap_or(inner.hangs);
         inner.breaks = order.breaks.unwrap_or(inner.breaks);
         inner.folderless |= order.folderless;
@@ -295,13 +320,29 @@ impl StandIn {
     }
 
     async fn unless_away(State(this): State<Self>, request: Request, next: Next) -> Response {
+        // Another web program may be behind the proxy, which marks its answers with a header of its own.
+        let proxy = || {
+            let status = this.lock().proxy;
+            (status, [("x-media-browser", "1")], "Not the server\n").into_response()
+        };
         if this.lock().away {
-            return StatusCode::BAD_GATEWAY.into_response();
+            return proxy();
         }
         while this.lock().hangs {
             sleep(Duration::from_millis(20)).await;
         }
-        next.run(request).await
+        let is_deletion = request.method() == Method::DELETE;
+        let mut answer = next.run(request).await;
+        if is_deletion && this.lock().lost_deletion {
+            return proxy();
+        }
+        let inner = this.lock();
+        if inner.garbled {
+            answer = Json("something else").into_response();
+        }
+        let version = inner.version.parse().unwrap();
+        answer.headers_mut().insert(API_HEADER, version);
+        answer
     }
 
     async fn tell(State(this): State<Self>) -> Json<Seen> {

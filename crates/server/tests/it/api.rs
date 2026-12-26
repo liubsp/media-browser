@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use axum::http::StatusCode;
+use axum::http::{Method, StatusCode};
 use media_browser_api::*;
 use media_browser_server::library::Options;
 use tokio::join;
@@ -12,6 +12,7 @@ use tokio::join;
 use crate::probing::stand_in;
 use crate::shelf::{Shelf, at, quick};
 use crate::site::{Site, no_pictures, titles};
+use crate::support::{collect, send};
 use crate::waiting::{Freed, Silence, counting, soon};
 
 const FILM: &str = "Media/Films/Alien (1979).mkv";
@@ -272,6 +273,43 @@ async fn a_refresh_ends_while_a_share_hangs_and_all_who_ask_share_it() {
     assert_eq!(refreshed.gone, 0);
     assert_eq!([&second.body, &third.body], [&first.body; 2]);
     assert!(at(&site.library, "More/Brazil.1985.mkv").is_some());
+}
+
+/// By it the web program tells the server's answers from those of a proxy or of another program.
+#[tokio::test]
+async fn every_answer_names_the_version_of_the_interface() {
+    let shelf = shelf();
+    let site = Site::plain(&shelf).await;
+    let film = site.file(FILM).await.unwrap().id;
+    let question = format!("/api/removals?item={film}");
+    for (method, path, status) in [
+        (Method::GET, "/api/home", 200),
+        (Method::GET, "/api/items/none", 404),
+        (Method::GET, "/api/series/", 404),
+        (Method::GET, "/api/art/none/wide", 404),
+        (Method::GET, "/api/removals?series=1&season=x", 400),
+        (Method::GET, "/api/no/such/address", 404),
+        (Method::GET, "/api/", 404),
+        (Method::GET, "/api/home/%ff", 404),
+        (Method::GET, "/api/items/%ff", 400),
+        (Method::POST, "/api/home", 405),
+        (Method::POST, "/api/refresh", 200),
+        (Method::DELETE, &question.replace('?', "/none?"), 409),
+        (Method::DELETE, "/api/no/such/address", 404),
+        (Method::GET, &question, 200),
+    ] {
+        let mut connection = site.server.connect().await;
+        let reply = collect(send(&mut connection, method.clone(), path, &[]).await).await;
+        assert_eq!(
+            (reply.status.as_u16(), reply.header(API_HEADER)),
+            (status, API_VERSION),
+            "{method} {path}"
+        );
+    }
+    // Nothing else is part of it.
+    for path in ["/health", "/media/none/none.mkv", "/"] {
+        assert_eq!(site.server.get(path, &[]).await.header(API_HEADER), "");
+    }
 }
 
 #[tokio::test]

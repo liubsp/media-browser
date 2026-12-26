@@ -97,14 +97,24 @@ describe("playing", { concurrency: 3 }, () => {
     await page.until(`document.querySelector("h1").textContent === "It isn't there any more"`);
   }));
 
-  test("when the server is away, Play says so and nothing opens", () => plain.on(TV, "/film/3", async (page, { order }) => {
-    await order({ away: true });
+  test("when the server is away, Play says so and nothing opens, whatever a proxy answers", async () => {
+    for (const proxy of [502, 404]) {
+      await plain.on(TV, "/film/3", async (page, { order }) => {
+        await order({ away: true, proxy });
+        await page.key("Enter");
+        await page.until(`(${NOTICE}).includes("can't be reached now")`);
+        assert.deepEqual(page.opened, []);
+        await order({ away: false });
+        await page.key("Enter");
+        await opens(page, "intent://");
+      });
+    }
+  });
+
+  test("when the server is of another version, Play leads to the page that says so", () => plain.on(TV, "/film/3", async (page, { order }) => {
+    await order({ version: "another" });
     await page.key("Enter");
-    await page.until(`(${NOTICE}).includes("can't be reached now")`);
-    assert.deepEqual(page.opened, []);
-    await order({ away: false });
-    await page.key("Enter");
-    await opens(page, "intent://");
+    await page.until(`document.body.innerText.includes("Update both")`);
   }));
 });
 
@@ -266,16 +276,30 @@ describe("keeping up with the library", { concurrency: 3 }, () => {
     assert.equal(await page.run(FOCUS), "Keep");
   }, clock));
 
-  test("a page that can't reach the server comes back by itself, at the place it had", () => plain.on(TV, "/films", async (page, { order }) => {
-    await page.keys("ArrowDown", "ArrowRight");
-    const { link } = await page.look();
-    await order({ away: true });
-    await page.call("Page.reload");
-    await page.until(`document.querySelector("h1").textContent === "The library can't be reached"`);
-    await order({ away: false });
-    await page.until(`document.querySelectorAll(".tile").length > 100`);
-    assert.equal((await page.look()).link, link);
-  }));
+  test("a page that can't reach the server comes back by itself, at the place it had", async () => {
+    for (const proxy of [502, 404, 403]) {
+      await plain.on(TV, "/films", async (page, { order }) => {
+        await page.keys("ArrowDown", "ArrowRight");
+        const { link } = await page.look();
+        await order({ away: true, proxy });
+        await page.call("Page.reload");
+        await page.until(`document.querySelector("h1").textContent === "The library can't be reached"`);
+        await order({ away: false });
+        await page.until(`document.querySelectorAll(".tile").length > 100`, 8000);
+        assert.equal((await page.look()).link, link);
+      });
+    }
+  });
+
+  test("an open page stays while a proxy answers for the server", () => plain.on(TV, "/film/3", async (page, { order }) => {
+    await order({ away: true, proxy: 404 });
+    await page.run("window.first = true");
+    const asked = page.run(`new Promise((done) => { const real = fetch; window.fetch = async (...asked) => {
+      const answer = await real(...asked); setTimeout(done, 300, answer.status); return answer; }; })`);
+    await page.away(3600000);
+    assert.equal(await asked, 503);
+    assert.equal(await page.run("window.first"), true);
+  }, { clock: true }));
 });
 
 describe("after deleting", { concurrency: 3 }, () => {
