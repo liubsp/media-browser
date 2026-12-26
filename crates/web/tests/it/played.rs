@@ -10,7 +10,8 @@ async fn what_was_played_last_comes_first_on_this_device_alone() {
     let site = Site::new().await;
     let (tv, phone) = (site.browser(TV), site.browser(PHONE));
     assert!(!tv.open("/").await.body.contains("Recently played"));
-    for id in ["3", "e25", "4", "3"] {
+    // Of a series only the episode played last stands there.
+    for id in ["3", "e24", "e25", "4", "3"] {
         tv.play(id).await;
     }
     phone.play("9").await;
@@ -46,7 +47,7 @@ async fn what_was_played_last_comes_first_on_this_device_alone() {
     site.server.library(|library| library.take("4"));
     assert_eq!(
         tv.open("/").await.links_in("played"),
-        ["/episode/e31", "/film/3", "/episode/e25"]
+        ["/episode/e31", "/film/3"]
     );
 }
 

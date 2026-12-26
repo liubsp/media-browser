@@ -1,5 +1,7 @@
 //! Home, all films, all series, and what a search finds.
 
+use std::collections::HashSet;
+
 use media_browser_api::{MOST_TILES, Tile};
 use tokio::try_join;
 use topcoat::Result;
@@ -24,6 +26,13 @@ pub async fn home_page(cx: &Cx) -> Result<impl View> {
         web.client.tiles(&played),
         web.client.about()
     )?;
+    // Of a series only the episode opened last: those of one evening would fill the row.
+    let mut known = HashSet::new();
+    let is_first = |tile: &Tile| match &tile.episode {
+        Some(place) => known.insert(place.series_id.clone()),
+        None => true,
+    };
+    let played = played.into_iter().filter(is_first).collect();
     let more = |tiles: &Vec<Tile>, all| (tiles.len() == MOST_TILES).then_some(all);
     let all_films = more(&home.films, ("/films", "All films"));
     let all_series = more(&home.series, ("/series", "All series"));

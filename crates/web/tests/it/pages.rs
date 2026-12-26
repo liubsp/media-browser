@@ -194,9 +194,8 @@ async fn a_page_the_browser_has_is_not_sent_again_until_it_changes() {
 #[tokio::test]
 async fn an_episode_without_a_title_goes_by_its_numbers() {
     let site = Site::new().await;
-    site.server
-        .library(|library| library.added.insert(0, "e26".to_owned()));
     let tv = site.browser(TV);
+    tv.play("e26").await;
     let home = tv.open("/").await;
     let tile = home.main().split("href=\"/episode/e26\"").nth(1).unwrap();
     let tile = tile.split("</a>").next().unwrap();
