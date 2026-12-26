@@ -313,14 +313,11 @@ async fn a_cover_comes_before_the_poster_of_tmdb_unless_it_is_tiny_or_damaged() 
     }
 }
 
-/// Whether this episode is the newest and has a wide picture.
-fn has_wide(number: u16) -> impl Fn(&Home) -> bool {
-    move |home| {
-        let newest = home.recently_added.first();
-        newest.is_some_and(|tile| {
-            let place = tile.episode.as_ref();
-            place.is_some_and(|p| p.episodes == [number]) && tile.art.wide.is_some()
-        })
+/// Whether this episode is there and has a wide picture.
+fn has_wide(number: u16) -> impl Fn(&Series) -> bool {
+    move |series| {
+        let mut episodes = series.seasons.iter().flat_map(|season| &season.episodes);
+        episodes.any(|e| e.place.episodes == [number] && e.art.wide.is_some())
     }
 }
 
@@ -336,11 +333,13 @@ async fn a_new_episode_of_a_known_series_waits_for_its_own_picture() {
         ..with(program(&shelf, NOTED))
     };
     let site = Site::open(&shelf, shelf.lengths(), options).await;
-    site.until("/api/home", has_wide(1)).await;
+    let dark = site.shows("/api/series", &["Dark"]).await;
+    let dark = format!("/api/series/{}", dark[0].id);
+    site.until(&dark, has_wide(1)).await;
 
     tmdb.series(7, "Dark", 2017, 50, &[2], json!({}));
     shelf.video("Media/Dark/Dark S01E02.mkv", 50);
-    site.until("/api/home", has_wide(2)).await;
+    site.until(&dark, has_wide(2)).await;
     assert!(runs(&shelf).is_empty(), "{:?}", runs(&shelf));
 
     // One that TMDB doesn't know has nothing to wait for.

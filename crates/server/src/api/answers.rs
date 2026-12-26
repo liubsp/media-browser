@@ -42,7 +42,7 @@ impl Api {
         Some(self.metadata.art_of_series(&series))
     }
 
-    fn tile(&self, item: &Item) -> api::Tile {
+    pub fn tile(&self, item: &Item) -> api::Tile {
         api::Tile {
             id: item.id.to_string(),
             kind: kind(item),
@@ -57,7 +57,7 @@ impl Api {
         }
     }
 
-    fn series_tile(&self, series: &Series) -> api::Tile {
+    pub fn series_tile(&self, series: &Series) -> api::Tile {
         let shown = self.metadata.shown();
         let entry = shown.series(&series.id);
         api::Tile {

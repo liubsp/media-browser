@@ -53,8 +53,8 @@ async fn another_spelling_costs_nothing_that_was_found() {
     let is_there = |folder: &Folder| folder.videos.iter().any(|v| v.name == "shrek 3.mkv");
     site.until("/api/folders?path=Media", is_there).await;
     let has_all = |tiles: &Vec<Tile>| tiles.iter().any(|t| t.title.as_deref() == Some("Tale 1.2"));
-    let added = |home: &Home| has_all(&home.recently_added);
-    site.until("/api/home", added).await;
+    let is_found = |found: &Found| has_all(&found.episodes);
+    site.until("/api/search?q=tale", is_found).await;
     a_while().await;
     let series: Vec<Tile> = site.json("/api/series").await;
     assert_eq!(titles(&series), ["Night Shift"]);

@@ -65,9 +65,17 @@ async fn home(State(api): State<Api>) -> Json<Home> {
     let mut films = api.library.films();
     films.truncate(MOST_TILES);
     let mut series = api.library.series();
+    let added = api.library.recently_added(MOST_TILES);
+    let added = added.iter().map(|item| {
+        let of = item
+            .series
+            .and_then(|id| series.iter().find(|s| s.id == id));
+        of.map_or_else(|| api.tile(item), |series| api.series_tile(series))
+    });
+    let recently_added = added.collect();
     series.truncate(MOST_TILES);
     Json(Home {
-        recently_added: api.tiles_of(&api.library.recently_added(MOST_TILES)),
+        recently_added,
         films: api.tiles_of(&films),
         series: api.tiles_of_series(&series),
     })

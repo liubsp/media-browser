@@ -93,13 +93,13 @@ async fn every_page_tells_what_there_is_and_every_video_its_permanent_link() {
     assert_eq!(
         home.recently_added.len(),
         3,
-        "one episode stands for its series"
+        "a series is one tile, whatever came of it"
     );
     let of_series = home
         .recently_added
         .iter()
-        .find(|tile| tile.kind == TileKind::Episode);
-    assert_eq!(of_series.unwrap().episode.as_ref().unwrap().series, "Dark");
+        .find(|tile| tile.kind != TileKind::Film && tile.kind != TileKind::Video);
+    assert_eq!(of_series, Some(&tiles[0]));
 
     // An episode without a title says so, and its file's name isn't given out as one.
     let second = &series.seasons[0].episodes[1];

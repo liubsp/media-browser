@@ -225,7 +225,7 @@ pub struct FolderVideo {
 /// The beginnings of three rows, each of [`MOST_TILES`] at most.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Home {
-    /// The newest first; of each series only its newest episode.
+    /// The newest first. A series stands here once, as itself, when its newest episode came.
     pub recently_added: Vec<Tile>,
     pub films: Vec<Tile>,
     pub series: Vec<Tile>,
