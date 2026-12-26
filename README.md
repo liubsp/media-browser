@@ -33,7 +33,8 @@ Deleting a film, an episode, a season or a series asks first, and takes the file
     cargo test --workspace
     node --test --test-concurrency=1 crates/web/assets/test/*.test.mjs
 
-The second line tests the pages in a headless Chrome. `cargo run -p media-browser-web --example stand-in` stands in for
+The second line tests the pages in a headless Chrome. It needs the font Roboto and one with Japanese; on Debian and Ubuntu
+these are `fonts-roboto` and `fonts-droid-fallback`. `cargo run -p media-browser-web --example stand-in` stands in for
 the server with an invented library, for work on the pages. `cargo bench -p media-browser-server` measures how fast one
 stream is on your machine.
 
