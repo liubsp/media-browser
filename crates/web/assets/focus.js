@@ -371,18 +371,23 @@
     } catch (_) { /* then Back leads to the episode one began with */ }
   }
 
-  /** Whoever left a page for an episode and went on from there comes back to the last one, where the page has it. */
-  function comeBack() {
+  /** Whoever left a page for an episode and went on from there comes back to the last one, where the page has it: perhaps in
+   *  another row, that of the next season. Returns the name of the zone to begin in, for that of the one that was left. */
+  function comeBack(begin) {
     const further = wentOn();
     let isDone = false;
-    for (const place of places.values()) {
+    for (const [name, place] of [...places]) {
       let { key } = place;
       while (further[key]) key = further[key];
-      if (key === place.key || !allZones().some((zone) => shapeOf(zone).items.some((item) => keyOf(item) === key))) continue;
-      place.key = key;
+      const has = (zone) => shapeOf(zone).items.some((item) => keyOf(item) === key);
+      const zone = key !== place.key && ([named(name)].filter(Boolean).find(has) || allZones().find(has));
+      if (!zone) continue;
+      places.set(nameOf(zone), { ...place, key });
+      if (name === begin) begin = nameOf(zone);
       isDone = true;
     }
     if (isDone) sessionStorage.removeItem("went on"); // from now on, whoever chooses an earlier one means it
+    return begin;
   }
 
   function scrollTrack(name, by) {
@@ -527,8 +532,8 @@
   });
   addEventListener("pagehide", save);
   addEventListener("pageshow", ({ persisted }) => { // the browser kept the page as it was
-    if (persisted) comeBack();
-    const item = persisted && root.dataset.input === "keys" && last && recall(zoneOf(last));
+    const zone = persisted && named(comeBack(lastZone));
+    const item = zone && root.dataset.input === "keys" && recall(zone);
     if (item && item !== last) go(item, false);
   });
   document.addEventListener("visibilitychange", () => {
@@ -603,7 +608,7 @@
   const before = saved();
   if (before) {
     before.places.forEach(([name, place]) => places.set(name, place));
-    comeBack();
+    before.zone = comeBack(before.zone);
     before.lefts.forEach(([name, by]) => scrollTrack(name, by));
     scrollTo(0, before.top);
   }

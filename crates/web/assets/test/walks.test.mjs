@@ -5,9 +5,10 @@ import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
 import { PHONE, TV, stage } from "./stage.mjs";
 
-let set;
-before(async () => { set = await stage(); }); // as in the TV's app, which loads every page again
-after(() => set?.close());
+let set; // as in the TV's app, which loads every page again
+let keeping; // phones and computers keep pages in memory
+before(async () => { [set, keeping] = [await stage(), await stage({ memory: true })]; });
+after(() => Promise.all([set?.close(), keeping?.close()]));
 
 const FOCUS = "document.activeElement.innerText.trim()";
 const at = (page, path, more = "true") => page.until(`location.pathname + location.search === ${JSON.stringify(path)}
@@ -55,6 +56,29 @@ describe("by remote", { concurrency: 3 }, () => {
     await at(page, "/episode/e27");
     await back(page, "/series/s1", link("/episode/e27"));
   }, evening));
+
+  test("so it is when the evening went over the end of a season", async () => {
+    for (const browser of [set, keeping]) {
+      await browser.on(TV, "/series/s1", async (page) => {
+        await page.key("Enter");
+        await at(page, "/episode/e27", `${FOCUS} === "Play"`);
+        for (const id of ["e28", "e31", "e32"]) {
+          await page.key("Enter");
+          await plays(page, await page.run(`location.pathname.split("/").pop()`));
+          await page.keys("ArrowRight", "Enter");
+          await at(page, `/episode/${id}`, `${FOCUS} === "Play"`);
+        }
+        await back(page, "/series/s1", link("/episode/e32"));
+        const { seen } = await page.look();
+        assert.ok(seen > 0.99);
+        await page.call("Page.reload");
+        await at(page, "/series/s1", link("/episode/e32"));
+        // The other season still has its place.
+        await page.keys("ArrowUp", "ArrowDown");
+        assert.ok(await page.run(link("/episode/e32")));
+      }, evening);
+    }
+  });
 
   test("a film by its first letter: 6 presses and the way down the letters", () => set.on(TV, "/", async (page) => {
     await page.keys("ArrowUp", "ArrowRight", "Enter");
