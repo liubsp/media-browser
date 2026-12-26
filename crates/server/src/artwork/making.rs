@@ -216,10 +216,13 @@ async fn make(
         Some(_) => return Err(Trouble::Silent),
     }
     let (ffmpeg, limit) = (&options.ffmpeg, options.limit);
-    let duration = item.technical.as_ref().and_then(|t| t.duration);
-    let bytes = match key {
-        Key::Cover(_) => cover(ffmpeg, &item.path, limit).await?,
-        _ => frame(ffmpeg, &item.path, duration.unwrap_or_default(), limit).await?,
+    let technical = item.technical.as_deref().ok_or_else(gone)?;
+    let bytes = match (key, technical.cover) {
+        (Key::Cover(_), Some(stream)) => cover(ffmpeg, &item.path, stream, limit).await?,
+        _ => {
+            let duration = technical.duration.unwrap_or_default();
+            frame(ffmpeg, &item.path, duration, limit).await?
+        }
     };
     let (artwork, key, version) = (Arc::clone(metadata.artwork()), key.clone(), item.version);
     let kept = spawn_blocking(move || artwork.keep(&key, Some(&version), &bytes)).await;

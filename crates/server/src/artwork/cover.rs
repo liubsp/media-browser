@@ -4,9 +4,14 @@ use std::io;
 use std::path::Path;
 use std::time::Duration;
 
-/// The first one, where there are several.
-pub async fn cover(ffmpeg: &Path, file: &Path, limit: Duration) -> io::Result<Vec<u8>> {
-    // All pictures and videos, without the videos.
-    let only_covers = ["-map", "0:v", "-map", "-0:V"];
-    super::picture(ffmpeg, &[], file, &only_covers, limit).await
+/// Fails for one that is damaged, which ffmpeg would fill up with grey: a picture from elsewhere is better.
+pub async fn cover(
+    ffmpeg: &Path,
+    file: &Path,
+    stream: u32,
+    limit: Duration,
+) -> io::Result<Vec<u8>> {
+    let only_whole = ["-err_detect:v", "explode"];
+    let map = ["-map", &format!("0:{stream}")];
+    super::picture(ffmpeg, &only_whole, file, &map, limit).await
 }

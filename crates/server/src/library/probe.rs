@@ -18,6 +18,9 @@ use crate::disk::Disk;
 /// How long a disk may take to hand over a file's first byte, which includes spinning up.
 pub const DISK_LIMIT: Duration = Duration::from_secs(30);
 
+/// A narrower cover, such as a thumbnail or an icon, is worse than a frame.
+const NARROWEST_COVER: u32 = 300;
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Technical {
     pub duration: Option<Duration>,
@@ -32,7 +35,8 @@ pub struct Technical {
     pub subtitles: Vec<Track>,
     /// The title written in the file, which is often a release's name or an advertisement.
     pub title: Option<String>,
-    pub has_cover: bool,
+    /// Which of its streams is the largest cover, if any is large enough to be looked at.
+    pub cover: Option<u32>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -181,6 +185,7 @@ struct Format {
 
 #[derive(Deserialize)]
 struct Stream {
+    index: Option<u32>,
     codec_type: Option<String>,
     codec_name: Option<String>,
     width: Option<u32>,
@@ -246,10 +251,15 @@ fn technical(output: Output) -> Option<(Technical, bool)> {
     };
     let mut is_pq = false;
     let mut has_video = false;
+    let mut largest = 0;
     for stream in output.streams {
         match stream.codec_type.as_deref() {
             Some("video") if stream.disposition.get("attached_pic") == Some(&1) => {
-                found.has_cover = true;
+                let (width, height) = (stream.width.unwrap_or(0), stream.height.unwrap_or(0));
+                let size = u64::from(width) * u64::from(height);
+                if width >= NARROWEST_COVER && size > largest {
+                    (largest, found.cover) = (size, stream.index);
+                }
             }
             Some("video") if !has_video => {
                 has_video = true;

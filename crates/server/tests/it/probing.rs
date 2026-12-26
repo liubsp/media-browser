@@ -15,7 +15,7 @@ const FILM: &str = "Media/Alien.1979.mkv";
 
 /// Films made once for all tests.
 pub struct Samples {
-    /// H.264, 2 s, two audio tracks, subtitles, a title and a cover.
+    /// H.264, 2 s, two audio tracks, subtitles, a title, a thumbnail and a cover.
     pub full: Vec<u8>,
     hdr10: Vec<u8>,
     hlg: Vec<u8>,
@@ -35,13 +35,15 @@ pub fn samples() -> &'static Samples {
             std::fs::read(path(name)).unwrap()
         };
         let picture = "-f lavfi -i color=red:s=64x36:r=10:d=2";
-        make(&format!("{picture} -frames:v 1"), "cover.jpg");
+        make(&format!("{picture} -frames:v 1"), "small.jpg");
+        make("-f lavfi -i color=red:s=480x270 -frames:v 1", "cover.jpg");
         let full = make(
             &format!(
                 "{picture} -f lavfi -i sine=d=2 -i a.srt -map 0 -map 1 -map 1 -map 2 -c:v libx264 -c:a aac -ac:a:1 2 \
                  -metadata title=Nostromo -metadata:s:a:0 language=eng -metadata:s:a:1 language=ger \
                  -metadata:s:a:1 title=Kommentar -metadata:s:s:0 language=fre \
-                 -attach cover.jpg -metadata:s:t mimetype=image/jpeg -metadata:s:t filename=cover.jpg"
+                 -attach small.jpg -attach cover.jpg -metadata:s:t mimetype=image/jpeg \
+                 -metadata:s:t:0 filename=small.jpg -metadata:s:t:1 filename=cover.jpg"
             ),
             "full.mkv",
         );
@@ -138,8 +140,9 @@ async fn a_film_tells_its_duration_picture_tracks_title_and_cover() {
     assert_eq!(film.subtitles.len(), 1);
     assert_eq!(film.subtitles[0].language.as_deref(), Some("fre"));
     assert_eq!(
-        (film.title.as_deref(), film.has_cover),
-        (Some("Nostromo"), true)
+        (film.title.as_deref(), film.cover),
+        // Behind the thumbnail.
+        (Some("Nostromo"), Some(5))
     );
 
     // The next start knows it without reading the film again.

@@ -237,7 +237,7 @@ impl Metadata {
 
     /// Its cover and what TMDB has, the best first.
     fn keys_of(&self, shown: &Shown, item: &Item) -> Vec<Key> {
-        let has_cover = item.technical.as_ref().is_some_and(|t| t.has_cover);
+        let has_cover = item.technical.as_ref().is_some_and(|t| t.cover.is_some());
         let mut keys: Vec<Key> = has_cover
             .then_some(Key::Cover(item.id))
             .into_iter()
@@ -261,7 +261,7 @@ impl Metadata {
             stored.is_some_and(|stored| stored.is_of(&item.version))
         };
         let technical = item.technical.as_ref();
-        let has_cover = technical.is_some_and(|t| t.has_cover);
+        let has_cover = technical.is_some_and(|t| t.cover.is_some());
         let shown = self.shown();
         let mut wanted = WantedPictures {
             keys: Vec::new(),

@@ -246,6 +246,73 @@ async fn pictures_from_tmdb_come_before_a_frame() {
     soon(|| kept() == 2 * WIDTHS.len()).await;
 }
 
+/// A video of 1 s in H.264 with the picture `from` ffmpeg's filters as its cover, of which only a `part` is there.
+fn covered(shelf: &Shelf, from: &str, part: f64) -> Vec<u8> {
+    let run = |arguments: &str| {
+        let mut command = Command::new("ffmpeg");
+        command
+            .current_dir(shelf.path(""))
+            .args(["-v", "error", "-y"]);
+        assert!(
+            command
+                .args(arguments.split(' '))
+                .status()
+                .unwrap()
+                .success()
+        );
+    };
+    run(&format!("-f lavfi -i {from} -frames:v 1 cover.jpg"));
+    let cover = std::fs::read(shelf.path("cover.jpg")).unwrap();
+    let part = (cover.len() as f64 * part) as usize;
+    shelf.write("cover.jpg", &cover[..part]);
+    run(
+        "-f lavfi -i color=black:s=64x36:r=10:d=1 -c:v libx264 -attach cover.jpg \
+         -metadata:s:t mimetype=image/jpeg -metadata:s:t filename=cover.jpg covered.mkv",
+    );
+    std::fs::read(shelf.path("covered.mkv")).unwrap()
+}
+
+#[tokio::test]
+async fn a_cover_comes_before_the_poster_of_tmdb_unless_it_is_tiny_or_damaged() {
+    let mut shelf = Shelf::new(&["Media"]);
+    let tmdb = Tmdb::new().await;
+    for (id, title, cover, part) in [
+        (1, "Alien", "color=red:s=400x600", 1.0),
+        (2, "Brazil", "color=red:s=100x150", 1.0),
+        (3, "Contact", "testsrc2=s=400x600", 0.5),
+    ] {
+        let film = covered(&shelf, cover, part);
+        shelf.write(&format!("Media/{title}.1985.mkv"), film);
+        let art = json!({ "poster_path": "/poster-film.png", "backdrop_path": "/wide-film.png" });
+        tmdb.film(id, title, 1985, 100, art);
+    }
+    shelf.settings.tmdb_key = Some(Secret(KEY.to_owned()));
+    let mut options = metadata::Options {
+        tmdb: tmdb.address(),
+        ..with(program(&shelf, NOTED))
+    };
+    options.artwork.minute = Duration::from_secs(3600);
+    let site = Site::open(&shelf, real(), options).await;
+    let have_art = |tiles: &Vec<Tile>| {
+        tiles.len() == 3
+            && tiles
+                .iter()
+                .all(|t| t.art.poster.as_ref().is_some_and(|p| p.is_tall) && t.art.wide.is_some())
+    };
+    site.until("/api/films", have_art).await;
+    // The tiny one isn't even taken out.
+    soon(|| runs(&shelf).len() == 4).await;
+    let tiles = site.until("/api/films", have_art).await;
+    let wanted = blake3::hash(b"poster-film.png").as_bytes()[..3]
+        .try_into()
+        .unwrap();
+    for (tile, wanted) in tiles.iter().zip([[254, 0, 0], wanted, wanted]) {
+        let address = format!("/api/art/{}/poster", tile.id);
+        let (_, _, colour) = seen(&site.server.get(&address, &[]).await);
+        assert!(is_like(colour, wanted), "{:?}: {colour:?}", tile.title);
+    }
+}
+
 /// Whether this episode is the newest and has a wide picture.
 fn has_wide(number: u16) -> impl Fn(&Home) -> bool {
     move |home| {
