@@ -65,6 +65,75 @@ const ENDINGS: [&str; 16] = [
 /// Nothing of these kinds may ever go.
 const KEPT: [&str; 4] = [".wmv", ".part", ".docx", ".rar"];
 
+/// Folders for what comes with the videos beside them.
+const BESIDE: [&str; 2] = ["Subs/", "Screens/"];
+
+/// The folder of a path in the root, and the name there without its ending.
+fn parts(path: &str) -> (&str, &str, &str) {
+    let (folder, name) = path.rsplit_once('/').unwrap_or(("", path));
+    let ending = ENDINGS.iter().filter(|ending| name.ends_with(*ending));
+    let ending = ending.max_by_key(|ending| ending.len()).unwrap();
+    (folder, name.strip_suffix(ending).unwrap(), ending)
+}
+
+fn is_video(path: &str) -> bool {
+    [".mkv", ".mp4", ".wmv", ".part"]
+        .iter()
+        .any(|ending| path.ends_with(ending))
+}
+
+/// What the design says about pictures and texts, for the names above: whether this one may go where these videos went
+/// and those are left.
+fn may_go(path: &str, is_large: bool, went: &[&str], left: &[&str]) -> bool {
+    let (folder, stem, ending) = parts(path);
+    if ![".nfo", ".jpg", "-poster.jpg", ".txt"].contains(&ending) {
+        return true;
+    }
+    // Named after a video that went. Spaces around the mark don't matter.
+    let is_named = went.iter().any(|video| {
+        let (its_folder, its_stem, _) = parts(video);
+        its_folder == folder && its_stem.trim() == stem.trim()
+    });
+    if is_named {
+        return ending != ".jpg" || !is_large;
+    }
+    // The others only with the last video around, and never from a root or a shelf.
+    let around = BESIDE.iter().find_map(|beside| {
+        let at = format!("{folder}/").find(beside)?;
+        Some(folder[..at].trim_end_matches('/'))
+    });
+    let is_emptied = |own: &&str| {
+        let is_below = |video: &&str| video.starts_with(&format!("{own}/"));
+        !["", "Films"].contains(own) && went.iter().any(is_below) && !left.iter().any(is_below)
+    };
+    // A season's folder is part of the series', and so are extras, but a bare number may be anything.
+    let is_part = ["Coral/Season", "Coral/Extras"]
+        .iter()
+        .any(|part| folder.starts_with(part));
+    let series = if is_part { "Coral" } else { folder };
+    if ![folder, around.unwrap_or(folder), series]
+        .iter()
+        .any(is_emptied)
+    {
+        return false;
+    }
+    let is_usual = stem == "poster" && ending != ".txt";
+    let is_release = folder.ends_with("1080p.WEB-GROUP") && !is_large;
+    ending == ".nfo" || is_usual || folder.ends_with("Screens") || is_release
+}
+
+/// Whether this one has to go with these, whatever else is there: a note or a poster with the name of a video.
+fn has_to_go(path: &str, went: &[&str], left: &[&str]) -> bool {
+    let (folder, stem, ending) = parts(path);
+    let has_name = |video: &&&str| {
+        let (its_folder, its_stem, _) = parts(video);
+        its_folder == folder && its_stem == stem
+    };
+    [".nfo", "-poster.jpg"].contains(&ending)
+        && went.iter().any(|v| has_name(&v))
+        && !left.iter().any(|v| has_name(&v))
+}
+
 /// By what was in it at first, where each file is now, for as long as it isn't changed.
 fn files(root: &Path) -> BTreeMap<String, PathBuf> {
     let mut found = BTreeMap::new();
@@ -97,8 +166,14 @@ async fn try_one(random: &mut Random) -> bool {
     let paths: BTreeSet<String> = (0..24)
         .map(|_| format!("Media/{}{}{}", any(&FOLDERS), any(&STEMS), any(&ENDINGS)))
         .collect();
+    let mut large = BTreeSet::new();
     for path in &paths {
         shelf.add(path);
+        // As a camera makes them.
+        if path.ends_with(".jpg") && random.one_in(3) {
+            shelf.write(path, format!("{path}{}", " ".repeat(1 << 20)));
+            large.insert(shelf.path(path));
+        }
     }
     let next: Move = Arc::default();
     let moves = Arc::clone(&next);
@@ -185,6 +260,33 @@ async fn try_one(random: &mut Random) -> bool {
         KEPT.iter().any(|kept| name.ends_with(kept))
     };
     assert!(!gone.iter().any(is_kept), "{told}");
+    let inside = |path: &PathBuf| {
+        path.strip_prefix(&root)
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .to_owned()
+    };
+    let videos: Vec<String> = before
+        .values()
+        .map(inside)
+        .filter(|path| is_video(path))
+        .collect();
+    let is_there = |video: &&str| root.join(video).exists();
+    let (left, went): (Vec<&str>, Vec<&str>) =
+        videos.iter().map(String::as_str).partition(is_there);
+    for path in &gone {
+        let may = may_go(&inside(path), large.contains(*path), &went, &left);
+        assert!(may, "{path:?} went: {told}");
+    }
+    if !is_changed && reply.status == StatusCode::OK {
+        for path in before.values().filter(|path| path.exists()) {
+            assert!(
+                !has_to_go(&inside(path), &went, &left),
+                "{path:?} stayed: {told}"
+            );
+        }
+    }
     if reply.status == StatusCode::OK {
         let removed: Removed = serde_json::from_slice(&reply.body).unwrap();
         assert!(is_changed || removed.refused.is_empty(), "{told}");
