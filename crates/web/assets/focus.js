@@ -535,10 +535,10 @@
     fit();
   });
   addEventListener("pagehide", save);
-  addEventListener("pageshow", ({ persisted }) => { // the browser kept the page as it was
+  addEventListener("pageshow", ({ persisted }) => { // the browser kept the page as it was; an Android WebView without the focus
     const zone = persisted && named(comeBack(lastZone));
     const item = zone && root.dataset.input === "keys" && recall(zone);
-    if (item && item !== last) go(item, false);
+    if (item && item !== document.activeElement) go(item, false);
   });
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "hidden") save();

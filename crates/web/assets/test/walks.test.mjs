@@ -80,6 +80,22 @@ describe("by remote", { concurrency: 3 }, () => {
     }
   });
 
+  test("a page the app kept has its focus again, which an Android WebView took away without a word", () => keeping.on(TV, "/", async (page) => {
+    await page.keys("ArrowDown", "ArrowRight", "ArrowRight");
+    const film = await page.run(`document.activeElement.getAttribute("href")`);
+    await page.run(`addEventListener("pagehide", () => {
+      window.kept = true;
+      addEventListener("focusout", (event) => event.stopImmediatePropagation(), { capture: true, once: true });
+      const { requestAnimationFrame: real } = window;
+      window.requestAnimationFrame = () => 0; // nothing notices
+      document.activeElement.blur();
+      window.requestAnimationFrame = real;
+    }); 0`);
+    await page.key("Enter");
+    await at(page, film, `${FOCUS} === "Play"`);
+    await back(page, "/", `window.kept && ${link(film)}`);
+  }));
+
   test("a film by its first letter: 6 presses and the way down the letters", () => set.on(TV, "/", async (page) => {
     await page.keys("ArrowUp", "ArrowRight", "Enter");
     await at(page, "/films", `document.activeElement.matches(".tile")`);
