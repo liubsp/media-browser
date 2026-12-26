@@ -63,9 +63,6 @@ const ENDINGS: [&str; 16] = [
     ".rar",
 ];
 
-/// Those of them that name a release, by a quality or a season.
-const RELEASES: [&str; 2] = ["Coral S01E01", "Coral.1979.1080p.WEB-GROUP"];
-
 /// Nothing of these kinds may ever go.
 const KEPT: [&str; 4] = [".wmv", ".part", ".docx", ".rar"];
 
@@ -94,10 +91,15 @@ fn is_own(path: &str, is_large: bool, videos: &[&str]) -> bool {
 }
 
 /// Whether a file surely came with the videos in its folder, by the names above.
-fn is_sure(path: &str, is_large: bool) -> bool {
+fn is_sure(path: &str, is_large: bool, went: &[&str]) -> bool {
     let (folder, stem, ending) = parts(path);
     let is_picture = ending.ends_with(".jpg");
-    let is_release = |folder: &str| RELEASES.iter().any(|name| folder.ends_with(name));
+    // By a quality, or by a season if a video there is an episode.
+    let is_release = |folder: &str| {
+        let is_episode = |video: &&str| video.starts_with(folder) && parts(video).1.contains(" S0");
+        folder.ends_with("1080p.WEB-GROUP")
+            || folder.ends_with("Coral S01E01") && went.iter().any(is_episode)
+    };
     match ending {
         _ if KEPT.contains(&ending) => false,
         ".txt" => is_release(folder) && !is_large,
@@ -296,7 +298,7 @@ async fn try_one(random: &mut Random) -> bool {
             let may = went.contains(&&**other)
                 || parts(other).1 == "sample" && !KEPT.contains(&parts(other).2)
                 || !is_video(other)
-                    && (is_sure(other, *is_large) || is_own(other, *is_large, &went));
+                    && (is_sure(other, *is_large, &went) || is_own(other, *is_large, &went));
             assert!(may, "{path} went beside {other}: {told}");
         }
         let stays = root.join(whole).exists();

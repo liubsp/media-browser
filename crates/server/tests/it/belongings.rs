@@ -185,17 +185,20 @@ async fn a_photo_with_the_name_of_a_clip_stays() {
     takes(&shelf, &site, &video(&site, clip), &[clip]).await;
 }
 
-/// Journeys and parties have a year, a place in capitals and discs, too.
+/// Journeys and parties have a year, a place in capitals and discs, and sports have seasons.
 #[tokio::test]
 async fn a_release_has_a_quality_or_a_season_in_its_name() {
-    for folder in [
-        "Lisbon 2019",
-        "Lisbon (2019)",
-        "Urlaub-USA",
-        "Hochzeit CD1",
-        "Konzert DVD",
+    for (folder, name) in [
+        ("Lisbon 2019", "Lisbon 2019"),
+        ("Lisbon (2019)", "Lisbon (2019)"),
+        ("Urlaub-USA", "Urlaub-USA"),
+        ("Hochzeit CD1", "Hochzeit CD1"),
+        ("Konzert DVD", "Konzert DVD"),
+        ("Ski Season 3", "Ski"),
+        ("Fussball Saison 2", "Fussball Saison 2 Finale"),
+        ("Galaxy S10", "Galaxy"),
     ] {
-        let film = format!("Media/{folder}/{folder}.mp4");
+        let film = format!("Media/{folder}/{name}.mp4");
         let shelf = shelf_of(&[&film, &format!("Media/{folder}/passwords.txt")]);
         for number in 0..20 {
             shelf.add(&format!("Media/{folder}/IMG-WA{number:04}.jpg"));
