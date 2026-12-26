@@ -126,7 +126,10 @@ async function openPage(send, listeners, { width, height, scale = 1, touch = fal
     if (of !== sessionId) return;
     if (method === "Runtime.exceptionThrown") {
       const { exceptionDetails: thrown } = params;
-      errors.push(thrown.exception?.description ?? thrown.text);
+      const error = thrown.exception?.description ?? thrown.text;
+      // On a slow machine Chrome may draw a page before it has the picture of the last one. It then goes without the view
+      // transition, and says so where no script can catch it.
+      if (!error.includes("Page already revealed")) errors.push(error);
     } else if (method === "Page.frameRequestedNavigation") {
       opened.push(params.url);
     } else if (method === "Page.screencastFrame") {
