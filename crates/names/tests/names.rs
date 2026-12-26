@@ -346,20 +346,21 @@ fn a_folder_around_a_season_is_the_series_own_only_if_nothing_speaks_against_it(
 fn a_release_is_named_by_more_than_a_title() {
     for (folder, stem) in [
         ("Coral.2019.1080p.WEB-GROUP", "Coral.2019.1080p.WEB-GROUP"),
-        ("Coral (2019)", "Coral"),
         ("Coral 1080p", "coral.1080p"),
         ("Coral-GROUP", "Coral"),
         ("Coral.S01.1080p.WEB-GROUP", "Coral.S01E02.Low.Tide.1080p"),
-        ("Coral (2019)", "Coral S01E02"),
+        ("Coral 2019 1080p", "Coral S01E02"),
     ] {
         assert!(is_release_of(folder, stem), "{folder}/{stem}");
     }
     for (folder, stem) in [
         ("Coral", "Coral"),
+        ("Coral (2019)", "Coral (2019)"),
+        ("Coral 2019", "Coral 2019"),
         ("Season 1", "Coral S01E02"),
-        ("Coral (2019)", "Harbour (2019)"),
-        ("Coral (2019)", "01"),
-        ("Coral 2019", "The tram"),
+        ("Coral 1080p", "Harbour 1080p"),
+        ("Coral 1080p", "01"),
+        ("Coral 1080p", "The tram"),
         ("Films 2019", "Films"),
         ("2019", "2019"),
     ] {

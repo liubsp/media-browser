@@ -249,13 +249,11 @@ pub fn is_piece_folder(folder: &str) -> bool {
         || season_folder(&folder).is_some_and(|(_, title)| title.is_empty())
 }
 
-/// Whether a folder's own name is that of a release of the video with this file name: its title with a year, a quality
-/// or a group. `Lisbon 1080p` is none of `The tram`, nor of `01`.
+/// Whether a folder's own name is that of a release of the video with this file name: its title with a quality or a
+/// group. `Lisbon 1080p` is none of `The tram`, nor of `01`. A year alone says nothing: journeys have one, too.
 pub fn is_release_of(folder: &str, stem: &str) -> bool {
     let (folder, stem) = (tidy(folder), tidy(stem));
-    let is_release = read(&folder).year.is_some()
-        || pattern::TAG.is_match(&folder)
-        || pattern::RELEASE_GROUP.is_match(&folder);
+    let is_release = pattern::TAG.is_match(&folder) || pattern::RELEASE_GROUP.is_match(&folder);
     let title = |name: &str| title_of(&pattern::RELEASE_GROUP.replace(name, ""));
     let titles = title(&folder).zip(title(&stem));
     is_release

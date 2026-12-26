@@ -142,6 +142,21 @@ async fn what_lies_above_goes_only_with_a_series_of_its_own() {
     assert!(question.others_stay);
 }
 
+/// A journey is named by its place and year, too.
+#[tokio::test]
+async fn a_year_alone_makes_no_release() {
+    for folder in ["Lisbon 2019", "Lisbon (2019)"] {
+        let film = format!("Media/{folder}/{folder}.mp4");
+        let shelf = shelf_of(&[&film, &format!("Media/{folder}/notes.txt")]);
+        for number in 0..20 {
+            shelf.add(&format!("Media/{folder}/IMG-WA{number:04}.jpg"));
+        }
+        let site = open(&shelf).await;
+        let question = takes(&shelf, &site, &video(&site, &film), &[&film]).await;
+        assert!(question.others_stay);
+    }
+}
+
 /// However many videos there are.
 #[tokio::test]
 async fn more_than_thirty_pictures_and_texts_are_a_collection() {
@@ -245,12 +260,12 @@ async fn a_new_video_keeps_what_may_be_its_own() {
     assert!(question.others_stay);
 }
 
-/// A folder is named by its place and year like a release. What a camera made is larger than what comes with one.
+/// What a camera made is larger than what comes with a download.
 #[tokio::test]
 async fn a_release_has_no_large_pictures() {
-    let film = "Media/Lisbon 2019/Lisbon 2019.mp4";
+    let film = "Media/Lisbon 1080p/Lisbon 1080p.mp4";
     let shelf = shelf_of(&[film]);
-    shelf.write("Media/Lisbon 2019/beach.jpg", vec![0; 3 << 20]);
+    shelf.write("Media/Lisbon 1080p/beach.jpg", vec![0; 3 << 20]);
     let site = open(&shelf).await;
     let question = takes(&shelf, &site, &video(&site, film), &[film]).await;
     assert!(question.others_stay);
