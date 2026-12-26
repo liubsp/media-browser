@@ -407,7 +407,9 @@ impl View {
             return Ok(());
         }
         // `Subs/Coral S01E01/2_English.srt`
-        if let (Within::Subtitles(of), Some(name)) = (within, name.to_str()) {
+        if let (Within::Subtitles(of), Some(name)) = (within, name.to_str())
+            && self.look_into(&inside, &mut 0, &mut Vec::new()) != Holds::Videos
+        {
             match of.whose(&kinds::videos_named(&of.all(), name)) {
                 Whose::Asked(behind) => return self.subtitles_in(&inside, &behind, level, survey),
                 Whose::Others => {
@@ -506,7 +508,15 @@ impl View {
         for (name, sort) in entries {
             let inside = folder.join(&name);
             let is_out = is_left_out(&name) || self.rules.match_entry(&inside, true);
-            let may_be_videos = || kinds::kind(&name.to_string_lossy()) == Kind::Unplayed;
+            // A link may lead to anything.
+            let may_be_videos = || {
+                let name = name.to_string_lossy();
+                match kinds::kind(&name) {
+                    Kind::Unplayed => true,
+                    Kind::Unknown => sort == Sort::Link && kinds::companion(&name).is_none(),
+                    _ => false,
+                }
+            };
             let below = match sort {
                 Sort::Folder if self.place.is_root(&inside) => Holds::Videos,
                 Sort::Folder if !is_out => self.look_into(&inside, seen, empty),

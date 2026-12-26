@@ -252,6 +252,35 @@ async fn subtitles_in_a_folder_of_their_episode_go_with_it() {
     assert!(!question.others_stay);
 }
 
+/// Such a folder is more than one for subtitles.
+#[tokio::test]
+async fn an_episode_among_the_subtitles_is_an_episode() {
+    let first = "Media/Coral/Season 1/Coral S01E01.mkv";
+    let second = "Media/Coral/Season 1/Subs/Coral S01E01/Coral S01E02.mkv";
+    let others = [
+        "Media/Coral/Season 1/Subs/Coral S01E01/English.srt",
+        "Media/Coral/Season 1/Coral S01E02.nfo",
+        "Media/Coral/poster.jpg",
+    ];
+    let folders = [
+        "Media/Coral/",
+        "Media/Coral/Season 1/",
+        "Media/Coral/Season 1/Subs/",
+        "Media/Coral/Season 1/Subs/Coral S01E01/",
+    ];
+    let shelf = shelf_of(&[first, &format!("{second}.part")]);
+    add(&shelf, &others);
+    let site = open(&shelf).await;
+    let question = takes(&shelf, &site, &video(&site, first), &[first]).await;
+    assert!(question.others_stay);
+    shelf.add(first);
+    shelf.rename(&format!("{second}.part"), second);
+    site.library.rescan().await;
+    let gone = [&[first, second], &others[..], &folders].concat();
+    let question = takes(&shelf, &site, &series(&site, "Coral"), &gone).await;
+    assert_eq!(question.videos, 2);
+}
+
 /// It is a film or an episode all the same, and what lies there may be its own.
 #[tokio::test]
 async fn a_video_nobody_plays_keeps_what_may_be_its_own() {
@@ -329,6 +358,14 @@ async fn a_season_that_is_a_link_keeps_the_pictures_of_the_series() {
     let site = open(&shelf).await;
     let gone = [first, "Media/Coral/Season 1/"];
     takes(&shelf, &site, &video(&site, first), &gone).await;
+
+    // One further down, to what no page shows.
+    let film = "Media/Alien/Alien.mkv";
+    let shelf = shelf_of(&[film, "Media/Alien/poster.jpg", "elsewhere/Aliens.wmv"]);
+    std::fs::create_dir(shelf.path("Media/Alien/Old")).unwrap();
+    symlink(shelf.path("elsewhere"), shelf.path("Media/Alien/Old/More")).unwrap();
+    let site = open(&shelf).await;
+    takes(&shelf, &site, &video(&site, film), &[film]).await;
 }
 
 #[tokio::test]
