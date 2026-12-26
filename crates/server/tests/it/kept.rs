@@ -35,7 +35,14 @@ async fn found(shelf: &mut Shelf, tmdb: &Tmdb) -> Site {
     tmdb.series(7, "Night Shift", 2015, 45, &[3, 3], more);
     let site = Site::with_tmdb(shelf, tmdb).await;
     site.shows("/api/films", &FILMS).await;
-    site.shows("/api/series", &["Night Shift"]).await;
+    let series = site.shows("/api/series", &["Night Shift"]).await;
+    // Of the first episode that has one, so the series' own changes until all are there.
+    let have_pictures = |series: &Series| {
+        let mut episodes = series.seasons.iter().flat_map(|season| &season.episodes);
+        episodes.all(|episode| episode.art.wide.is_some())
+    };
+    let address = format!("/api/series/{}", series[0].id);
+    site.until(&address, have_pictures).await;
     a_while().await;
     site
 }
