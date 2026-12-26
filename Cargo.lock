@@ -1747,7 +1747,6 @@ dependencies = [
  "axum",
  "blake3",
  "bytes",
- "http-body-util",
  "hyper",
  "mdns-sd",
  "media-browser-api",

@@ -10,7 +10,6 @@ publish.workspace = true
 anyhow = "1.0"
 blake3 = "1.8"
 bytes = "1.12"
-http-body-util = "0.1"
 hyper = "1.13"
 mdns-sd = "0.23"
 media-browser-api = { path = "../api" }

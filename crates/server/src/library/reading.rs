@@ -100,9 +100,9 @@ impl Queue {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// The newest video that is due, which counts as running from here, and whether it failed before, else when the next one will be. Those that
-    /// never failed come first, and only one that did is tried at a time: however many of them there are, and however
-    /// long each takes, a new one finds a place.
+    /// The newest video that is due, which counts as running from here, and whether it failed before, else when the next
+    /// one will be. Those that never failed come first, and only one that did is tried at a time: however many of them
+    /// there are, and however long each takes, a new one finds a place.
     fn next(&self, inner: &Inner) -> Result<(Arc<Item>, bool), Option<Instant>> {
         let mut held = self.held();
         let now = Instant::now();

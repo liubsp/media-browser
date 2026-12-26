@@ -355,8 +355,8 @@ impl Library {
         catalogue::series(&self.items(), Some(id)).pop()
     }
 
-    /// Any video, extras and those that can't be read yet included. An episode comes with its series' name and id, its season and its numbers. This is
-    /// one look into a table, so asking for many ids one by one is fine.
+    /// Any video, extras and those that can't be read yet included. An episode comes with its series' name and id, its
+    /// season and its numbers. This is one look into a table, so asking for many ids one by one is fine.
     pub fn item(&self, id: &MediaId) -> Option<Arc<Item>> {
         let item = {
             let catalogue = self.0.read();

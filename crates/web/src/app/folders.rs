@@ -1,7 +1,7 @@
 //! The folders as they lie on the disks, from the root folders on.
 
 use media_browser_api::Folder;
-use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
+use percent_encoding::utf8_percent_encode;
 use topcoat::Result;
 use topcoat::context::{Cx, context};
 use topcoat::router::error::redirect;
@@ -11,14 +11,9 @@ use topcoat::view::{View, component, view};
 use super::parts::{AWAY, Line, address as video_address, list, message, page, up};
 use super::{Web, words};
 use crate::client::Problem;
+use crate::player::ENCODED;
 
 const TOP: &str = "/folders";
-
-const ENCODED: &AsciiSet = &NON_ALPHANUMERIC
-    .remove(b'-')
-    .remove(b'.')
-    .remove(b'_')
-    .remove(b'~');
 
 /// The folder at this path, as the server names it; the only root folder is found at the top.
 fn address(path: &str) -> String {

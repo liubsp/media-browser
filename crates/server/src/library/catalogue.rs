@@ -20,6 +20,7 @@ use super::probe::Technical;
 use super::replaced::Loose;
 use crate::link::{InvalidMediaId, MediaId, media_url};
 use crate::settings::Root;
+use crate::stream::stem;
 
 /// Tells whether a file changed. The time is in nanoseconds since 1970.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -639,12 +640,6 @@ pub(super) fn fold(text: &str) -> String {
 pub(super) fn file_name(path: &Path) -> String {
     let name = path.file_name().unwrap_or_default();
     name.to_string_lossy().into_owned()
-}
-
-fn stem(file_name: &str) -> &str {
-    file_name
-        .rsplit_once('.')
-        .map_or(file_name, |(stem, _)| stem)
 }
 
 /// Nanoseconds since 1970; a time before that counts as 1970.
