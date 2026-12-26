@@ -49,6 +49,8 @@ struct Begun {
 struct Done {
     /// The last scan that is done.
     number: u64,
+    at: Option<Instant>,
+    /// Without the time in which the disk was silent.
     took: Duration,
     /// The last one whose new files were all looked at a second time. Those that changed again don't count.
     settled: u64,
@@ -94,9 +96,10 @@ impl Scans {
         let is_rested = {
             let begun = lock(&self.begun);
             let done = *self.done.borrow();
-            let rest = rest.max(done.took + SHORT_REST * done.took);
-            let is_long_ago = |at: Instant| at.elapsed() >= rest;
-            done.number >= begun.number && begun.at.is_none_or(is_long_ago)
+            let is_past = |at: Option<Instant>, rest| at.is_none_or(|at| at.elapsed() >= rest);
+            done.number >= begun.number
+                && is_past(begun.at, rest)
+                && is_past(done.at, SHORT_REST * done.took)
         };
         if is_rested {
             self.ask();
@@ -172,6 +175,7 @@ impl Drop for End {
     fn drop(&mut self) {
         self.0.scans[self.1].done.send_replace(Done {
             number: u64::MAX,
+            at: None,
             took: Duration::ZERO,
             settled: u64::MAX,
         });
@@ -241,12 +245,12 @@ async fn scan_on(mut scanner: Scanner, interval: Duration) -> io::Result<Infalli
             };
             begun.number
         };
-        scanner = on_disk(&disk, scanner, Scanner::scan).await?;
-        let took = started.elapsed();
+        let took;
+        (scanner, took) = on_disk(&disk, scanner, Scanner::scan).await?;
         open.0.push((number, scanner.last_look()));
         let settled = open.settled(started);
         scans.done.send_modify(|done| {
-            (done.number, done.took) = (number, took);
+            (done.number, done.at, done.took) = (number, Some(Instant::now()), took);
             done.settled = settled.unwrap_or(done.settled);
         });
 
@@ -269,7 +273,7 @@ async fn scan_on(mut scanner: Scanner, interval: Duration) -> io::Result<Infalli
                         scanner.inner.read().roots[scanner.index].available
                     };
                     let was_available = is_available(&scanner);
-                    scanner = on_disk(&disk, scanner, Scanner::look_again).await?;
+                    (scanner, _) = on_disk(&disk, scanner, Scanner::look_again).await?;
                     if let Some(settled) = open.settled(began) {
                         scans.done.send_modify(|done| done.settled = settled);
                     }
@@ -288,13 +292,18 @@ async fn scan_on(mut scanner: Scanner, interval: Duration) -> io::Result<Infalli
 }
 
 /// Does what waits for the disk where it holds up nobody. If the disk stops answering, the root counts as gone until it
-/// goes on.
-async fn on_disk(disk: &Disk, mut scanner: Scanner, work: fn(&mut Scanner)) -> io::Result<Scanner> {
+/// goes on. Returns for how long it answered, too: a disk that was off for a night isn't a slow one.
+async fn on_disk(
+    disk: &Disk,
+    mut scanner: Scanner,
+    work: fn(&mut Scanner),
+) -> io::Result<(Scanner, Duration)> {
     let (inner, index) = (Arc::clone(&scanner.inner), scanner.index);
     let silent = &inner.scans[index].silent;
     let (stall, progress) = (scanner.options.stall, Arc::clone(&scanner.progress));
     let mut last = progress.load(Ordering::Relaxed);
     let mut heard = Instant::now();
+    let (mut checked, mut answered) = (heard, Duration::ZERO);
     let root = scanner.root.path.clone();
     let mut running = pin!(disk.run(root, move || {
         work(&mut scanner);
@@ -308,8 +317,10 @@ async fn on_disk(disk: &Disk, mut scanner: Scanner, work: fn(&mut Scanner)) -> i
                 let now = progress.load(Ordering::Relaxed);
                 let is_silent = now == last;
                 if !is_silent {
+                    answered += checked.elapsed();
                     (last, heard) = (now, Instant::now());
                 }
+                checked = Instant::now();
                 silent.send_if_modified(|was| std::mem::replace(was, is_silent) != is_silent);
                 if heard.elapsed() >= stall {
                     inner.root_gone(index, "it doesn't answer");
@@ -317,6 +328,7 @@ async fn on_disk(disk: &Disk, mut scanner: Scanner, work: fn(&mut Scanner)) -> i
             }
         }
     };
+    answered += checked.elapsed();
     silent.send_if_modified(|was| std::mem::replace(was, false));
-    done
+    Ok((done?, answered))
 }

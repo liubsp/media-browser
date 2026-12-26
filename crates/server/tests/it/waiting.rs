@@ -491,3 +491,32 @@ async fn a_scan_that_dies_is_begun_anew_and_its_disk_is_named_meanwhile() {
     let looked = timeout(SOON, library.look_now()).await.unwrap();
     assert_eq!(looked.silent, Vec::<String>::new());
 }
+
+/// Such as a NAS that is off for the night.
+#[tokio::test]
+async fn a_disk_that_was_silent_for_long_is_looked_at_again_soon() {
+    let shelf = Shelf::new(&["Media"]);
+    shelf.add("Media/Alien.mkv");
+    let silence = Silence::default();
+    let _freed = Freed(silence.clone());
+    let options = Options {
+        between_visits: Duration::from_millis(100),
+        ..silence.options(&shelf.path("Media"))
+    };
+    let library = shelf.open_with(options).await;
+    let is_there = || at(&library, "Media/Alien.mkv").is_some_and(|film| film.available);
+    silence.begin();
+    drop(library.look_now());
+    soon(|| silence.waiting() > 0).await;
+    sleep(Duration::from_secs(2)).await;
+    assert!(!is_there());
+    silence.end();
+    soon(is_there).await;
+
+    shelf.add("Media/Brazil.mkv");
+    soon(|| {
+        library.look_soon();
+        at(&library, "Media/Brazil.mkv").is_some()
+    })
+    .await;
+}
