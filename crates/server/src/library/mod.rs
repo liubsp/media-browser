@@ -298,10 +298,10 @@ impl Library {
         }
     }
 
-    /// The videos that are there, and their roots.
+    /// The videos that are there or on a disk that is away, and their roots.
     fn present(&self) -> HashMap<MediaId, usize> {
         let catalogue = self.0.read();
-        let items = catalogue.items.values().filter(|item| item.available);
+        let items = catalogue.items.values();
         items.map(|item| (item.id, item.root_index)).collect()
     }
 
