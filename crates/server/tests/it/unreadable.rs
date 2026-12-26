@@ -97,7 +97,7 @@ async fn zeros_that_become_a_video_show_everywhere_as_newly_added() {
     let new = item(&library, FILM);
     assert!(new.was_readable() && new.failing.is_none());
     assert!(new.added >= before);
-    assert!(library.series()[0].added >= new.added);
+    assert!(library.series()[0].newness() >= Some(new.newness()));
     assert_eq!(shelf.link(&library, FILM), link);
     assert_eq!(&server.get(path, &[]).await.body[..], &video[..]);
 

@@ -125,7 +125,12 @@ async fn home_shows_the_newest_first() {
     // A series is as new as its newest episode.
     add("Severance/Severance S01E01.mkv", 9);
     add("Severance/Severance S01E02.mkv", 3);
-    let site = Site::plain(&shelf).await;
+    // A file shows only once it stayed the same for a while, which is after the first look.
+    let settling = || Options {
+        settle: Duration::from_millis(300),
+        ..shelf.lengths()
+    };
+    let site = Site::open(&shelf, settling(), no_pictures()).await;
     let shows = async |site: &Site, films: &[&str]| {
         let is_so = |home: &Home| {
             titles(&home.films) == films && titles(&home.series) == ["Severance", "Dark"]
@@ -135,14 +140,17 @@ async fn home_shows_the_newest_first() {
     shows(&site, &["Contact", "Brazil"]).await;
 
     // From now on it counts when a film came, not how old its file is.
+    // Of those that came together the newer file is first.
     add("Solaris (1972).mkv", 20);
+    add("Tremors (1990).mkv", 15);
     site.library.rescan().await;
-    shows(&site, &["Solaris", "Contact", "Brazil"]).await;
-    site.shows("/api/films", &["Brazil", "Contact", "Solaris"])
-        .await;
+    let sorted = ["Tremors", "Solaris", "Contact", "Brazil"];
+    shows(&site, &sorted).await;
+    let by_title = ["Brazil", "Contact", "Solaris", "Tremors"];
+    site.shows("/api/films", &by_title).await;
     site.close().await;
-    let site = Site::plain(&shelf).await;
-    shows(&site, &["Solaris", "Contact", "Brazil"]).await;
+    let site = Site::open(&shelf, settling(), no_pictures()).await;
+    shows(&site, &sorted).await;
 }
 
 #[tokio::test]

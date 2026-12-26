@@ -75,17 +75,20 @@ struct Pending {
     changed: (i64, i64),
     since: Instant,
     appeared: SystemTime,
+    /// Whether the first scan of the root found it.
+    is_first: bool,
     /// Whether it still has to be looked at again.
     is_open: bool,
 }
 
 impl Pending {
-    fn new(metadata: &Metadata, appeared: SystemTime) -> Self {
+    fn new(metadata: &Metadata, appeared: SystemTime, is_first: bool) -> Self {
         Self {
             version: version(metadata),
             changed: (metadata.ctime(), metadata.ctime_nsec()),
             since: Instant::now(),
             appeared,
+            is_first,
             is_open: true,
         }
     }
@@ -294,7 +297,7 @@ impl Scanner {
         let settle = self.options.settle;
         let now = known.now;
         let modified = from_nanos(version.modified);
-        let fresh = Pending::new(metadata, known.appeared);
+        let fresh = Pending::new(metadata, known.appeared, known.is_first);
         let pending = self.pending.entry(inside.to_owned()).or_insert(fresh);
         if !pending.is_same(&fresh) {
             *pending = fresh;
@@ -311,7 +314,7 @@ impl Scanner {
             version,
             node,
             // A new or lost database would otherwise call the whole library new.
-            added: if known.is_first {
+            added: if pending.is_first {
                 modified.min(now)
             } else {
                 now
@@ -370,7 +373,7 @@ impl Scanner {
             let Ok(metadata) = looked else {
                 return false;
             };
-            let now = Pending::new(&metadata, pending.appeared);
+            let now = Pending::new(&metadata, pending.appeared, pending.is_first);
             if pending.is_same(&now) {
                 has_settled = true;
             } else {

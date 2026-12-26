@@ -81,10 +81,10 @@ async fn marked(mut answer: Response) -> Response {
 async fn home(State(api): State<Api>) -> Json<Home> {
     api.library.look_soon();
     let mut films = api.library.films();
-    films.sort_by_key(|film| Reverse(film.added));
+    films.sort_by_key(|film| Reverse(film.newness()));
     films.truncate(MOST_TILES);
     let mut series = api.library.series();
-    series.sort_by_key(|series| Reverse(series.added));
+    series.sort_by_key(|series| Reverse(series.newness()));
     series.truncate(MOST_TILES);
     Json(Home {
         films: api.tiles_of(&films),

@@ -204,6 +204,11 @@ impl Item {
         self.technical = video.technical;
     }
 
+    /// Greater for what came later, and of what came together for the newer file.
+    pub fn newness(&self) -> (SystemTime, i64) {
+        (self.added, self.version.modified)
+    }
+
     /// Whether ffprobe ever found a video in it. Until then only its folder shows it.
     pub fn was_readable(&self) -> bool {
         self.technical.is_some()
@@ -290,10 +295,16 @@ pub struct Series {
     pub year: Option<u16>,
     /// In the order of their numbers; season 0 holds the specials.
     pub seasons: Vec<Season>,
-    /// When its newest episode was first seen.
-    pub added: SystemTime,
     /// Whether any of its episodes is.
     pub available: bool,
+}
+
+impl Series {
+    /// Its newest episode's.
+    pub fn newness(&self) -> Option<(SystemTime, i64)> {
+        let episodes = self.seasons.iter().flat_map(|season| &season.episodes);
+        episodes.map(|episode| episode.newness()).max()
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -544,7 +555,6 @@ fn one_series(id: SeriesId, mut episodes: Vec<Arc<Item>>) -> Option<Series> {
         return None;
     };
     let (name, year) = (series.clone(), *year);
-    let added = episodes.iter().map(|episode| episode.added).max()?;
     let available = episodes.iter().any(|episode| episode.available);
     let mut seasons: Vec<Season> = Vec::new();
     for episode in episodes {
@@ -562,7 +572,6 @@ fn one_series(id: SeriesId, mut episodes: Vec<Arc<Item>>) -> Option<Series> {
         name,
         year,
         seasons,
-        added,
         available,
     })
 }
