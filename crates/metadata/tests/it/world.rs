@@ -21,6 +21,8 @@ pub struct Known {
     pub y: u16,
     pub last: Option<u16>,
     pub m: Option<u64>,
+    /// The minutes of a series' latest episode.
+    pub last_m: Option<u64>,
     pub v: u32,
     pub c: Vec<String>,
     pub s: Vec<(u16, u16)>,
@@ -44,6 +46,12 @@ impl Known {
 
     pub fn seasons(mut self, seasons: &[(u16, u16)]) -> Self {
         self.s = seasons.to_vec();
+        self
+    }
+
+    /// Its length is told by its latest episode alone.
+    pub fn told_by_last(mut self) -> Self {
+        self.last_m = self.m.take();
         self
     }
 
@@ -158,6 +166,7 @@ impl Provider for World {
                 year: Some(entry.y),
                 last_year: None,
                 running_time: None,
+                last_episode_time: None,
                 seasons: None,
                 countries: entry.c.clone(),
             })
@@ -205,6 +214,9 @@ impl Provider for World {
                 year: Some(entry.y),
                 last_year: entry.last,
                 running_time: entry.m.map(|minutes| Duration::from_secs(minutes * 60)),
+                last_episode_time: entry
+                    .last_m
+                    .map(|minutes| Duration::from_secs(minutes * 60)),
                 overview: None,
                 genres: Vec::new(),
                 countries: entry.c.clone(),

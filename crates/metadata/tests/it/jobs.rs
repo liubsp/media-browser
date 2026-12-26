@@ -455,6 +455,7 @@ impl Provider for Memory {
             year: None,
             last_year: None,
             running_time: None,
+            last_episode_time: None,
             seasons: None,
             countries: Vec::new(),
         });

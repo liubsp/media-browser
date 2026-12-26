@@ -8,6 +8,7 @@
 //! else tells them apart: the exact year, the country, a second name, a long title or the number of a sequel.
 
 use std::fmt;
+use std::ops::Range;
 use std::time::Duration;
 
 use crate::clean::{Length, Name, Reading};
@@ -18,6 +19,9 @@ use crate::{Candidate, Clues, EntryKind, Kind};
 
 /// An entry with fewer points is never taken.
 pub(crate) const ENOUGH: i32 = 55;
+
+/// How much the episodes of a series may differ from the length told for them, and still have it.
+const SAME_LENGTH: Range<f64> = 0.89..1.12;
 
 /// Why an entry fits the clues, or doesn't.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -190,8 +194,10 @@ fn score_names(clues: &Clues, names: &[(usize, Name)], candidate: &Candidate) ->
         clues.country.as_ref().or(best.country.as_ref()),
         candidate,
     );
+    let may_be_finale = has_finale(candidate) && !clues.may_be_films;
     score.is_open = !score.has_length
-        && !(has_year
+        && !(may_be_finale
+            || has_year
             || has_country
             || best.is_unmistakable
             || is_sequel_at_another_speed
@@ -223,24 +229,38 @@ fn year(score: &mut Score, year: Option<u16>, candidate: &Candidate) -> bool {
     year == of
 }
 
+/// Whether the latest episode alone tells the length.
+fn has_finale(candidate: &Candidate) -> bool {
+    known(candidate.running_time).is_none() && known(candidate.last_episode_time).is_some()
+}
+
+/// A length that can be one.
+fn known(time: Option<Duration>) -> Option<Duration> {
+    time.filter(|time| time.as_secs() >= 60)
+}
+
 /// Films run 4 % faster on European television and discs, lose their credits or gain scenes; a shorter file may be one
 /// part of a film.
 ///
 /// Tells whether the length is the entry's, as far as anybody knows it.
 fn running_time(score: &mut Score, clues: &Clues, named: Length, candidate: &Candidate) -> bool {
-    let known = |time: Option<Duration>| time.filter(|time| time.as_secs() >= 60);
     let Some(file) = known(clues.running_time) else {
         return true;
     };
-    let Some(entry) = known(candidate.running_time) else {
+    let ratio = |entry: &Duration| file.as_secs_f64() / entry.as_secs_f64();
+    // A latest episode of about that length speaks for the others, but one of another may be a finale and tells nothing.
+    let last = known(candidate.last_episode_time);
+    let last = last.filter(|last| SAME_LENGTH.contains(&ratio(last)));
+    let Some(entry) = known(candidate.running_time).or(last) else {
         // Only films hardly anybody knows have none, but many a series.
         let is_series = candidate.id.kind() == EntryKind::Series;
         if is_series && clues.may_be_films {
             score.add(-40, "its length isn't known, and these may be films");
         }
-        return is_series && !clues.may_be_films;
+        // Next to such a finale, a namesake of the right length may turn up.
+        return is_series && !clues.may_be_films && !has_finale(candidate);
     };
-    let ratio = file.as_secs_f64() / entry.as_secs_f64();
+    let ratio = ratio(&entry);
     let lengths = format!(
         "{} min against {} min",
         file.as_secs() / 60,
@@ -248,13 +268,13 @@ fn running_time(score: &mut Score, clues: &Clues, named: Length, candidate: &Can
     );
     if candidate.id.kind() == EntryKind::Series {
         match ratio {
-            0.89..1.12 => score.add(10, format!("length {lengths}")),
+            _ if SAME_LENGTH.contains(&ratio) => score.add(10, format!("length {lengths}")),
             0.75..1.25 => {}
             // Two episodes in one file, or a length told with the advertisements.
             0.4..2.6 => score.add(-6, format!("length {lengths}")),
             _ => score.add(-20, format!("length {lengths}")),
         }
-        return (0.89..1.12).contains(&ratio);
+        return SAME_LENGTH.contains(&ratio);
     }
     // Nothing tells which of the two speeds the file runs at.
     let is_either_speed = clues

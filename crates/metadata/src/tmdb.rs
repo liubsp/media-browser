@@ -338,11 +338,10 @@ impl Provider for Tmdb {
             countries: page.countries(),
             year: year(page.date.as_deref()),
             last_year: year(page.last_air_date.as_deref()),
-            running_time: page
-                .episode_run_time
-                .first()
-                .copied()
-                .or(page.last_episode_to_air.and_then(|episode| episode.runtime))
+            running_time: page.episode_run_time.first().copied().and_then(minutes),
+            last_episode_time: page
+                .last_episode_to_air
+                .and_then(|episode| episode.runtime)
                 .and_then(minutes),
             title: page.title.unwrap_or_default(),
             original_title: page.original_title.unwrap_or_default(),
@@ -617,6 +616,7 @@ impl Page {
             other_titles: Vec::new(),
             last_year: None,
             running_time: None,
+            last_episode_time: None,
             seasons: None,
         }
     }

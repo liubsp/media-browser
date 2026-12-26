@@ -171,7 +171,12 @@ async fn a_series_comes_with_its_seasons_and_their_episodes() {
     let tmdb = tmdb(&stub);
     let series = tmdb.series(7).await.unwrap().unwrap();
     assert_eq!((series.year, series.last_year), (Some(2015), Some(2017)));
-    assert_eq!(series.running_time, Some(Duration::from_secs(45 * 60)));
+    // The latest episode's length isn't that of all.
+    let last = Some(Duration::from_secs(45 * 60));
+    assert_eq!(
+        (series.running_time, series.last_episode_time),
+        (None, last)
+    );
     assert_eq!(series.other_titles, ["Garde de nuit"]);
     let counts: Vec<_> = series
         .seasons

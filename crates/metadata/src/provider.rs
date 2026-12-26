@@ -94,6 +94,8 @@ pub struct Candidate {
     pub last_year: Option<u16>,
     /// Of the film, or of a typical episode.
     pub running_time: Option<Duration>,
+    /// Of a series' latest episode, which may be a longer finale.
+    pub last_episode_time: Option<Duration>,
     /// Each season's number and how many episodes it has; `None` while unknown, and for films.
     pub seasons: Option<Vec<(u16, u16)>>,
     /// Two-letter codes (ISO 3166-1).
@@ -142,6 +144,8 @@ pub struct Series {
     pub last_year: Option<u16>,
     /// Of a typical episode.
     pub running_time: Option<Duration>,
+    /// Of the latest episode, which may be a longer finale.
+    pub last_episode_time: Option<Duration>,
     pub overview: Option<String>,
     pub genres: Vec<String>,
     pub countries: Vec<String>,
@@ -213,6 +217,7 @@ impl Entry {
                 year: film.year,
                 last_year: None,
                 running_time: film.running_time,
+                last_episode_time: None,
                 seasons: None,
                 countries: film.countries.clone(),
             },
@@ -224,6 +229,7 @@ impl Entry {
                 year: series.year,
                 last_year: series.last_year,
                 running_time: series.running_time,
+                last_episode_time: series.last_episode_time,
                 seasons: Some(
                     series
                         .seasons

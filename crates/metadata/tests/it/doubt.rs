@@ -201,6 +201,47 @@ async fn a_series_of_the_same_name_with_episodes_of_another_length_is_not_taken(
     assert_eq!(found, is("Night Shift", 2015));
 }
 
+/// A series whose length is told by its latest episode alone, as TMDB does for many.
+fn told_by_last(minutes: u64) -> [Known; 1] {
+    let series = film("Night Shift", 2015, minutes).seasons(&[(1, 13), (2, 13)]);
+    [series.told_by_last()]
+}
+
+#[tokio::test]
+async fn a_long_finale_speaks_against_no_series() {
+    for last in [40, 52, 75, 130] {
+        let clues = episodes("Night Shift", 50, &[(1, 1)]);
+        let found = found(told_by_last(last), &clues).await;
+        assert_eq!(found, is("Night Shift", 2015), "{last} min");
+    }
+}
+
+#[tokio::test]
+async fn a_namesake_whose_length_fits_is_looked_for_beside_a_long_finale() {
+    let clues = Clues {
+        year: Some(2003),
+        ..episodes("Night Shift", 43, &[(1, 1)])
+    };
+    let mini = film("Night Shift", 2003, 90)
+        .seasons(&[(1, 2)])
+        .told_by_last();
+    // No search for 2003 shows this one, which is as likely.
+    let other = film("Night Shift", 2004, 43).seasons(&[(1, 13), (2, 20)]);
+    assert_eq!(found([mini, other], &clues).await, None);
+}
+
+#[tokio::test]
+async fn a_long_finale_tells_no_length_for_files_that_may_be_films() {
+    for (last, right) in [(75, None), (52, is("Night Shift", 2015))] {
+        let clues = Clues {
+            year: Some(2015),
+            may_be_films: true,
+            ..episodes("Night Shift", 50, &[(1, 2)])
+        };
+        assert_eq!(found(told_by_last(last), &clues).await, right, "{last} min");
+    }
+}
+
 #[tokio::test]
 async fn an_id_that_contradicts_everything_else_is_passed_over() {
     let entries = || {
