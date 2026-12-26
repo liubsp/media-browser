@@ -29,6 +29,9 @@ class LinksTest {
             assertEquals("https://media.example:8090/media/abc/Test%20Film%20(2024).mkv", intent.dataString)
             assertEquals("video/x-matroska", intent.type)
             assertEquals("Test Film", intent.getStringExtra("title"))
+            // Only Just Player is started afresh for every video.
+            val startsAfresh = intent.flags and Intent.FLAG_ACTIVITY_CLEAR_TASK != 0
+            assertEquals(name, name == "com.brouken.player", startsAfresh)
         }
     }
 
@@ -103,7 +106,7 @@ class LinksTest {
         assertNull(intent.component)
         assertNull(intent.selector)
         assertNull(intent.categories)
-        assertEquals(Intent.FLAG_ACTIVITY_NEW_TASK, intent.flags)
+        assertEquals(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK, intent.flags)
     }
 
     @Test

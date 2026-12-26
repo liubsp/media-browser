@@ -17,11 +17,13 @@ data class PlayerRequest(val player: Player, val video: Uri, val type: String?, 
      * result, Just Player no longer remembers where the video stopped.
      *
      * The player gets a task of its own, as from a browser: inside another app's task, VLC closes again at once.
+     * Just Player starts anew in it. Left with Home, it would otherwise show the title of the video before.
      */
     fun intent(): Intent = Intent(Intent.ACTION_VIEW)
         .setDataAndType(video, type)
         .setPackage(player.packageName)
         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        .apply { if (player == Player.JUST_PLAYER) addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK) }
         .apply { if (title != null) putExtra("title", title) }
 }
 
