@@ -10,6 +10,7 @@ mod kept;
 mod lasting;
 mod library;
 mod links;
+mod meanwhile;
 mod metadata;
 mod moves;
 mod probing;
