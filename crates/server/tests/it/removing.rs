@@ -461,6 +461,50 @@ async fn an_episode_that_is_moved_away_leaves_what_waits_for_it() {
     assert_eq!(shelf.link(&site.library, kept), links[0]);
 }
 
+/// The library itself looks at the file every few seconds only.
+#[tokio::test]
+async fn what_is_left_out_just_now_stays() {
+    let shelf = shelf(&[FIRST, SECOND, "Media/Dark/poster.jpg"]);
+    shelf.write("Media/.mediaignore", "poster.jpg\n");
+    let options = Options {
+        between_rules: Duration::from_secs(60 * 60),
+        gather: Duration::from_secs(60 * 60),
+        ..quick()
+    };
+    let site = Site::open(&shelf, options, no_pictures()).await;
+    let query = series(&site, "Dark");
+    let before = question(&site, &query).await;
+    shelf.write("Media/.mediaignore", "Dark S01E02.mkv\n");
+    let there = tree(&shelf, "Media");
+    later(Duration::from_secs(1)).await;
+    let reply = answer(&site, &query, &before.token).await;
+    assert_eq!(reply.status, StatusCode::CONFLICT);
+    assert!(tree(&shelf, "Media") == there);
+
+    let asked = question(&site, &query).await;
+    assert!(asked.videos == 1 && asked.others_stay);
+    agree(&site, &query, &asked).await;
+    let left: Vec<String> = tree(&shelf, "Media").into_keys().collect();
+    let kept = ["Media/Dark/Season 1/", SECOND, "Media/Dark/poster.jpg"];
+    assert_eq!(
+        left,
+        [&["Media/.mediaignore", "Media/Dark/"], &kept[..]].concat()
+    );
+
+    // Of all that was asked for, nothing may go.
+    shelf.write("Media/.mediaignore", "Season 1/\n");
+    let refused = crate::remove::asked(&site, &query).await;
+    assert_eq!(refused.status, StatusCode::FORBIDDEN);
+
+    // Nor does it count any longer than it is there.
+    shelf.remove("Media/.mediaignore");
+    let query = video(&site, SECOND);
+    let asked = question(&site, &query).await;
+    assert!(!asked.others_stay);
+    assert_eq!(agree(&site, &query, &asked).await.deleted, 2);
+    assert_eq!(tree(&shelf, "Media").len(), 0);
+}
+
 /// Of two who delete the same at once.
 #[tokio::test]
 async fn what_goes_already_is_not_deleted_twice() {

@@ -150,7 +150,7 @@ struct Inner {
     /// Of each root.
     scans: Vec<Scans>,
     disks: Vec<Disk>,
-    between_visits: Duration,
+    options: Arc<Options>,
     tasks: Mutex<JoinSet<()>>,
     /// Locked for reading by each deletion, of which there may be several.
     removing: Lock<()>,
@@ -199,7 +199,7 @@ impl Library {
             work: latest::channel(()).0,
             scans: settings.roots.iter().map(|_| Scans::default()).collect(),
             disks: settings.roots.iter().map(disk).collect(),
-            between_visits: options.between_visits,
+            options: Arc::clone(&options),
             tasks: Mutex::default(),
             removing: Lock::default(),
             closing: AtomicBool::new(false),
@@ -263,7 +263,7 @@ impl Library {
     /// being scanned or was less than a minute ago.
     pub fn look_soon(&self) {
         for scans in &self.0.scans {
-            scans.ask_if_rested(self.0.between_visits);
+            scans.ask_if_rested(self.0.options.between_visits);
         }
     }
 

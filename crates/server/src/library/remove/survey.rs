@@ -15,6 +15,7 @@ use media_browser_names::{Recognised, is_series_folder, is_shelf, recognise};
 use rustix::fs::{Mode, OFlags};
 
 use super::kinds::{self, Kind, is_companion, videos_of};
+use crate::library::Options;
 use crate::library::catalogue::{FolderId, Version};
 use crate::library::ignored::Rules;
 use crate::library::scan::{node, version};
@@ -95,6 +96,9 @@ pub struct Place {
 /// A root as the library knows it.
 pub struct View {
     pub place: Place,
+    /// What the library goes by.
+    pub known_rules: Arc<Rules>,
+    /// What the disk says now.
     pub rules: Arc<Rules>,
     /// Every video in it that isn't left out.
     pub videos: HashMap<PathBuf, Known>,
@@ -186,6 +190,12 @@ impl Place {
 }
 
 impl View {
+    /// With the rules as the disk has them now.
+    pub fn with_new_rules(self, options: &Options) -> io::Result<Self> {
+        let rules = Rules::now(&self.place.root, &self.known_rules, options)?;
+        Ok(Self { rules, ..self })
+    }
+
     pub fn count_asked(&self) -> usize {
         self.asked().count()
     }

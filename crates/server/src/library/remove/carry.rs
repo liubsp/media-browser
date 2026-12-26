@@ -4,6 +4,7 @@ use std::cmp::Reverse;
 use std::collections::{BTreeSet, HashSet};
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use super::kinds::{self, Kind};
@@ -129,7 +130,7 @@ fn remove(
             return Err(io::Error::other("its disk is gone"));
         }
         // Whoever left it out meanwhile wants to keep it.
-        if state.rules.hide(inside) {
+        if !Arc::ptr_eq(&state.rules, &view.known_rules) && state.rules.hide(inside) {
             return Err(io::Error::other("it is left out"));
         }
         let is_known = |id| catalogue.items.contains_key(id) && catalogue.leaving.contains(id);

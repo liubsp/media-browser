@@ -124,13 +124,17 @@ impl Library {
         let limit = Instant::now() + SURVEY_LIMIT;
         let mut parts = Vec::new();
         for (root, view) in self.views(target)? {
-            let view = Arc::new(view);
-            let asked = Arc::clone(&view);
-            let looked = self.0.disks[root].run(view.place.root.clone(), move || survey(&asked));
+            let (path, options) = (view.place.root.clone(), Arc::clone(&self.0.options));
+            let look = move || {
+                let view = view.with_new_rules(&options)?;
+                let survey = survey(&view)?;
+                Ok((Arc::new(view), survey))
+            };
+            let looked = self.0.disks[root].run(path.clone(), look);
             let looked = timeout_at(limit, looked).await;
             let looked = looked.map_err(std::io::Error::from).flatten().flatten();
-            let survey = looked.map_err(|error| {
-                tracing::warn!("nothing can be deleted in {:?}: {error}", view.place.root);
+            let (view, survey) = looked.map_err(|error| {
+                tracing::warn!("nothing can be deleted in {path:?}: {error}");
                 self.0.scans[root].ask();
                 Refusal::Forbidden
             })?;
@@ -168,6 +172,7 @@ impl Library {
             let state = &catalogue.roots[item.root_index];
             let view = View {
                 place: catalogue.place(item.root_index).ok_or(Refusal::Forbidden)?,
+                known_rules: Arc::clone(&state.rules),
                 rules: Arc::clone(&state.rules),
                 videos: HashMap::new(),
                 with_extras,

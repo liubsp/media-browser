@@ -4,6 +4,7 @@ use std::fs::{File, Metadata};
 use std::io::{self, ErrorKind, Read};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
@@ -54,6 +55,12 @@ impl Rules {
             Gitignore::empty()
         });
         Self { text, matcher }
+    }
+
+    /// As the file has them now. Fails if it is there and can't be read.
+    pub fn now(root: &Path, known: &Arc<Self>, options: &Options) -> io::Result<Arc<Self>> {
+        let text = RulesFile::new(root).look(&known.text, options)?;
+        Ok(text.map_or_else(|| Arc::clone(known), |text| Arc::new(Self::new(root, text))))
     }
 
     /// Whether they leave out this entry of a folder that isn't left out itself.
