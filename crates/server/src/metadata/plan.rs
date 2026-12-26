@@ -15,7 +15,7 @@ use super::clues::have_same_names;
 use super::kept::{Change, Key, read};
 use super::seen::{Seen, Subject};
 use crate::artwork;
-use crate::library::{Known, KnownFilm, KnownSeries, SeriesId};
+use crate::library::{Known, KnownFilm, KnownSeries, SeriesId, bare};
 use crate::link::MediaId;
 
 /// An episode missing from an entry that was fetched just now isn't there a moment later either.
@@ -233,9 +233,11 @@ impl Plan {
         let answer = before.and_then(|find| find.answer);
         let answer = answer.filter(|answer| self.entries.contains_key(&answer.entry));
         // A file that now has another title was taken for a film it isn't. Any other change may lead to the same entry,
-        // which stays until that is known.
-        let named = |clues: &Clues| (clues.titles.first().cloned(), clues.year);
-        let answer = answer.filter(|_| before.is_some_and(|b| named(&b.clues) == named(clues)));
+        // which stays until that is known. A series is always the same, however its files spell it.
+        let named = |clues: &Clues| (clues.titles.first().map(|title| bare(title)), clues.year);
+        let is_named_alike = before.is_some_and(|b| named(&b.clues) == named(clues));
+        let is_series = matches!(subject, Subject::Series(_));
+        let answer = answer.filter(|_| is_series || is_named_alike);
         let is_same = before.is_some_and(|find| find.clues == *clues);
         let has_job = self.jobs.contains_key(&purpose);
         if is_same && (answer.is_some() || has_job) {

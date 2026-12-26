@@ -259,11 +259,7 @@ pub struct SeriesId(MediaId);
 impl SeriesId {
     /// Spellings that differ only in case, spaces or punctuation are one series. The country is part of the name.
     fn new(name: &str, year: Option<u16>) -> Self {
-        let lower = name.nfc().collect::<String>().to_lowercase();
-        let mut key: String = lower.chars().filter(|c| c.is_alphanumeric()).collect();
-        if key.is_empty() {
-            key = lower.replace('/', " ");
-        }
+        let mut key = bare(name);
         if let Some(year) = year {
             key.push_str(&format!("/{year}"));
         }
@@ -604,6 +600,16 @@ pub(super) fn search(items: &[Arc<Item>], text: &str) -> Found {
         }
     }
     found
+}
+
+/// Alike for spellings of a name that differ only in case, spaces or punctuation.
+pub fn bare(name: &str) -> String {
+    let lower = name.nfc().collect::<String>().to_lowercase();
+    let bare: String = lower.chars().filter(|c| c.is_alphanumeric()).collect();
+    if bare.is_empty() {
+        return lower.replace('/', " ");
+    }
+    bare
 }
 
 /// Without case and accents, so that `pokemon` finds `Pokémon`.

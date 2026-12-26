@@ -5,6 +5,7 @@ mod artwork;
 mod crowd;
 mod doubts;
 mod ignored;
+mod kept;
 mod lasting;
 mod library;
 mod links;

@@ -28,6 +28,7 @@ use tokio::sync::{broadcast, watch as latest};
 use tokio::task::{JoinSet, spawn_blocking};
 use tokio::time::timeout;
 
+pub(crate) use self::catalogue::bare;
 pub use self::catalogue::{Folder, Found, Item, Season, Series, SeriesId, Subfolder, Version};
 pub use self::known::{Known, KnownFilm, KnownSeries};
 pub use self::probe::{Hdr, Technical, Track};
