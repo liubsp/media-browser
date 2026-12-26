@@ -77,10 +77,7 @@ async fn the_question_names_what_goes_and_waits_switched_off() {
         );
         assert!(main.contains("It can't be undone."));
         let only_all = path == "/delete?series=s1";
-        assert_eq!(
-            main.contains("Some other files stay, so the folder stays too."),
-            only_all
-        );
+        assert_eq!(main.contains("Some other files stay."), only_all);
         assert_eq!(
             page.all("href")
                 .into_iter()

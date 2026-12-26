@@ -54,11 +54,11 @@ const PICTURE_FOLDERS: [&str; 9] = [
 ];
 
 /// What media programs call the pictures they keep beside a film or a series.
-const USUAL: &str = "backdrop banner characterart clearart clearlogo cover discart fanart folder keyart logo movie \
-    poster series thumb tvshow";
+const USUAL: &str = "backdrop banner cdart characterart clearart clearlogo cover disc discart fanart folder keyart logo \
+    movie poster series thumb tvshow";
 
 /// These may stand with a usual name: `season01-poster`, `cover back`.
-const USUAL_WITH: &str = "all back disc front season specials";
+const USUAL_WITH: &str = "all back front season specials";
 
 /// These stand behind the name of a video as well.
 const BEHIND_VIDEO: &str = "landscape preview proof sample screen screens screenshot thumbs";
@@ -159,12 +159,12 @@ pub fn is_usual(name: &str) -> bool {
 }
 
 /// Whether a picture or a text is named after this video: `Alien-poster.jpg` for `Alien.mkv`, but neither `Alien 2.jpg`
-/// nor `Alien at night.jpg`.
+/// nor `Alien landscape.jpg`, which may be a photo's title.
 pub fn is_named_after(video: &str, name: &str) -> bool {
     let is_telling = |word: &str| has(USUAL, word) || has(BEHIND_VIDEO, word);
     stem(name).strip_prefix(stem(video)).is_some_and(|rest| {
         rest.is_empty()
-            || !rest.starts_with(char::is_alphanumeric)
+            || rest.starts_with(['-', '.'])
                 && says(rest, |word| is_telling(word) || has(USUAL_WITH, word))
                 && words(rest).any(|(word, _)| is_telling(&word))
     })

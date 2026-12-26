@@ -260,7 +260,7 @@ pub struct Removal {
     pub extras: usize,
     /// Of all of them together.
     pub bytes: u64,
-    /// Whether files of other kinds stay, and their folder with them.
+    /// Whether other files stay beside them that no page shows.
     pub others_stay: bool,
     /// Stands for exactly these files with their sizes and times. Good for one deletion.
     pub token: String,

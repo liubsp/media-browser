@@ -97,7 +97,7 @@ impl Plan {
         self.going().map(|(_, going)| going.stamp.size).sum()
     }
 
-    /// Whether something of another kind stays, and its folder with it.
+    /// Whether other files stay that no page shows, so that the question has to tell.
     pub fn others_stay(&self) -> bool {
         self.parts.iter().any(|p| !p.survey.staying.is_empty())
     }

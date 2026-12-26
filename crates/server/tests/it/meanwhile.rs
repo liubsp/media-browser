@@ -8,7 +8,7 @@ use axum::http::StatusCode;
 use media_browser_api::Removed;
 use media_browser_server::library::Options;
 
-use crate::remove::{agree, answer, later, open, question, series, tree, video};
+use crate::remove::{agree, answer, count, later, open, question, series, tree, video};
 use crate::removing::{FILM, FIRST, SECOND, THIRD, shelf, status_of};
 use crate::shelf::{Shelf, at, quick};
 use crate::site::{Site, no_pictures};
@@ -37,39 +37,98 @@ async fn nothing_goes_if_the_files_are_others_than_the_question_said() {
         site.library.rescan().await;
     }
     let asked = question(&site, &query).await;
-    assert_eq!((asked.videos, asked.subtitles, asked.extras), (3, 1, 1));
+    assert_eq!((asked.videos, asked.subtitles, asked.extras), (3, 1, 0));
     assert!(asked.others_stay);
-    assert_eq!(agree(&site, &query, &asked).await.deleted, 5);
+    assert_eq!(agree(&site, &query, &asked).await.deleted, 4);
     let left = tree(&shelf, "Media");
     let left: Vec<&str> = left.keys().map(String::as_str).collect();
-    assert_eq!(left, ["Media/Dark/", "Media/Dark/letter.docx"]);
+    let kept = ["letter.docx", "poster.jpg"].map(|name| format!("Media/Dark/{name}"));
+    assert_eq!(left, ["Media/Dark/", &kept[0], &kept[1]]);
 }
 
 #[tokio::test]
-async fn what_another_program_took_first_counts_as_deleted() {
+async fn what_another_program_took_keeps_its_files() {
     let shelf = shelf(&[
         FIRST,
         "Media/Dark/Season 1/Dark S01E01.srt",
         SECOND,
         "Media/Dark/Season 1/Dark S01E02.srt",
         THIRD,
+        "Media/Later/Brazil.1985.mkv",
     ]);
+    let silence = Silence::default();
+    let _freed = Freed(silence.clone());
+    let (disk, last) = (silence.clone(), shelf.path("Media/Later"));
     // It learns nothing by itself.
     let options = Options {
         gather: Duration::from_secs(60 * 60),
+        on_disk: Box::new(move |path| {
+            // Only scans look there.
+            if path == last {
+                disk.wait();
+            }
+            Ok(())
+        }),
         ..quick()
     };
     let site = Site::open(&shelf, options, no_pictures()).await;
     let query = format!("{}&season=1", series(&site, "Dark"));
     shelf.remove(FIRST);
     let asked = question(&site, &query).await;
-    // The subtitles of the one that went belong to nothing else.
-    assert_eq!((asked.videos, asked.subtitles, asked.extras), (2, 2, 0));
+    assert_eq!((asked.videos, asked.subtitles, asked.extras), (2, 1, 0));
+    assert!(asked.others_stay);
     shelf.remove(SECOND);
-    let done = agree(&site, &query, &asked).await;
-    assert_eq!((done.deleted, done.refused.len()), (4, 0));
-    assert!(tree(&shelf, "Media").is_empty());
+    let there = tree(&shelf, "Media");
+    later(Duration::from_secs(1)).await;
+    let reply = answer(&site, &query, &asked.token).await;
+    assert_eq!(reply.status, StatusCode::CONFLICT);
+    assert!(tree(&shelf, "Media") == there);
+
+    let asked = question(&site, &query).await;
+    assert_eq!((asked.videos, asked.subtitles, asked.extras), (1, 0, 0));
+    silence.begin();
+    assert_eq!(agree(&site, &query, &asked).await.deleted, 1);
+    // None of them is shown any more, even before a scan ends.
     assert!(site.library.series().is_empty());
+    silence.end();
+    let left: Vec<String> = tree(&shelf, "Media/Dark/Season 1").into_keys().collect();
+    let kept = [1, 2].map(|number| format!("Media/Dark/Season 1/Dark S01E0{number}.srt"));
+    assert_eq!(left, kept);
+}
+
+/// It lives on, and so does what belongs to it.
+#[tokio::test]
+async fn a_video_that_is_moved_before_the_answer_keeps_its_files() {
+    for (from, to, others) in [
+        (
+            "Media/Alien.mkv",
+            "Media/Alien (1979).mkv",
+            &["Alien.srt", "Alien.nfo"][..],
+        ),
+        (
+            "Media/Alien/Alien.mkv",
+            "Media/Alien.mkv",
+            &["Alien/Alien.srt", "Alien/poster.jpg"],
+        ),
+    ] {
+        let shelf = shelf(&[from]);
+        for other in others {
+            shelf.add(&format!("Media/{other}"));
+        }
+        let site = open(&shelf).await;
+        let link = shelf.link(&site.library, from);
+        let query = video(&site, from);
+        let asked = question(&site, &query).await;
+        assert_eq!(count(&asked), 3);
+        shelf.rename(from, to);
+        let there = tree(&shelf, "Media");
+        later(Duration::from_secs(1)).await;
+        let reply = answer(&site, &query, &asked.token).await;
+        assert_eq!(reply.status, StatusCode::CONFLICT);
+        assert!(tree(&shelf, "Media") == there);
+        site.library.rescan().await;
+        assert_eq!(shelf.link(&site.library, to), link);
+    }
 }
 
 #[tokio::test]
@@ -252,4 +311,30 @@ async fn what_is_left_out_just_now_stays() {
     assert!(!asked.others_stay);
     assert_eq!(agree(&site, &query, &asked).await.deleted, 2);
     assert_eq!(tree(&shelf, "Media").len(), 0);
+}
+
+/// Whoever writes that wants to keep what didn't go yet.
+#[tokio::test]
+async fn what_is_left_out_while_it_goes_stays() {
+    let poster = "Media/Dark/poster.jpg";
+    let shelf = shelf(&[FIRST, poster]);
+    let silence = Silence::default();
+    let _freed = Freed(silence.clone());
+    let options = held(&shelf, &silence);
+    let site = Site::open(&shelf, options, no_pictures()).await;
+    let query = series(&site, "Dark");
+    let asked = question(&site, &query).await;
+    silence.begin();
+    let meanwhile = async {
+        soon(|| silence.waiting() == 1).await;
+        shelf.write("Media/.mediaignore", "poster.jpg\n");
+        site.library.rescan().await;
+        silence.end();
+    };
+    let (done, ()) = tokio::join!(agree(&site, &query, &asked), meanwhile);
+    assert_eq!(
+        (done.deleted, done.refused),
+        (1, vec!["poster.jpg".to_owned()])
+    );
+    assert!(shelf.path(poster).exists());
 }

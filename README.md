@@ -21,9 +21,9 @@ Videos open in Just Player or VLC on Android and Google TV, and in VLC on iPhone
 a small playlist for it. What was played lately is remembered in each browser alone.
 
 Deleting a film, an episode, a season or a series asks first, and takes the files from the disk at once, not to a trash. Its
-subtitles go with it, and so do pictures and texts that are named after it. Once no other video is left in its folder, so do
-samples, extras and other pictures and texts that surely came with it, such as `poster.jpg`, and then the folder if it is
-empty. In doubt a file stays, and the question says so.
+subtitles go with it, and so do pictures and texts that are named after it. The rest of its folder, such as `poster.jpg`,
+samples and extras, goes completely or not at all: only if no other video is left there and every file surely came with the
+video. The question says if others stay.
 
     cargo test --workspace
     node --test --test-concurrency=1 crates/web/assets/test/*.test.mjs

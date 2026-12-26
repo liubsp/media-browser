@@ -108,7 +108,7 @@ async fn a_clip_takes_nobodys_papers_and_pictures() {
     assert!(question.others_stay);
 }
 
-/// A number is no season for certain, and even around a season not everything is the series'.
+/// A number is no season for certain, and even around a season there may be other things.
 #[tokio::test]
 async fn what_lies_above_goes_only_with_a_series_of_its_own() {
     let clips = ["Media/Fotos/3/01.mp4", "Media/Fotos/3/02.mp4"];
@@ -133,9 +133,6 @@ async fn what_lies_above_goes_only_with_a_series_of_its_own() {
     let gone = [
         "Media/Sonstiges/Season 1/Coral S01E01.mkv",
         "Media/Sonstiges/Season 1/",
-        "Media/Sonstiges/poster.jpg",
-        "Media/Sonstiges/season01-poster.jpg",
-        "Media/Sonstiges/tvshow.nfo",
     ];
     let episode = video(&site, gone[0]);
     let question = takes(&shelf, &site, &episode, &gone).await;
@@ -188,19 +185,145 @@ async fn a_photo_with_the_name_of_a_clip_stays() {
     takes(&shelf, &site, &video(&site, clip), &[clip]).await;
 }
 
-/// A journey is named by its place and year, too.
+/// Journeys and parties have a year, a place in capitals and discs, too.
 #[tokio::test]
-async fn a_year_alone_makes_no_release() {
-    for folder in ["Lisbon 2019", "Lisbon (2019)"] {
+async fn a_release_has_a_quality_or_a_season_in_its_name() {
+    for folder in [
+        "Lisbon 2019",
+        "Lisbon (2019)",
+        "Urlaub-USA",
+        "Hochzeit CD1",
+        "Konzert DVD",
+    ] {
         let film = format!("Media/{folder}/{folder}.mp4");
-        let shelf = shelf_of(&[&film, &format!("Media/{folder}/notes.txt")]);
+        let shelf = shelf_of(&[&film, &format!("Media/{folder}/passwords.txt")]);
         for number in 0..20 {
             shelf.add(&format!("Media/{folder}/IMG-WA{number:04}.jpg"));
         }
         let site = open(&shelf).await;
         let question = takes(&shelf, &site, &video(&site, &film), &[&film]).await;
-        assert!(question.others_stay);
+        assert!(question.others_stay, "{folder}");
     }
+}
+
+#[tokio::test]
+async fn folders_for_pictures_go_only_with_a_release() {
+    for (folder, picture) in [
+        ("Handy", "Screenshots/Pass.jpg"),
+        ("Bewerbung", "Cover/anschreiben.jpg"),
+        ("Kurs", "Proof/zeugnis.jpg"),
+        ("Alien.1979.1080p.WEB-GROUP", "Proof/zeugnis.txt"),
+    ] {
+        let film = format!("Media/{folder}/{folder}.mp4");
+        let others = ["poster.jpg", picture].map(|name| format!("Media/{folder}/{name}"));
+        let shelf = shelf_of(&[&film, &others[0], &others[1]]);
+        let site = open(&shelf).await;
+        let question = takes(&shelf, &site, &video(&site, &film), &[&film]).await;
+        assert!(question.others_stay, "{picture}");
+    }
+}
+
+/// The folder stays then, and nobody has to guess what is missing in it.
+#[tokio::test]
+async fn one_file_that_may_be_somebodys_keeps_all_of_them() {
+    let own = [
+        "Media/Alien/Alien.mkv",
+        "Media/Alien/Alien.srt",
+        "Media/Alien/Alien.nfo",
+        "Media/Alien/Subs/Alien.de.srt",
+    ];
+    let along = [
+        "Media/Alien/poster.jpg",
+        "Media/Alien/movie.nfo",
+        "Media/Alien/disc.png",
+        "Media/Alien/extrafanart/fanart1.jpg",
+        "Media/Alien/.DS_Store",
+        "Media/Alien/Sample/sample.mkv",
+        "Media/Alien/Extras/Making of.mkv",
+        "Media/Alien/Subs/German.srt",
+    ];
+    let folders = ["", "Sample/", "Extras/", "Subs/", "empty/", "extrafanart/"];
+    let folders = folders.map(|folder| format!("Media/Alien/{folder}"));
+    for odd in [
+        None,
+        Some("passwords.txt"),
+        Some("beach.jpg"),
+        Some("song.mp3"),
+        Some("Aliens.wmv"),
+        Some("Art/drawing.png"),
+        Some("Extras/interview.mka"),
+        Some("Subs/notes.txt"),
+        Some("a link"),
+    ] {
+        let shelf = shelf_of(&[&own[..], &along].concat());
+        std::fs::create_dir(shelf.path("Media/Alien/empty")).unwrap();
+        match odd {
+            Some("a link") => {
+                shelf.add("elsewhere/notes.txt");
+                let to = shelf.path("Media/Alien/a link");
+                symlink(shelf.path("elsewhere"), to).unwrap();
+            }
+            Some(odd) => shelf.add(&format!("Media/Alien/{odd}")),
+            None => {}
+        }
+        let site = open(&shelf).await;
+        let mut gone = own.to_vec();
+        if odd.is_none() {
+            gone.extend(along);
+            gone.extend(folders.iter().map(String::as_str));
+        }
+        let question = takes(&shelf, &site, &video(&site, own[0]), &gone).await;
+        assert_eq!(question.others_stay, odd.is_some(), "{odd:?}");
+    }
+}
+
+#[tokio::test]
+async fn one_file_that_may_be_somebodys_keeps_the_series_folder() {
+    let first = [
+        "Media/Coral/Season 1/Coral S01E01.mkv",
+        "Media/Coral/Season 1/cover.jpg",
+    ];
+    let second = [
+        "Media/Coral/Season 2/Coral S02E01.mkv",
+        "Media/Coral/Season 2/cover.jpg",
+    ];
+    let seasons = ["Media/Coral/Season 1/", "Media/Coral/Season 2/"];
+    let above = ["Media/Coral/poster.jpg", "Media/Coral/tvshow.nfo"];
+    let all = [&first[..], &second, &above].concat();
+    for (odd, gone) in [
+        // A season's folder can still go.
+        (
+            "Media/Coral/letter.txt",
+            [&first[..], &second, &seasons].concat(),
+        ),
+        (
+            "Media/Coral/Season 1/letter.txt",
+            [&first[..1], &second, &seasons[1..]].concat(),
+        ),
+    ] {
+        let shelf = shelf_of(&all);
+        shelf.add(odd);
+        let site = open(&shelf).await;
+        let question = takes(&shelf, &site, &series(&site, "Coral"), &gone).await;
+        assert!(question.others_stay, "{odd}");
+    }
+}
+
+/// `Lisbon landscape` is a photo's title.
+#[tokio::test]
+async fn a_hyphen_or_a_dot_stands_behind_the_name_of_a_video() {
+    let gone = [
+        "Media/Lisbon.mp4",
+        "Media/Lisbon-landscape.jpg",
+        "Media/Lisbon.poster.jpg",
+    ];
+    let shelf = shelf_of(&gone);
+    add(
+        &shelf,
+        &["Media/Lisbon landscape.jpg", "Media/Lisbon Screenshot.png"],
+    );
+    let site = open(&shelf).await;
+    takes(&shelf, &site, &video(&site, gone[0]), &gone).await;
 }
 
 /// However many videos there are.
@@ -256,7 +379,6 @@ async fn subtitles_in_a_folder_of_their_episode_go_with_it() {
 #[tokio::test]
 async fn an_episode_among_the_subtitles_is_an_episode() {
     let first = "Media/Coral/Season 1/Coral S01E01.mkv";
-    let second = "Media/Coral/Season 1/Subs/Coral S01E01/Coral S01E02.mkv";
     let others = [
         "Media/Coral/Season 1/Subs/Coral S01E01/English.srt",
         "Media/Coral/Season 1/Coral S01E02.nfo",
@@ -267,18 +389,22 @@ async fn an_episode_among_the_subtitles_is_an_episode() {
         "Media/Coral/Season 1/",
         "Media/Coral/Season 1/Subs/",
         "Media/Coral/Season 1/Subs/Coral S01E01/",
+        "Media/Coral/Season 1/Subs/Coral S01E01/More/",
     ];
-    let shelf = shelf_of(&[first, &format!("{second}.part")]);
-    add(&shelf, &others);
-    let site = open(&shelf).await;
-    let question = takes(&shelf, &site, &video(&site, first), &[first]).await;
-    assert!(question.others_stay);
-    shelf.add(first);
-    shelf.rename(&format!("{second}.part"), second);
-    site.library.rescan().await;
-    let gone = [&[first, second], &others[..], &folders].concat();
-    let question = takes(&shelf, &site, &series(&site, "Coral"), &gone).await;
-    assert_eq!(question.videos, 2);
+    for (folders, folder) in [(&folders[..4], folders[3]), (&folders, folders[4])] {
+        let second = &*format!("{folder}Coral S01E02.mkv");
+        let shelf = shelf_of(&[first, &format!("{second}.part")]);
+        add(&shelf, &others);
+        let site = open(&shelf).await;
+        let question = takes(&shelf, &site, &video(&site, first), &[first]).await;
+        assert!(question.others_stay);
+        shelf.add(first);
+        shelf.rename(&format!("{second}.part"), second);
+        site.library.rescan().await;
+        let gone = [&[first, second], &others[..], folders].concat();
+        let question = takes(&shelf, &site, &series(&site, "Coral"), &gone).await;
+        assert_eq!(question.videos, 2);
+    }
 }
 
 /// It is a film or an episode all the same, and what lies there may be its own.

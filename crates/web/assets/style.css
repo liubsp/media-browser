@@ -112,7 +112,7 @@
  *             <button type="button" aria-disabled="true" class="button button--danger" data-icon="delete" data-danger>
  *               <span class="if-asked">Delete</span><span class="if-sent">Deleting…</span></button>
  *             <a class="button if-sent" data-up href="(a page that stays)">Back to the series</a></form>
- *         Where files stay behind, the sentence goes on: Some other files stay, so the folder stays too.
+ *         Where files stay behind, the sentence goes on: Some other files stay.
  *         `shown` stands for exactly the files this page named, such as a checksum over the list of their paths, sizes and
  *         times. The server deletes only when it still fits, and otherwise asks again, with a .notice before the form.
  *         It refuses a form without it. .if-sent shows in place of .if-asked while the answer is awaited; the way out

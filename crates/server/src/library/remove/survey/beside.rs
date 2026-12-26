@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use super::{Level, Names, Role, Survey, View, What, Whose, Within};
 use crate::library::remove::disk::Sort;
-use crate::library::remove::kinds::{self, Kind};
+use crate::library::remove::kinds::{self, Companion, Kind};
 use crate::stream::stem;
 
 /// More pictures and texts in one folder that aren't named after a video are somebody's collection.
@@ -34,10 +34,15 @@ impl View {
     ) -> io::Result<()> {
         let names = match within {
             Within::Subtitles(of) => of,
-            Within::Own | Within::Pictures => own,
+            _ => own,
         };
         let all = names.all();
         let folder = &own.folder;
+        // Where an episode lies among them, they may be its own.
+        let of_one = match within {
+            Within::SubtitlesOf(place) if all.is_empty() && !level.is_kept => Some(place),
+            _ => None,
+        };
         let mut leftovers = Vec::new();
         let mut litter = Vec::new();
         for (name, inside, sort) in files {
@@ -48,36 +53,42 @@ impl View {
                 continue;
             };
             match kinds::kind(name) {
-                Kind::Subtitles => match names.whose(&kinds::videos_of(&all, name)) {
-                    Whose::Asked(behind) => {
-                        let going = self.going(inside, behind, What::Subtitles)?;
-                        survey.files.extend(going);
+                Kind::Subtitles => {
+                    let whose = match of_one {
+                        Some(place) => Whose::Asked(place.to_owned()),
+                        None => names.whose(&kinds::videos_of(&all, name)),
+                    };
+                    match whose {
+                        Whose::Asked(behind) => {
+                            let going = self.going(inside, behind, What::Subtitles)?;
+                            survey.files.extend(going);
+                        }
+                        _ if loose => level.stays(inside),
+                        _ => {
+                            let going = self.going(inside, folder.clone(), What::Subtitles)?;
+                            level.along.extend(going);
+                        }
                     }
-                    _ if loose => level.stays(inside),
-                    _ => {
-                        let going = self.going(inside, folder.clone(), What::Subtitles)?;
-                        level.along.extend(going);
-                    }
-                },
-                Kind::Unplayed => level.hides(inside),
+                }
                 Kind::Closing => {}
                 Kind::Unknown if sort == Sort::Link => self.link(name, inside, loose, level)?,
-                Kind::Unknown => level.stays(inside),
-                Kind::Litter if loose => level.stays(inside),
-                Kind::Litter => {
-                    litter.push((name.strip_prefix("._").map(str::to_owned), inside));
-                }
+                Kind::Unplayed | Kind::Unknown => level.stays(inside),
+                Kind::Litter => litter.push((name.to_owned(), inside)),
                 kind => leftovers.push((name.to_owned(), kind, inside)),
             }
         }
         self.leftovers(leftovers, (within, own), loose, level, survey)?;
-        for (of, inside) in litter {
+        for (name, inside) in litter {
             // A Mac keeps in `._name` what the disk has no place for in `name`.
-            let stays = |of: String| {
-                let of = folder.join(of);
-                level.staying.contains(&of) || survey.staying.contains(&of)
-            };
-            if of.is_some_and(stays) {
+            let of = name.strip_prefix("._").map(|name| folder.join(name));
+            let of = survey
+                .files
+                .iter()
+                .find(|going| Some(&going.inside) == of.as_ref());
+            if let Some(behind) = of.map(|of| of.behind.clone()) {
+                let going = self.going(inside, behind, What::Other)?;
+                survey.files.extend(going);
+            } else if loose {
                 level.stays(inside);
             } else {
                 let going = self.going(inside, folder.clone(), What::Other)?;
@@ -97,17 +108,21 @@ impl View {
         level: &mut Level,
         survey: &mut Survey,
     ) -> io::Result<()> {
-        let is_release = LazyCell::new(|| self.is_release(&own.folder));
+        let (release, are_pictures) = match within {
+            Within::Pictures(around) => (around, true),
+            _ => (&*own.folder, false),
+        };
+        let is_release = LazyCell::new(|| self.is_release(release));
         let mut along = Vec::new();
         for file in &files {
             if self.named(file, &files, own, loose, level, survey)? {
                 continue;
             }
             let (name, kind, inside) = file;
-            let is_sure = matches!(within, Within::Pictures)
-                || *kind == Kind::Description
-                || *kind == Kind::Picture && kinds::is_usual(name);
-            if loose || !is_sure && !*is_release {
+            let is_picture = *kind == Kind::Picture;
+            let is_sure = *kind == Kind::Description
+                || is_picture && (kinds::is_usual(name) || are_pictures && *is_release);
+            if loose || !is_sure && (are_pictures || !*is_release) {
                 level.stays(inside.clone());
             } else if is_sure {
                 along.push((inside.clone(), LARGEST_LEFTOVER));
@@ -116,8 +131,9 @@ impl View {
             }
         }
         if along.len() > MOST_LEFTOVERS {
-            let along = along.into_iter();
-            level.staying.extend(along.map(|(inside, _)| inside));
+            for (inside, _) in along {
+                level.stays(inside);
+            }
             return Ok(());
         }
         for (inside, largest) in along {
@@ -186,22 +202,22 @@ impl View {
             Some(going) if is_asked => survey.files.push(going),
             Some(going) => level.along.push(going),
             // It has the name of what goes, so the question tells of it wherever it lies.
-            None if is_asked => {
-                survey.staying.insert(inside.clone());
+            None => {
+                if is_asked {
+                    survey.staying.insert(inside.clone());
+                }
+                level.stays(inside.clone());
             }
-            None => level.stays(inside.clone()),
         }
         Ok(true)
     }
 
-    /// A link that isn't named like a file. Of a link only the link goes, so what it leads to doesn't matter, unless that
-    /// may be other films or episodes.
+    /// A link that isn't named like a file. Of a link only the link goes, so what it leads to doesn't matter, unless the
+    /// pages show it.
     fn link(&self, name: &str, inside: PathBuf, loose: bool, level: &mut Level) -> io::Result<()> {
         if self.holds(&inside, Role::Shown) {
             level.shows();
-        } else if kinds::companion(name).is_none() {
-            level.hides(inside);
-        } else if loose {
+        } else if loose || matches!(kinds::companion(name), None | Some(Companion::Pictures)) {
             level.stays(inside);
         } else {
             let folder = inside.parent().unwrap_or(Path::new("")).to_owned();

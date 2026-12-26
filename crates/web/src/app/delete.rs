@@ -278,7 +278,7 @@ pub async fn question_page(cx: &Cx) -> Result<impl View> {
                 <p>
                     "This deletes the files from the disk. It can't be undone."
                     if others_stay {
-                        " Some other files stay, so the folder stays too."
+                        " Some other files stay."
                     }
                 </p>
                 if let Some(why) = why {

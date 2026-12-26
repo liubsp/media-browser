@@ -253,9 +253,6 @@ async fn a_film_beside_another_leaves_what_may_be_the_others() {
         &[
             "Media/Alien/Alien 2 1986.mkv",
             "Media/Alien/Alien 2 1986.en.srt",
-            "Media/Alien/poster.jpg",
-            "Media/Alien/Sample/sample.mkv",
-            "Media/Alien/Sample/",
         ],
     )
     .await;
@@ -426,12 +423,7 @@ async fn what_nobody_knows_stays_and_so_does_its_folder() {
         &shelf,
         &site,
         &video(&site, "Media/Alien/Alien.1979.mkv"),
-        &[
-            "Media/Alien/Alien.1979.mkv",
-            "Media/Alien/Alien.1979.srt",
-            "Media/Alien/cover.jpg",
-            "Media/Alien/Extras/interview.mkv",
-        ],
+        &["Media/Alien/Alien.1979.mkv", "Media/Alien/Alien.1979.srt"],
     )
     .await;
     assert!(question.others_stay);
@@ -660,7 +652,7 @@ async fn what_is_left_out_stays_and_the_question_says_so() {
     );
     let site = open(&shelf).await;
     let query = video(&site, "Media/Alien/Alien.1979.mkv");
-    let gone = ["Media/Alien/Alien.1979.mkv", "Media/Alien/cover.jpg"];
+    let gone = ["Media/Alien/Alien.1979.mkv"];
     assert!(takes(&shelf, &site, &query, &gone).await.others_stay);
     // One that is left out is an episode all the same, so the pictures there may be its own.
     let query = series(&site, "Dark");
