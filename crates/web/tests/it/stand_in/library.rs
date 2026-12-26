@@ -168,16 +168,21 @@ impl Library {
     }
 
     pub fn home(&self) -> Home {
-        let added = self.added.iter().filter_map(|id| self.item(id)).map(tile);
+        let all_series = self.series_tiles();
+        let added = self.added.iter().filter_map(|id| {
+            let series = || all_series.iter().find(|series| series.id == *id).cloned();
+            self.item(id).map(tile).or_else(series)
+        });
         let mut films = self.tiles();
         // Others than those that are new, so that no film stands on the page twice.
         let new = films.len().min(44);
         films.rotate_left(new);
         films.truncate(30);
-        let mut series = self.series_tiles();
+        let recently_added = added.take(MOST_TILES).collect();
+        let mut series = all_series;
         series.truncate(MOST_TILES);
         Home {
-            recently_added: added.take(MOST_TILES).collect(),
+            recently_added,
             films,
             series,
         }
