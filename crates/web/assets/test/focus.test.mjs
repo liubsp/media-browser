@@ -365,7 +365,7 @@ test("arrows leave a text field only at the ends of its text", () => on(TV, "/se
 
 test("on a phone one tap opens, a row swipes, and going back keeps both places", () => on(PHONE, "/", async (page) => {
   assert.equal(await page.run("document.activeElement.tagName"), "BODY");
-  await page.call("Input.synthesizeScrollGesture", { x: 300, y: 380, xDistance: -250, yDistance: 0, gestureSourceType: "touch" });
+  await page.swipeLeft(300, 380, 250);
   await page.still();
   const swiped = await page.run(`document.querySelector("#added [data-track]").scrollLeft`);
   assert.ok(swiped > 100);

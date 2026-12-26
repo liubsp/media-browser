@@ -203,6 +203,15 @@ async function openPage(send, listeners, { width, height, scale = 1, touch = fal
       await page.letGo();
     },
 
+    /** Draws a finger from here to the left. (`Input.synthesizeScrollGesture` never moves the finger on Linux.) */
+    async swipeLeft(x, y, by) {
+      await page.touch(x, y);
+      for (let gone = 10; gone <= by; gone += 10) {
+        await call("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: x - gone, y }] });
+      }
+      await page.letGo();
+    },
+
     async click(x, y) {
       const at = { x, y, button: "left", clickCount: 1 };
       await call("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
