@@ -258,7 +258,7 @@ describe("after deleting", { concurrency: 3 }, () => {
       await set().on(TV, "/series/s1", async (page, { seen }) => {
         await page.run(`location.href = "/episode/e37"; 0`);
         await at(page, "/episode/e37");
-        await page.keys("ArrowRight", "Enter");
+        await page.keys("ArrowRight", "ArrowRight", "Enter");
         await at(page, "/delete?item=e37");
         await confirm(page);
         await page.until(`${WHERE} === "/series/s1" && !(${LINKS("season-3")}).includes("/episode/e37")

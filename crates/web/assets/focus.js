@@ -14,6 +14,8 @@
 //   data-up     on the link one level up; the first one in sight counts. Escape follows it too. When the page before is
 //               the one it names, not counting questions before deleting, it goes back in the history, so that the
 //               place there is kept.
+//   data-next   on the link to the next episode. It takes this page's place in the history, so that after an evening of
+//               episodes one step back leads to where the first was opened, and there to the last one.
 //   data-spot   on the header that shows the details of the focused tile, see style.css. It holds elements with the
 //               classes spot-over, spot-title, spot-meta and spot-text; the server fills them for a page where no
 //               tile has the focus. `data-over` is the line above the title while a tile has the focus. A title
@@ -119,10 +121,10 @@
   /** The place in the nearest zone on that side. */
   function across(zone, from, { side, sign }) {
     const all = allZones();
+    const at = all.indexOf(zone);
     const here = (side ? from : zone).getBoundingClientRect();
     // To the side a zone begins and ends where its items do: its box may run on beneath what is fixed there.
     const begin = (zone) => shapeOf(zone).items[0].getBoundingClientRect().left;
-    const at = all.indexOf(zone);
     const end = (zone) => shapeOf(zone).items.slice(0, shapeOf(zone).line).pop().getBoundingClientRect().right;
     let nearest = null;
     let least = Infinity;
@@ -161,8 +163,6 @@
     return near[far.indexOf(Math.min(...far))];
   }
 
-  /** The item at the place a zone had: the same link, else the one standing there now. */
-  function recall(zone, place = places.get(nameOf(zone))) {
   /** Of links to places on this page, the one that leads to where this item stands or last before it. */
   function letterOf(links, item) {
     return links.filter((link) => {
@@ -171,6 +171,8 @@
     }).pop();
   }
 
+  /** The item at the place a zone had: the same link, else the one standing there now. */
+  function recall(zone, place = places.get(nameOf(zone))) {
     if (!place) return null;
     const { items } = shapeOf(zone);
     if (items[place.index] && keyOf(items[place.index]) === place.key) return items[place.index];
@@ -352,6 +354,37 @@
     } catch (_) { /* storage is off or full: the page then opens at its start */ }
   }
 
+  /** From which episode one went on to which, as `data-next` leads. */
+  function wentOn() {
+    try {
+      return JSON.parse(sessionStorage.getItem("went on")) || {};
+    } catch (_) {
+      return {};
+    }
+  }
+
+  function setWentOn(from, to) {
+    const { [from]: _, [to]: __, ...further } = wentOn(); // no way leads back to where it began
+    if (to) further[from] = to;
+    try {
+      sessionStorage.setItem("went on", JSON.stringify(further));
+    } catch (_) { /* then Back leads to the episode one began with */ }
+  }
+
+  /** Whoever left a page for an episode and went on from there comes back to the last one, where the page has it. */
+  function comeBack() {
+    const further = wentOn();
+    let isDone = false;
+    for (const place of places.values()) {
+      let { key } = place;
+      while (further[key]) key = further[key];
+      if (key === place.key || !allZones().some((zone) => shapeOf(zone).items.some((item) => keyOf(item) === key))) continue;
+      place.key = key;
+      isDone = true;
+    }
+    if (isDone) sessionStorage.removeItem("went on"); // from now on, whoever chooses an earlier one means it
+  }
+
   function scrollTrack(name, by) {
     const row = named(name);
     const track = row && row.querySelector("[data-track]");
@@ -473,6 +506,10 @@
     if (steps) {
       event.preventDefault();
       history.go(-steps);
+    } else if (link.matches("[data-next]")) {
+      event.preventDefault();
+      setWentOn(location.pathname, link.getAttribute("href"));
+      location.replace(link.href);
     } else if (link.matches("[href^='#']")) { // a letter: leads to its first title, without a step in the history
       const item = document.getElementById(link.hash.slice(1));
       if (!item) return;
@@ -489,6 +526,11 @@
     fit();
   });
   addEventListener("pagehide", save);
+  addEventListener("pageshow", ({ persisted }) => { // the browser kept the page as it was
+    if (persisted) comeBack();
+    const item = persisted && root.dataset.input === "keys" && last && recall(zoneOf(last));
+    if (item && item !== last) go(item, false);
+  });
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "hidden") save();
   });
@@ -556,10 +598,12 @@
   // Opening the page
 
   history.scrollRestoration = "manual";
+  setWentOn(location.pathname); // whoever comes back from here comes back to this one
   root.dataset.input = likelyInput();
   const before = saved();
   if (before) {
     before.places.forEach(([name, place]) => places.set(name, place));
+    comeBack();
     before.lefts.forEach(([name, by]) => scrollTrack(name, by));
     scrollTo(0, before.top);
   }

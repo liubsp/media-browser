@@ -51,6 +51,7 @@
  *             <p class="video-meta">2024 <span>2 h 46 min</span> <span class="badge">4K</span></p>
  *             <div class="actions" data-row id="actions">
  *               <a class="button button--main" data-start data-play data-icon="play" href="…">Play</a>
+ *               [<a class="button" data-next href="…">Next episode</a>] on the page of an episode that has one
  *               [<a class="button button--quiet" data-icon="delete" href="…">Delete</a>]</div>
  *             [<p class="video-player">how a computer plays it</p>]
  *             <p class="notice" role="status" [data-no-player="…"] data-no-answer="…" hidden></p>, see open.js
@@ -607,6 +608,12 @@ main > .about { margin: 0 calc(var(--edge) - 0.75rem) 0.75rem; }
 .message .actions { margin-top: 1.75rem; }
 .files { margin: 1rem -0.75rem 0; padding: 0.5rem 0.75rem 0.5rem 2rem; border-radius: 0.5rem; overflow-wrap: anywhere; }
 
+/* Play, Next episode and Delete beside each other on a phone */
+@media (max-width: 599px) {
+  .video .actions { gap: 0.35rem; }
+  .video .button { padding-inline: 0.85rem; }
+}
+
 /* Tablets, and phones on their side */
 
 @media (min-width: 600px) {
@@ -673,6 +680,8 @@ main > .about { margin: 0 calc(var(--edge) - 0.75rem) 0.75rem; }
   .spot-meta { margin-top: 0; }
   .head { padding-top: 1.2rem; }
   .letters { top: 12rem; }
+  [data-screen=tv] .lettered .grid { margin-right: 0; margin-left: var(--aside); }
+  [data-screen=tv] .letters { right: auto; left: calc(var(--edge) - 0.6rem); }
   .letters a { max-height: 1.8rem; }
   .search { padding-top: 1rem; }
   .spot-text { margin-top: 0.15rem; max-width: 46rem; overflow: hidden; font-size: 0.9rem; white-space: nowrap; text-overflow: ellipsis; }
@@ -680,8 +689,6 @@ main > .about { margin: 0 calc(var(--edge) - 0.75rem) 0.75rem; }
     display: -webkit-box;
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 2;
-  [data-screen=tv] .lettered .grid { margin-right: 0; margin-left: var(--aside); }
-  [data-screen=tv] .letters { right: auto; left: calc(var(--edge) - 0.6rem); }
     font-size: 1.45rem;
     white-space: normal;
   }

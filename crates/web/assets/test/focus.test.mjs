@@ -332,7 +332,7 @@ test("an episode is called an episode, and leads back to its series", () => on(T
   await page.key("Enter");
   await page.until(`location.pathname === "${link}" && document.activeElement.textContent === "Play"`);
   assert.doesNotMatch(await page.run("document.body.innerText"), /film/i);
-  await page.keys("ArrowRight", "Enter");
+  await page.keys("ArrowRight", "ArrowRight", "Enter");
   await page.until(`document.activeElement.innerText === "Keep"`);
   assert.match(await page.run("document.body.innerText"), /Delete episode 5 of season 2 of Harbour Lights\?/);
   await page.key("Enter");

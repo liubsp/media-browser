@@ -416,6 +416,52 @@ async fn refreshing_tells_the_script_what_came_and_leads_a_plain_form_back() {
         .send(Method::POST, "/refresh", asks(), String::new())
         .await;
     assert_eq!(answer.status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(tv.post("/refresh", "").await.leads_to(), "/more");
+}
+
+#[tokio::test]
+async fn an_episode_leads_on_to_the_next_one() {
+    let site = Site::new().await;
+    let tv = site.browser(TV);
+    let next = async |path: &str| {
+        let page = tv.open(path).await;
+        let (_, next) = page.main().split_once("data-next=\"\" href=\"")?;
+        Some(next.split('"').next().unwrap().to_owned())
+    };
+    let is = |id: &str| Some(format!("/episode/{id}"));
+    assert_eq!(next("/episode/e25").await, is("e26"));
+    assert_eq!(
+        next("/episode/e28").await,
+        is("e31"),
+        "over the end of a season"
+    );
+    assert_eq!(next("/episode/e38").await, None, "the last one");
+    assert_eq!(next("/film/0").await, None);
+
+    site.server.library(|library| {
+        let seasons = &mut library.series[0].seasons;
+        // A file with episodes 5 and 6, beside one of episode 6 alone.
+        seasons[1].episodes[4].place.episodes = vec![5, 6];
+        // Two files of episode 7, the first of them on a disk that is away.
+        let mut other = seasons[1].episodes[6].clone();
+        other.file.id = "e27x".to_owned();
+        seasons[1].episodes[6].file.available = false;
+        seasons[1].episodes.insert(7, other);
+        // And the first season's episodes are specials.
+        for episode in &mut seasons[0].episodes {
+            episode.place.season = 0;
+        }
+        seasons[0].number = 0;
+    });
+    assert_eq!(next("/episode/e24").await, is("e25"));
+    assert_eq!(next("/episode/e25").await, is("e27x"));
+    assert_eq!(next("/episode/e27").await, is("e28"));
+    assert_eq!(next("/episode/e11").await, is("e12"));
+    assert_eq!(
+        next("/episode/e18").await,
+        None,
+        "no season follows the specials"
+    );
 }
 
 #[tokio::test]

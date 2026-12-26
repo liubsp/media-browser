@@ -9,7 +9,9 @@ use topcoat::view::{View, class, component, view};
 
 use super::folders;
 use super::parts::{address, badges, page, picture_address, up};
+use super::series::after;
 use super::{Web, words};
+use crate::client::Problem;
 use crate::device::{Device, Visitor};
 use crate::player::Player;
 
@@ -24,7 +26,8 @@ pub async fn film_page(cx: &Cx) -> Result<impl View> {
 #[route_page("/episode/{id}")]
 pub async fn episode_page(cx: &Cx) -> Result<impl View> {
     let item = item(cx, TileKind::Episode).await?;
-    Ok(view! { video(item: item) })
+    let next = next(cx, &item).await?;
+    Ok(view! { video(item: item, next: next) })
 }
 
 #[route_page("/video/{id}")]
@@ -44,6 +47,21 @@ async fn item(cx: &Cx, kind: TileKind) -> Result<Item> {
         return Err(redirect(present).into());
     }
     Ok(item)
+}
+
+/// The page of the next episode, when the library holds one.
+async fn next(cx: &Cx, item: &Item) -> Result<Option<String>, Problem> {
+    let Item::Episode(episode) = item else {
+        return Ok(None);
+    };
+    let web: &Web = context(cx);
+    match web.client.series(&episode.place.series_id).await {
+        Ok(series) => {
+            Ok(after(&series, episode).map(|next| address(TileKind::Episode, &next.file.id)))
+        }
+        Err(Problem::Missing) => Ok(None),
+        Err(problem) => Err(problem),
+    }
 }
 
 pub fn item_address(item: &Item) -> String {
@@ -115,7 +133,12 @@ impl Told {
 }
 
 #[component]
-async fn video(cx: &Cx, item: Item, #[default] folder: (String, String)) -> Result<impl View> {
+async fn video(
+    cx: &Cx,
+    item: Item,
+    #[default] folder: (String, String),
+    #[default] next: Option<String>,
+) -> Result<impl View> {
     let told = Told::new(item, folder);
     let file = told.file;
     let can_play = file.available && file.readable;
@@ -132,7 +155,7 @@ async fn video(cx: &Cx, item: Item, #[default] folder: (String, String)) -> Resu
         None
     };
     let delete = file.deletable.then(|| format!("/delete?item={}", file.id));
-    let has_actions = can_play || delete.is_some();
+    let has_actions = can_play || next.is_some() || delete.is_some();
     let delete_class = if can_play {
         "button button--quiet"
     } else {
@@ -190,6 +213,9 @@ async fn video(cx: &Cx, item: Item, #[default] folder: (String, String)) -> Resu
                         <div class="actions" data-row="" id="actions">
                             if can_play {
                                 <a class="button button--main" data-start="" data-play="" data-icon="play" href=(format!("/play/{}", file.id))>"Play"</a>
+                            }
+                            if let Some(next) = next {
+                                <a class="button" data-next="" href=(next)>"Next episode"</a>
                             }
                             if let Some(delete) = delete {
                                 <a class=(delete_class) data-icon="delete" href=(delete)>"Delete"</a>

@@ -1,6 +1,6 @@
 //! The page of a series.
 
-use media_browser_api::{Season, Series, TileKind};
+use media_browser_api::{Episode, Place, Season, Series, TileKind};
 use topcoat::Result;
 use topcoat::context::{Cx, context};
 use topcoat::router::error::redirect;
@@ -60,6 +60,21 @@ pub async fn series_page(cx: &Cx) -> Result<impl View> {
             </main>
         )
     })
+}
+
+/// The episode that comes after this one, over the end of a season too; one of the specials after a special only.
+pub fn after<'a>(series: &'a Series, episode: &Episode) -> Option<&'a Episode> {
+    let begin = |place: &Place| Some((place.season, *place.episodes.iter().min()?));
+    let end = |place: &Place| Some((place.season, *place.episodes.iter().max()?));
+    let is_special = |place: &Place| place.season == 0;
+    let episodes = series.seasons.iter().flat_map(|season| &season.episodes);
+    let later = episodes.filter(|other| {
+        is_special(&other.place) == is_special(&episode.place)
+            && begin(&other.place).is_some()
+            && begin(&other.place) > end(&episode.place)
+    });
+    // Of several files of one episode, rather one whose disk is there.
+    later.min_by_key(|other| (begin(&other.place), !other.file.available))
 }
 
 fn meta(series: &Series, episodes: usize) -> String {
