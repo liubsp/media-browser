@@ -569,16 +569,17 @@ impl Inner {
     fn scanned(&self, root: usize, sight: Sight, remember: Duration) {
         let mut catalogue = self.write();
         let was_available = catalogue.roots[root].available;
+        let is_first = catalogue.roots[root].looked.is_none();
         let (folder, videos) = (sight.folder, sight.files.len());
         let done = catalogue.finish_scan(root, sight, remember);
         let state = &mut catalogue.roots[root];
         if state.available {
             // An empty root may be a disk that isn't mounted yet: its first videos are still to come.
             let is_disk = !state.paths.is_empty() || !state.rules.text.is_empty();
+            if state.folder.is_none() && (is_disk || is_first && videos == 0) {
+                tracing::info!("the root {:?} was scanned: {videos} videos", state.name);
+            }
             if (state.folder != Some(folder) || !state.is_stored) && is_disk {
-                if state.folder.is_none() {
-                    tracing::info!("the root {:?} was scanned: {videos} videos", state.name);
-                }
                 state.folder = Some(folder);
                 state.is_stored = true;
                 self.links.write(links::Change {

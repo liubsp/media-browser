@@ -9,6 +9,7 @@ use std::time::{Duration, Instant, SystemTime};
 use media_browser_names::Recognised;
 use media_browser_server::library::{Library, Options, Series};
 
+use crate::ignored::log;
 use crate::shelf::{Shelf, at, quick, until};
 use crate::support::{pattern, serve_library};
 
@@ -498,4 +499,22 @@ async fn links_are_followed_but_not_in_circles() {
     assert_eq!(film_titles(&library), ["Alien", "Brazil"]);
     assert_eq!(library.series().len(), 1);
     assert_eq!(library.recently_added(10).len(), 3);
+}
+
+/// Whoever sets the server up looks for that line, also where the wrong folder is mounted.
+#[tokio::test]
+async fn the_log_tells_once_how_many_videos_a_root_has_also_when_there_are_none() {
+    let log = log();
+    let shelf = Shelf::new(&["Barren", "Fruitful"]);
+    shelf.write("Barren/notes.txt", "no video");
+    shelf.add("Fruitful/Alien.mkv");
+    let library = shelf.open().await;
+    for _ in 0..3 {
+        library.rescan().await;
+    }
+    let scanned = |root: &str| log.lines(&format!("{root:?} was scanned"));
+    assert_eq!(scanned("Barren").len(), 1, "{:?}", scanned("Barren"));
+    assert!(scanned("Barren")[0].contains(": 0 videos"));
+    assert_eq!(scanned("Fruitful").len(), 1);
+    assert!(scanned("Fruitful")[0].contains(": 1 videos"));
 }
