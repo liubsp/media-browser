@@ -203,7 +203,8 @@ impl Open {
 }
 
 /// Scans a root until the library is closed. A scan that dies, or for which the system has no thread, takes its scanner
-/// along: another one begins anew after a while, and until then the disk counts as silent.
+/// along: another one begins anew after a while, and until then the disk counts as silent. Once the catalogue is broken,
+/// no root is scanned any more.
 pub async fn keep_scanning(
     inner: Arc<Inner>,
     options: Arc<Options>,
@@ -214,10 +215,17 @@ pub async fn keep_scanning(
     let _end = End(Arc::clone(&inner), index);
     let silent = &inner.scans[index].silent;
     loop {
-        let (inner, options) = (Arc::clone(&inner), Arc::clone(&options));
         let pause = options.minute;
-        let scanner = Scanner::new(inner, options, index, root.clone());
+        let scanner = Scanner::new(
+            Arc::clone(&inner),
+            Arc::clone(&options),
+            index,
+            root.clone(),
+        );
         let Err(died) = scan_on(scanner, interval).await;
+        if inner.is_broken() {
+            return;
+        }
         tracing::error!(
             "the root {:?} can't be scanned, which is tried again in {pause:?}: {died}",
             root.name
@@ -330,5 +338,8 @@ async fn on_disk(
     };
     answered += checked.elapsed();
     silent.send_if_modified(|was| std::mem::replace(was, false));
+    if inner.is_broken() {
+        return Err(io::Error::other("nothing it saw could be noted"));
+    }
     Ok((done?, answered))
 }

@@ -81,8 +81,9 @@ pub fn carry_out(
             Ok(true) => {
                 carried.deleted.push(path);
                 carried.bytes += going.stamp.size;
-                if let Some(id) = going.video {
-                    let mut catalogue = inner.write();
+                if let Some(id) = going.video
+                    && let Some(mut catalogue) = inner.write()
+                {
                     let mut done = Finished::default();
                     catalogue.end(id, &mut done);
                     inner.settle(catalogue, done);
@@ -122,6 +123,9 @@ fn remove(
 ) -> io::Result<bool> {
     if inner.closing.load(Ordering::Relaxed) {
         return Err(io::Error::other("the server stops"));
+    }
+    if inner.is_broken() {
+        return Err(io::Error::other("the server has to be restarted"));
     }
     let inside = &going.inside;
     {

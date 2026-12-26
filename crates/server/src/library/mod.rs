@@ -14,6 +14,8 @@ mod scan;
 mod scans;
 mod store;
 mod tables;
+#[cfg(test)]
+mod tests;
 mod walk;
 mod watch;
 
@@ -23,7 +25,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
+use std::sync::{Arc, Mutex, Once, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::time::{Duration, Instant, SystemTime};
 
 use tokio::sync::{RwLock as Lock, broadcast, watch as latest};
@@ -137,6 +139,8 @@ pub struct Library(Arc<Inner>);
 
 struct Inner {
     catalogue: RwLock<Catalogue>,
+    /// Whether the log says that the catalogue is broken.
+    broken: Once,
     /// Whatever is given out is placed by this.
     known: RwLock<Arc<Known>>,
     links: Writer<links::Change>,
@@ -190,6 +194,7 @@ impl Library {
         let disk = |_| Disk::new(REQUESTS_AT_ONCE, Arc::clone(&options.on_request));
         let inner = Arc::new(Inner {
             catalogue: RwLock::new(catalogue),
+            broken: Once::new(),
             known: RwLock::default(),
             links,
             readings,
@@ -204,7 +209,9 @@ impl Library {
             closing: AtomicBool::new(false),
             emptied: Emptied::open(settings).await?,
         });
-        inner.settle(inner.write(), touched);
+        if let Some(catalogue) = inner.write() {
+            inner.settle(catalogue, touched);
+        }
         let interval = Duration::from_secs(60 * u64::from(settings.scan_interval_minutes));
         let mut tasks = JoinSet::new();
         for (index, root) in settings.roots.iter().enumerate() {
@@ -314,7 +321,7 @@ impl Library {
                 silent.extend(
                     roots
                         .clone()
-                        .filter(|(_, r)| !r.available)
+                        .filter(|(_, r)| !r.available || library.0.is_broken())
                         .map(|(root, _)| root),
                 );
                 let named = roots.filter(|(root, _)| silent.contains(root));
@@ -534,10 +541,29 @@ impl Inner {
             .unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn write(&self) -> RwLockWriteGuard<'_, Catalogue> {
-        self.catalogue
-            .write()
-            .unwrap_or_else(PoisonError::into_inner)
+    /// The one way to change the catalogue, and with it to write any link: `None` once it is broken.
+    fn write(&self) -> Option<RwLockWriteGuard<'_, Catalogue>> {
+        let catalogue = self.catalogue.write().ok();
+        if catalogue.is_none() {
+            self.is_broken();
+        }
+        catalogue
+    }
+
+    /// Whether something died while it changed the catalogue. Videos may be missing in it then, and would get new links
+    /// if they were found again, for good. So nothing changes any more until the next start reads the old links; what
+    /// is known is still shown and played.
+    fn is_broken(&self) -> bool {
+        let is_broken = self.catalogue.is_poisoned();
+        if is_broken {
+            self.broken.call_once(|| {
+                tracing::error!(
+                    "the server has to be restarted: something died amid a change to the library, so no root is \
+                     scanned and nothing is deleted any more, lest videos lose their links"
+                );
+            });
+        }
+        is_broken
     }
 
     fn announce(&self) {
@@ -549,7 +575,9 @@ impl Inner {
         if items.is_empty() {
             return;
         }
-        let mut catalogue = self.write();
+        let Some(mut catalogue) = self.write() else {
+            return;
+        };
         let mut done = Finished::default();
         for item in items {
             // One may have been deleted since the scan saw it.
@@ -568,7 +596,9 @@ impl Inner {
         technical: Option<Technical>,
         failing: Option<SystemTime>,
     ) {
-        let mut catalogue = self.write();
+        let Some(mut catalogue) = self.write() else {
+            return;
+        };
         let item = catalogue.items.get_mut(&read.id);
         // Another version of the file is read again.
         let Some(item) = item.filter(|item| item.version == read.version) else {
@@ -606,7 +636,9 @@ impl Inner {
 
     /// The end of a whole scan of a root.
     fn scanned(&self, root: usize, sight: Sight, remember: Duration) {
-        let mut catalogue = self.write();
+        let Some(mut catalogue) = self.write() else {
+            return;
+        };
         let was_available = catalogue.roots[root].available;
         let is_first = catalogue.roots[root].looked.is_none();
         let (folder, videos) = (sight.folder, sight.files.len());
@@ -648,7 +680,9 @@ impl Inner {
     }
 
     fn set_rules(&self, root: usize, rules: Rules) {
-        let mut catalogue = self.write();
+        let Some(mut catalogue) = self.write() else {
+            return;
+        };
         let mut done = Finished::default();
         catalogue.set_rules(root, rules, &mut done);
         let count = catalogue.ignored.values();
@@ -662,7 +696,9 @@ impl Inner {
 
     /// Its entries stay, marked unavailable.
     fn root_gone(&self, root: usize, reason: &str) {
-        let mut catalogue = self.write();
+        let Some(mut catalogue) = self.write() else {
+            return;
+        };
         let was_available = catalogue.roots[root].available;
         let done = catalogue.root_gone(root);
         if was_available {

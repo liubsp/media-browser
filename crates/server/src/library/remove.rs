@@ -335,7 +335,7 @@ impl Catalogue {
 impl Inner {
     /// Keeps scans from deciding about the plan's videos, and other deletions from taking them.
     fn mark_leaving(&self, plan: &Plan) -> Result<(), Refusal> {
-        let mut catalogue = self.write();
+        let mut catalogue = self.write().ok_or(Refusal::Forbidden)?;
         let mut videos = Vec::new();
         for part in &plan.parts {
             for (going, id) in part.survey.files.iter().filter_map(|g| Some((g, g.video?))) {
@@ -358,7 +358,9 @@ impl Inner {
     /// The videos that stayed are the scans' business again, and those another program took aren't shown any more. They
     /// may only have been moved, so they keep their links.
     fn catalogue_after(&self, plan: &Plan, lost: &[MediaId]) {
-        let mut catalogue = self.write();
+        let Some(mut catalogue) = self.write() else {
+            return;
+        };
         let mut done = Finished::default();
         for part in &plan.parts {
             for id in part.survey.files.iter().filter_map(|going| going.video) {

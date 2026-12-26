@@ -147,7 +147,8 @@ pub(super) async fn keep_reading(
     options: Arc<Options>,
     mut work: watch::Receiver<()>,
 ) {
-    loop {
+    // What is read of a broken catalogue's videos can't be noted, and they would be read again and again.
+    while !inner.is_broken() {
         work.borrow_and_update();
         let due = match inner.queue.next(&inner) {
             Ok((item, is_retry)) => {
