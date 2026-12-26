@@ -19,7 +19,7 @@
     // another disk under the same name. If the name changes, players lose the places where videos stopped, unless the
     // server still has its data and recognises the videos.
     // Give every disk that is mounted by itself its own root. While it is gone, its videos stay listed as unavailable.
-    // No root may lie inside another.
+    // No root may lie inside another: the server then doesn't start.
     // A text file `.mediaignore` at the top of a folder says what the library leaves out, in the syntax of .gitignore:
     //     # A comment
     //     Kids/

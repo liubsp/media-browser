@@ -59,6 +59,31 @@ fn root_names_that_make_links_ambiguous_are_refused() {
     }
 }
 
+/// Every video there would be listed twice, with two links.
+#[test]
+fn roots_inside_one_another_are_refused_by_both_names() {
+    for (films, series) in [
+        ("/films", "/films"),
+        ("/films", "/films/"),
+        ("/films", "/films/./Series"),
+        ("/disk/films/old", "/disk"),
+        ("films", "films/Series"),
+    ] {
+        let error = with(|text| {
+            text.replace("\"/films\"", &format!("{films:?}"))
+                .replace("\"/series\"", &format!("{series:?}"))
+        });
+        let error = error.expect_err(series);
+        assert!(
+            error.contains("\"Films\"") && error.contains("\"Series\""),
+            "{error}"
+        );
+        assert_eq!(error.lines().count(), 1, "{error}");
+    }
+    // Only alike by their names.
+    with(|text| text.replace("\"/series\"", "\"/films 2\"")).unwrap();
+}
+
 #[test]
 fn a_public_url_no_player_can_open_is_refused() {
     for url in [

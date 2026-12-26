@@ -110,7 +110,8 @@ fn settings(media: &Media, data_dir: &str, tls: &str) -> std::path::PathBuf {
         )"#,
         media.path(data_dir),
         media.path(""),
-        media.path("no such folder"),
+        // Beside the other, for no root may lie inside another.
+        media.path("").with_file_name("no such folder"),
     );
     media.add(&format!("{data_dir}.ron"), text)
 }

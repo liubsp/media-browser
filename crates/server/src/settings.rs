@@ -53,6 +53,15 @@ pub struct Root {
     pub path: PathBuf,
 }
 
+impl Root {
+    /// Whether the other one is the same folder or lies inside, as the paths are written: no disk is asked, since one that
+    /// hangs would hold up the start.
+    fn holds(&self, other: &Self) -> bool {
+        let whole = |path: &Path| std::path::absolute(path).unwrap_or_else(|_| path.to_owned());
+        whole(&other.path).starts_with(whole(&self.path))
+    }
+}
+
 impl Settings {
     pub fn load(file: &Path) -> anyhow::Result<Self> {
         settings::read(file, Self::check)
@@ -104,6 +113,19 @@ impl Settings {
                 names.insert(name),
                 "roots: two are named {name:?}, and each needs a name of its own"
             );
+        }
+        for (at, one) in self.roots.iter().enumerate() {
+            for other in &self.roots[at + 1..] {
+                ensure!(
+                    !one.holds(other) && !other.holds(one),
+                    "roots: {:?} at {} and {:?} at {} lie inside one another, so every video there would be listed \
+                     twice. Name only the outer one, or folders beside each other",
+                    one.name,
+                    one.path.display(),
+                    other.name,
+                    other.path.display()
+                );
+            }
         }
         Ok(())
     }
