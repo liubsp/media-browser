@@ -13,8 +13,8 @@ use std::time::{Duration, SystemTime};
 
 use anyhow::Context;
 use media_browser_metadata::{
-    Job, JobId, JobStore, Lookups, NextTry, Outcome, PictureUse, Settled, Source, SystemClock,
-    TMDB_API, Tmdb,
+    Episode, Job, JobId, JobStore, Lookups, NextTry, Outcome, PictureId, PictureUse, Settled,
+    Source, SystemClock, TMDB_API, Tmdb,
 };
 use media_browser_names::Recognised;
 use tokio::sync::Notify;
@@ -32,9 +32,6 @@ use crate::store::Writer;
 /// Changes of the library come in crowds.
 const GATHER: Duration = Duration::from_millis(200);
 
-/// How long a video waits for a picture from TMDB before a frame is taken from it.
-const PATIENCE: Duration = Duration::from_secs(120);
-
 /// A picture that is broken may be replaced some day.
 const BROKEN: Duration = Duration::from_secs(24 * 60 * 60);
 
@@ -46,6 +43,8 @@ const CLOSE_LIMIT: Duration = Duration::from_secs(5);
 pub struct Options {
     /// Where TMDB is.
     pub tmdb: String,
+    /// How long a video waits for a picture from TMDB before a frame is taken from it.
+    pub patience: Duration,
     pub artwork: artwork::Options,
 }
 
@@ -53,6 +52,7 @@ impl Default for Options {
     fn default() -> Self {
         Self {
             tmdb: TMDB_API.to_owned(),
+            patience: Duration::from_secs(120),
             artwork: artwork::Options::default(),
         }
     }
@@ -79,6 +79,7 @@ struct Inner {
     /// A lookup brought something.
     found: Notify,
     has_provider: bool,
+    patience: Duration,
     tasks: Mutex<JoinSet<()>>,
 }
 
@@ -106,6 +107,7 @@ impl Metadata {
             artwork: Arc::new(artwork),
             found: Notify::new(),
             has_provider: provider.is_some(),
+            patience: options.patience,
             tasks: Mutex::default(),
         }));
         metadata.fit().await;
@@ -293,29 +295,41 @@ impl Metadata {
             Some(film) => film.wide.as_ref().map(|id| (id, PictureUse::Wide)),
             None => still(shown, item).map(|id| (id, PictureUse::Still)),
         };
-        let is_on_its_way = |purpose| plan.is_on_its_way(&purpose, SystemTime::now(), PATIENCE);
+        let patience = self.0.patience;
+        let is_on_its_way = |purpose| plan.is_on_its_way(&purpose, SystemTime::now(), patience);
         if let Some((id, used_as)) = picture {
             return is_on_its_way(Purpose::Picture(id.clone(), used_as));
         }
-        let is_known = shown.film(&item.id).is_some()
-            || item
-                .series
-                .is_some_and(|series| shown.series(&series).is_some());
+        if let Some(series) = item.series.and_then(|id| shown.series(&id)) {
+            // One that came after its series was found is told of once the series is fetched again.
+            let is_new = number(item).is_some_and(|number| !plan.has_episode(series.id, number));
+            return episode(shown, item).is_none()
+                && (is_new || is_on_its_way(Purpose::Refresh(series.id)));
+        }
+        let is_known = shown.film(&item.id).is_some();
         let subject = item.series.map_or(Subject::Video(item.id), Subject::Series);
         !is_known && (!plan.was_seen(subject) || is_on_its_way(Purpose::Find(subject)))
     }
 }
 
 /// Of the first of its episodes.
-fn still<'a>(shown: &'a Shown, item: &Item) -> Option<&'a media_browser_metadata::PictureId> {
-    let Recognised::Episode {
-        season, episodes, ..
-    } = &item.recognised
-    else {
-        return None;
-    };
-    let episode = shown.episode(&item.series?, *season, *episodes.first()?)?;
-    episode.still.as_ref()
+fn still<'a>(shown: &'a Shown, item: &Item) -> Option<&'a PictureId> {
+    episode(shown, item)?.still.as_ref()
+}
+
+fn episode<'a>(shown: &'a Shown, item: &Item) -> Option<&'a Episode> {
+    let (season, number) = number(item)?;
+    shown.episode(&item.series?, season, number)
+}
+
+/// Its season, and the first of its episodes.
+fn number(item: &Item) -> Option<(u16, u16)> {
+    match &item.recognised {
+        Recognised::Episode {
+            season, episodes, ..
+        } => Some((*season, *episodes.first()?)),
+        _ => None,
+    }
 }
 
 impl Inner {

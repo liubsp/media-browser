@@ -246,6 +246,66 @@ async fn pictures_from_tmdb_come_before_a_frame() {
     soon(|| kept() == 2 * WIDTHS.len()).await;
 }
 
+/// Whether this episode is the newest and has a wide picture.
+fn has_wide(number: u16) -> impl Fn(&Home) -> bool {
+    move |home| {
+        let newest = home.recently_added.first();
+        newest.is_some_and(|tile| {
+            let place = tile.episode.as_ref();
+            place.is_some_and(|p| p.episodes == [number]) && tile.art.wide.is_some()
+        })
+    }
+}
+
+#[tokio::test]
+async fn a_new_episode_of_a_known_series_waits_for_its_own_picture() {
+    let mut shelf = Shelf::new(&["Media"]);
+    shelf.video("Media/Dark/Dark S01E01.mkv", 50);
+    let tmdb = Tmdb::new().await;
+    tmdb.series(7, "Dark", 2017, 50, &[1], json!({}));
+    shelf.settings.tmdb_key = Some(Secret(KEY.to_owned()));
+    let options = metadata::Options {
+        tmdb: tmdb.address(),
+        ..with(program(&shelf, NOTED))
+    };
+    let site = Site::open(&shelf, shelf.lengths(), options).await;
+    site.until("/api/home", has_wide(1)).await;
+
+    tmdb.series(7, "Dark", 2017, 50, &[2], json!({}));
+    shelf.video("Media/Dark/Dark S01E02.mkv", 50);
+    site.until("/api/home", has_wide(2)).await;
+    assert!(runs(&shelf).is_empty(), "{:?}", runs(&shelf));
+
+    // One that TMDB doesn't know has nothing to wait for.
+    shelf.video("Media/Dark/Dark S01E03.mkv", 50);
+    soon(|| !runs(&shelf).is_empty()).await;
+}
+
+#[tokio::test]
+async fn while_tmdb_is_down_a_frame_is_taken_after_a_while() {
+    let mut shelf = Shelf::new(&["Media"]);
+    // More than it is asked for at once: the others aren't tried, so that nothing but the time tells of them.
+    for year in 1981..=1988 {
+        shelf.video(&format!("Media/Heat.{year}.mkv"), 170);
+    }
+    shelf.write("frame.png", crate::tmdb::picture("frame"));
+    let tmdb = Tmdb::new().await;
+    tmdb.fails(Some(500));
+    shelf.settings.tmdb_key = Some(Secret(KEY.to_owned()));
+    let patience = Duration::from_secs(2);
+    let options = metadata::Options {
+        tmdb: tmdb.address(),
+        patience,
+        ..with(program(&shelf, "cat \"$here/frame.png\""))
+    };
+    let began = std::time::Instant::now();
+    let site = Site::open(&shelf, shelf.lengths(), options).await;
+    let have_art =
+        |tiles: &Vec<Tile>| tiles.len() == 8 && tiles.iter().all(|t| t.art.wide.is_some());
+    site.until("/api/films", have_art).await;
+    assert!(began.elapsed() >= patience, "{:?}", began.elapsed());
+}
+
 #[tokio::test]
 async fn while_a_video_streams_no_picture_is_taken_from_its_disk() {
     let shelf = Shelf::new(&["Media", "More"]);

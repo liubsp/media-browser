@@ -176,5 +176,6 @@ pub fn no_pictures() -> metadata::Options {
             ffmpeg: PathBuf::from("none/ffmpeg"),
             ..artwork::Options::default()
         },
+        ..metadata::Options::default()
     }
 }

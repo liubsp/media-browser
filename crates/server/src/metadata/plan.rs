@@ -416,7 +416,7 @@ impl Plan {
         (known, shown)
     }
 
-    /// Whether an answer is on its way: the job is there, was never tried, and isn't waiting for longer than `patience`.
+    /// Whether an answer is on its way: the job is due, was never tried, and isn't waiting for longer than `patience`.
     /// What was found just now may lead to it as well.
     pub fn is_on_its_way(&self, purpose: &Purpose, now: SystemTime, patience: Duration) -> bool {
         if self.is_behind {
@@ -424,7 +424,16 @@ impl Plan {
         }
         let job = self.jobs.get(purpose);
         let job = job.filter(|_| self.awake.contains(purpose));
-        job.is_some_and(|job| is_untried(job) && now < job.due + patience)
+        job.is_some_and(|job| is_untried(job) && job.due <= now && now < job.due + patience)
+    }
+
+    /// Whether the plan holds an episode of a series that was found.
+    pub fn has_episode(&self, series: u64, number: (u16, u16)) -> bool {
+        self.finds.values().any(|find| {
+            let answer = find.answer;
+            let answer = answer.filter(|answer| answer.entry == EntryId::Series(series));
+            answer.is_some_and(|answer| episodes(&find.clues, answer).any(|e| e == number))
+        })
     }
 
     pub fn was_seen(&self, subject: Subject) -> bool {
@@ -487,6 +496,7 @@ impl Plan {
             }
             (Purpose::Find(subject), Outcome::NotFound) => self.answer(*subject, None),
             (Purpose::Refresh(_), Outcome::Refreshed(series)) => {
+                self.is_behind = true;
                 self.put_entry(Entry::Series(*series));
             }
             _ => {}
