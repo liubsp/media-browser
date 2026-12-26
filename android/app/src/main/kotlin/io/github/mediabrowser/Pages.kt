@@ -17,6 +17,8 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.webkit.WebSettingsCompat
+import androidx.webkit.WebViewFeature
 
 /** How long a page may take to arrive before it counts as unreachable; Android itself waits minutes. */
 private const val LOAD_LIMIT_MS = 15_000L
@@ -260,6 +262,10 @@ class Pages(private val activity: Activity, private val frame: ViewGroup, privat
             setNeedInitialFocus(false) // Keeps the selection when a screen that covered the page goes away.
             val version = activity.packageManager.getPackageInfo(activity.packageName, 0).versionName
             userAgentString = "$userAgentString MediaBrowserApp/$version"
+            // One step back then shows the page as it was left, at once, instead of building it again.
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.BACK_FORWARD_CACHE)) {
+                WebSettingsCompat.setBackForwardCacheEnabled(this, true)
+            }
         }
         it.webViewClient = Client()
         frame.addView(it, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)

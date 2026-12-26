@@ -59,6 +59,7 @@ android {
 }
 
 dependencies {
+    implementation("androidx.webkit:webkit:1.15.0")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.18.1")
 }
