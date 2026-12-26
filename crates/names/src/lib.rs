@@ -19,6 +19,7 @@ use std::path::{Component, Path};
 use hunch::Property;
 
 use extras::Verdict;
+pub use folders::{is_bonus_folder, is_series_folder, is_shelf};
 use marks::{is_numbered, marks, numbered};
 use name::{Reading, film_name, is_related, is_title, read, readable};
 pub use other::other_reading;

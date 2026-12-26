@@ -3,7 +3,9 @@
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use media_browser_names::{Recognised, other_reading, recognise, title_variants};
+use media_browser_names::{
+    Recognised, is_bonus_folder, is_series_folder, other_reading, recognise, title_variants,
+};
 use proptest::prelude::*;
 use serde::Deserialize;
 use unicode_normalization::UnicodeNormalization;
@@ -301,6 +303,42 @@ fn both_names_of_a_title_are_suggested() {
         assert_eq!(names.is_empty(), variants.len() == 1, "{variants:?}");
     }
     assert!(title_variants("  ").is_empty());
+}
+
+#[test]
+fn a_folder_around_a_season_is_the_series_own_only_if_nothing_speaks_against_it() {
+    for (folder, inner) in [
+        ("Coral", "Season 1"),
+        ("Coral (2017)", "Staffel 2"),
+        ("Coral", "2"),
+        ("Coral", "Coral.S01.1080p.WEB"),
+        ("Season 1", "Coral.S01E02.1080p"),
+        ("Коралл", "Сезон 1"),
+    ] {
+        assert!(is_series_folder(folder, inner), "{folder}/{inner}");
+    }
+    for (folder, inner) in [
+        ("Serien", "Season 1"),
+        ("Holidays", "Coral S01"),
+        ("Coral", "Bonus"),
+        ("Coral", "Harbour (2019)"),
+        ("Holidays", "Coral.S01E02.1080p"),
+        ("Coral", "2017"),
+    ] {
+        assert!(!is_series_folder(folder, inner), "{folder}/{inner}");
+    }
+    for name in [
+        "Sample",
+        "Extras",
+        "Trailers",
+        "Featurettes",
+        "Behind the Scenes",
+    ] {
+        assert!(is_bonus_folder(name), "{name}");
+    }
+    for name in ["Photos", "Season 1", "Coral", "Documents"] {
+        assert!(!is_bonus_folder(name), "{name}");
+    }
 }
 
 #[test]

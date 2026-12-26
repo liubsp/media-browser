@@ -1,7 +1,9 @@
 //! What the folders above a video say about it.
 
 use crate::marks::is_numbered;
-use crate::name::{after_title, country_in, film_name, is_title, read, readable, season_folder};
+use crate::name::{
+    after_title, country_in, film_name, is_title, read, readable, season_folder, tidy,
+};
 use crate::{Recognised, Video, patterns as pattern};
 
 /// A film as its folder names it.
@@ -208,6 +210,35 @@ impl Video<'_> {
         }
         shown.join(" ")
     }
+}
+
+/// Whether a folder of this name holds only what comes with a film or a series beside it: samples, trailers, extras.
+pub fn is_bonus_folder(folder: &str) -> bool {
+    let folder = tidy(folder);
+    pattern::SAMPLES_FOLDER.is_match(&folder)
+        || pattern::BONUS_FOLDER.is_match(&folder)
+        || pattern::EXTRAS_FOLDER.is_match(&folder)
+}
+
+/// Whether a folder of this name holds many works or anything else, such as `Films` and `Downloads`.
+pub fn is_shelf(folder: &str) -> bool {
+    pattern::is_shelf(&tidy(folder))
+}
+
+/// Whether a folder is a series' own, or a season's, by the name of the folder `inner` in it, which holds a season or an
+/// episode: `Coral` around `Season 1` and around `Coral S01`, but not `Holidays` around `Coral S01`.
+pub fn is_series_folder(folder: &str, inner: &str) -> bool {
+    let (folder, inner) = (tidy(folder), tidy(inner));
+    let title = match season_folder(&inner) {
+        Some((_, title)) => title,
+        None if is_numbered(&inner) => read(&inner).title,
+        // Another number is a year at best, and folders of anything are named by years.
+        None if inner.parse::<u16>().is_ok_and(|number| number < 100) => String::new(),
+        None => return false,
+    };
+    let is_season = season_folder(&folder).is_some_and(|(_, title)| title.is_empty());
+    let own = title_of(&folder);
+    is_season || own.is_some_and(|own| title.is_empty() || is_same_series(&own, &title))
 }
 
 /// Whether a folder holds only one disc or one quality of what the folder above it names.
