@@ -121,6 +121,7 @@ async function openPage(send, listeners, { width, height, scale = 1, touch = fal
   const errors = [];
   const opened = []; // where scripts led the page, players' links included, which open nothing here
   let slow = 0;
+  let screens = null;
   const listener = async ({ sessionId: of, method, params }) => {
     if (of !== sessionId) return;
     if (method === "Runtime.exceptionThrown") {
@@ -128,6 +129,9 @@ async function openPage(send, listeners, { width, height, scale = 1, touch = fal
       errors.push(thrown.exception?.description ?? thrown.text);
     } else if (method === "Page.frameRequestedNavigation") {
       opened.push(params.url);
+    } else if (method === "Page.screencastFrame") {
+      screens?.push(params.data);
+      await call("Page.screencastFrameAck", { sessionId: params.sessionId }).catch(() => {});
     } else if (method === "Fetch.requestPaused") {
       await setTimeout(slow, null, { ref: false });
       const { requestId, responseStatusCode: responseCode, responseHeaders = [] } = params;
@@ -236,6 +240,17 @@ async function openPage(send, listeners, { width, height, scale = 1, touch = fal
     async picture() {
       const { data } = await call("Page.captureScreenshot", { format: "png" });
       return Buffer.from(data, "base64");
+    },
+
+    /** Everything that is on the screen one after the other while the steps go on, each as a small JPEG in base64. */
+    async film(steps) {
+      screens = [];
+      await call("Page.startScreencast", { format: "jpeg", quality: 80, maxWidth: 480, maxHeight: 480 });
+      await steps();
+      await call("Page.stopScreencast");
+      const seen = screens;
+      screens = null;
+      return seen;
     },
 
     /** Waits until nothing scrolls any more. */

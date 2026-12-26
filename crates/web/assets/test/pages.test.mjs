@@ -502,3 +502,57 @@ describe("after deleting", { concurrency: 3 }, () => {
     assert.equal(await page.run(FOCUS), "Home");
   }));
 });
+
+// A film's page has another picture than the pages before it, so what is on the screen is one of the two or neither.
+test("coming back to a page that is built anew shows it whole at once, with its pictures", async () => {
+  const pictures = mkdtempSync(join(tmpdir(), "pictures-"));
+  try {
+    await plain.on(TV, "/films", async (page) => {
+      // Large ones, which take a while to unpack.
+      for (const [shape, width, height] of [["poster", 1200, 1800], ["wide", 1920, 1080]]) {
+        for (let i = 0; i < 8; i++) {
+          const jpeg = await page.run(`(async () => {
+            const canvas = new OffscreenCanvas(${width}, ${height}), brush = canvas.getContext("2d");
+            for (let n = 0; n < 4000; n++) {
+              brush.fillStyle = "hsl(" + (${i * 45} + n % 40) + " 80% " + (50 + n % 30) + "%)";
+              brush.fillRect(n * 7919 % ${width}, n * 104729 % ${height}, 90, 90);
+            }
+            const bytes = new Uint8Array(await (await canvas.convertToBlob({ type: "image/jpeg", quality: 0.95 })).arrayBuffer());
+            return bytes.toBase64();
+          })()`);
+          writeFileSync(join(pictures, `${shape}-${i}.jpg`), Buffer.from(jpeg, "base64"));
+        }
+      }
+      await page.reload();
+      await page.keys("ArrowDown", "ArrowDown", "ArrowRight");
+      await page.still();
+      const { link } = await page.look();
+      await page.key("Enter");
+      await at(page, link);
+      await sleep(500);
+      await page.call("Emulation.setCPUThrottlingRate", { rate: 6 }); // about a TV's
+      const screens = await page.film(async () => {
+        await sleep(200);
+        await page.run("history.back()");
+        await at(page, "/films");
+        await sleep(1500);
+      });
+      // How far each is from the first and from the last, by the average of all colours, of 255.
+      const far = await page.run(`(async () => {
+        const all = [];
+        for (const jpeg of ${JSON.stringify(screens)}) {
+          const picture = await createImageBitmap(new Blob([Uint8Array.fromBase64(jpeg)]));
+          const brush = new OffscreenCanvas(picture.width, picture.height).getContext("2d");
+          brush.drawImage(picture, 0, 0);
+          all.push(brush.getImageData(0, 0, picture.width, picture.height).data);
+        }
+        const between = (a, b) => a.reduce((sum, value, i) => sum + Math.abs(value - b[i]), 0) / a.length;
+        return all.map((one) => [between(one, all[0]), between(one, all.at(-1))].map(Math.round));
+      })()`);
+      assert.ok(far.length > 1 && far[0][1] > 20, `it never came back: ${JSON.stringify(far)}`);
+      assert.ok(far.every(([before, after]) => Math.min(before, after) < 3), JSON.stringify(far));
+    }, { pictures });
+  } finally {
+    rmSync(pictures, { recursive: true });
+  }
+});

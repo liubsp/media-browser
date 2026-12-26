@@ -303,6 +303,7 @@
     if (element) lines[name] = { element, own: element.textContent };
   }
   let shown = null;
+  let isFirst = true; // what a page opens with has nothing to change from
   let showing = 0;
 
   function describe(item, wait) {
@@ -325,7 +326,10 @@
     const before = spot.textContent;
     for (const [name, { element, own }] of Object.entries(lines)) element.textContent = texts ? texts[name] : own;
     fit();
-    if (!calm.matches && spot.textContent !== before) spot.firstElementChild.animate([{ opacity: 0.3 }, { opacity: 1 }], 160);
+    if (!isFirst && !calm.matches && spot.textContent !== before) {
+      spot.firstElementChild.animate([{ opacity: 0.3 }, { opacity: 1 }], 160);
+    }
+    isFirst = false;
   }
 
   function fit() {
