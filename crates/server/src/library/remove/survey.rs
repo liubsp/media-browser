@@ -1,12 +1,13 @@
 //! What goes with the videos that are to be deleted, as it lies on the disk now. This only looks.
 //!
-//! A video's subtitles go with it. Samples and extras, and the pictures and texts that surely came with it, go when no
-//! other video is left in the video's own folder, which for an episode is also its series'. Whatever isn't known for
-//! certain stays, and so does its folder.
+//! A video's subtitles go with it, and so do the pictures and texts that are named after it. Samples and extras, and
+//! other pictures and texts that surely came with it, go when no other video is left in the video's own folder, which for
+//! an episode is also its series'. Whatever isn't known for certain stays, and so does its folder.
 
-use std::cell::LazyCell;
+mod beside;
+
 use std::collections::{BTreeSet, HashMap, HashSet};
-use std::ffi::{OsStr, OsString};
+use std::ffi::OsStr;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -23,16 +24,6 @@ use crate::library::ignored::Rules;
 use crate::library::scan::version;
 use crate::library::walk::{self, is_left_out};
 use crate::link::MediaId;
-use crate::stream::stem;
-
-/// More pictures and texts in one folder are somebody's collection.
-const MOST_LEFTOVERS: usize = 30;
-
-/// A larger picture or text is something else.
-const LARGEST_LEFTOVER: u64 = 32 << 20;
-
-/// The same where nothing but the folder tells that it came with the video. Cameras make larger pictures.
-const LARGEST_IN_RELEASE: u64 = 1 << 20;
 
 /// In a folder with more than this, which is no part of what is deleted, nobody looks whether there is a video.
 const MOST_ENTRIES: usize = 1000;
@@ -272,8 +263,8 @@ impl View {
         asked.peek().is_some() && asked.all(is_its_own)
     }
 
-    /// Notes what goes for certain, and returns the rest. In a `loose` folder, which is nobody's own, only subtitles with
-    /// the name of a video that goes do, and nothing else is looked at.
+    /// Notes what goes for certain, and returns the rest. In a `loose` folder, which is nobody's own, only what is
+    /// named after a video that goes does, and nothing else is looked at.
     fn level(
         &self,
         folder: &Path,
@@ -383,131 +374,6 @@ impl View {
             video: Some(known.id),
             what,
         }))
-    }
-
-    /// The files of a folder but its videos, by whose names some belong to them.
-    fn beside(
-        &self,
-        files: Vec<(OsString, PathBuf, Sort)>,
-        (within, own): (Within, &Names),
-        loose: bool,
-        level: &mut Level,
-        survey: &mut Survey,
-    ) -> io::Result<()> {
-        let names = match within {
-            Within::Subtitles(of) => of,
-            Within::Own | Within::Pictures => own,
-        };
-        let all = names.all();
-        let folder = &own.folder;
-        let mut leftovers = Vec::new();
-        let mut litter = Vec::new();
-        for (name, inside, sort) in files {
-            let is_file = matches!(sort, Sort::File | Sort::Link);
-            let name = name.to_str().filter(|_| is_file);
-            let Some(name) = name.filter(|_| !self.rules.match_entry(&inside, false)) else {
-                level.stays(inside);
-                continue;
-            };
-            match kinds::kind(name) {
-                Kind::Subtitles => match names.whose(&kinds::videos_of(&all, name)) {
-                    Whose::Asked(behind) => {
-                        let going = self.going(inside, behind, What::Subtitles)?;
-                        survey.files.extend(going);
-                    }
-                    _ if loose => level.stays(inside),
-                    _ => {
-                        let going = self.going(inside, folder.clone(), What::Subtitles)?;
-                        level.along.extend(going);
-                    }
-                },
-                Kind::Unplayed => level.hides(inside),
-                Kind::Closing => {}
-                Kind::Unknown if sort == Sort::Link => self.link(name, inside, loose, level)?,
-                Kind::Unknown => level.stays(inside),
-                _ if loose => level.stays(inside),
-                Kind::Litter => {
-                    litter.push((name.strip_prefix("._").map(str::to_owned), inside));
-                }
-                kind => leftovers.push((name.to_owned(), kind, inside)),
-            }
-        }
-        self.leftovers(leftovers, (within, own), level)?;
-        for (of, inside) in litter {
-            // A Mac keeps in `._name` what the disk has no place for in `name`.
-            if of.is_some_and(|of| level.staying.contains(&folder.join(of))) {
-                level.stays(inside);
-            } else {
-                let going = self.going(inside, folder.clone(), What::Other)?;
-                level.along.extend(going);
-            }
-        }
-        Ok(())
-    }
-
-    /// Of pictures and texts, those that surely came with a video. None is looked at if there are too many.
-    fn leftovers(
-        &self,
-        files: Vec<(String, Kind, PathBuf)>,
-        (within, own): (Within, &Names),
-        level: &mut Level,
-    ) -> io::Result<()> {
-        let all = own.all();
-        let is_named = |name: &str| all.iter().any(|video| kinds::is_named_after(video, name));
-        // `Day 01.jpg` isn't the picture of `Day 01.mp4` if there is a `Day 57.jpg`.
-        let others = files.iter();
-        let others = others.filter(|(name, kind, _)| *kind != Kind::Description && !is_named(name));
-        let others: HashSet<String> = others.map(|(name, ..)| kinds::shape(name)).collect();
-        let is_one_of_many = |name: &str| {
-            !kinds::videos_named(&all, stem(name)).is_empty()
-                && others.contains(&kinds::shape(name))
-        };
-        let is_release = LazyCell::new(|| self.is_release(&own.folder));
-        let mut going = Vec::new();
-        for (name, kind, inside) in files {
-            let is_sure = matches!(within, Within::Pictures)
-                || kind == Kind::Description
-                || kind == Kind::Picture && kinds::is_usual(&name)
-                || is_named(&name) && !is_one_of_many(&name);
-            if is_sure {
-                going.push((inside, LARGEST_LEFTOVER));
-            } else if *is_release {
-                going.push((inside, LARGEST_IN_RELEASE));
-            } else {
-                level.stays(inside);
-            }
-        }
-        if going.len() > MOST_LEFTOVERS {
-            level
-                .staying
-                .extend(going.into_iter().map(|(inside, _)| inside));
-            return Ok(());
-        }
-        for (inside, largest) in going {
-            let going = self.going(inside.clone(), own.folder.clone(), What::Other)?;
-            match going.filter(|going| going.stamp.size <= largest) {
-                Some(going) => level.along.push(going),
-                None => level.stays(inside),
-            }
-        }
-        Ok(())
-    }
-
-    /// A link that isn't named like a file. Of a link only the link goes, so what it leads to doesn't matter, unless that
-    /// may be other films or episodes.
-    fn link(&self, name: &str, inside: PathBuf, loose: bool, level: &mut Level) -> io::Result<()> {
-        if self.holds(&inside, Role::Shown) {
-            level.shows();
-        } else if kinds::companion(name).is_none() {
-            level.hides(inside);
-        } else if loose {
-            level.stays(inside);
-        } else {
-            let folder = inside.parent().unwrap_or(Path::new("")).to_owned();
-            let going = self.going(inside, folder, What::Other)?;
-            level.along.extend(going);
-        }
-        Ok(())
     }
 
     fn going(&self, inside: PathBuf, behind: PathBuf, what: What) -> io::Result<Option<Going>> {
@@ -640,11 +506,11 @@ impl View {
         for (name, sort) in entries {
             let inside = folder.join(&name);
             let is_out = is_left_out(&name) || self.rules.match_entry(&inside, true);
-            let is_unplayed = || kinds::kind(&name.to_string_lossy()) == Kind::Unplayed;
+            let may_be_videos = || kinds::kind(&name.to_string_lossy()) == Kind::Unplayed;
             let below = match sort {
                 Sort::Folder if self.place.is_root(&inside) => Holds::Videos,
                 Sort::Folder if !is_out => self.look_into(&inside, seen, empty),
-                _ if !is_out && (walk::kind(&name) == walk::Kind::Video || is_unplayed()) => {
+                _ if !is_out && (walk::kind(&name) == walk::Kind::Video || may_be_videos()) => {
                     Holds::Videos
                 }
                 _ => Holds::Others,

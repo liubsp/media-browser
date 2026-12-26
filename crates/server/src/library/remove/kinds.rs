@@ -157,18 +157,22 @@ pub fn is_usual(name: &str) -> bool {
 }
 
 /// Whether a picture or a text is named after this video: `Alien-poster.jpg` for `Alien.mkv`, but neither `Alien 2.jpg`
-/// nor `Alien at night.jpg`. A name of digits alone says nothing.
+/// nor `Alien at night.jpg`.
 pub fn is_named_after(video: &str, name: &str) -> bool {
-    let video = stem(video);
-    let is_known = |word: &str| {
-        [USUAL, USUAL_WITH, BEHIND_VIDEO]
-            .iter()
-            .any(|w| has(w, word))
-    };
-    video.contains(char::is_alphabetic)
-        && stem(name).strip_prefix(video).is_some_and(|rest| {
-            rest.is_empty() || !rest.starts_with(char::is_alphanumeric) && says(rest, is_known)
-        })
+    let is_telling = |word: &str| has(USUAL, word) || has(BEHIND_VIDEO, word);
+    stem(name).strip_prefix(stem(video)).is_some_and(|rest| {
+        rest.is_empty()
+            || !rest.starts_with(char::is_alphanumeric)
+                && says(rest, |word| is_telling(word) || has(USUAL_WITH, word))
+                && words(rest).any(|(word, _)| is_telling(&word))
+    })
+}
+
+/// The videos, by their names, that a picture or a text is named after: several if they differ in nothing but the ending.
+pub fn videos_of_picture<'a>(videos: &[&'a str], name: &str) -> Vec<&'a str> {
+    let fitting = videos.iter().filter(|video| is_named_after(video, name));
+    let nearest = fitting.max_by_key(|video| stem(video).len());
+    nearest.map_or_else(Vec::new, |video| videos_named(videos, stem(video)))
 }
 
 /// What a name has in common with others that are numbered like it.

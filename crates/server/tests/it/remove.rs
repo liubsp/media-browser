@@ -175,7 +175,7 @@ async fn a_film_takes_its_own_folder_along() {
 }
 
 #[tokio::test]
-async fn a_loose_film_takes_nothing_but_its_subtitles() {
+async fn a_loose_film_takes_only_what_has_its_name() {
     let shelf = Shelf::new(&["Media"]);
     add(
         &shelf,
@@ -186,6 +186,8 @@ async fn a_loose_film_takes_nothing_but_its_subtitles() {
             "Media/Alien (German).ass",
             "Media/Alien.pt-BR.srt",
             "Media/Alien.idx",
+            "Media/Alien.nfo",
+            "Media/Alien.jpg",
             // Not its own, or not for certain.
             "Media/Alien 2.mkv",
             "Media/Alien 2.srt",
@@ -193,8 +195,10 @@ async fn a_loose_film_takes_nothing_but_its_subtitles() {
             "Media/Alien.Covenant.srt",
             "Media/Alien II.srt",
             "Media/Aliens.srt",
-            "Media/Alien.nfo",
-            "Media/Alien.jpg",
+            "Media/Alien 2.nfo",
+            "Media/Alien Cover.mkv",
+            "Media/Alien Cover.nfo",
+            "Media/Aliens.jpg",
             "Media/notes.txt",
             "Media/Sample/other-sample.mkv",
         ],
@@ -212,6 +216,8 @@ async fn a_loose_film_takes_nothing_but_its_subtitles() {
             "Media/Alien (German).ass",
             "Media/Alien.pt-BR.srt",
             "Media/Alien.idx",
+            "Media/Alien.nfo",
+            "Media/Alien.jpg",
         ],
     )
     .await;
@@ -490,7 +496,7 @@ async fn a_clip_beside_folders_of_photos_takes_none_of_them() {
 
 /// Such a folder is nobody's own, as little as the root.
 #[tokio::test]
-async fn the_last_film_of_a_shelf_takes_nothing_but_its_subtitles() {
+async fn the_last_film_of_a_shelf_takes_only_what_has_its_name() {
     let shelf = Shelf::new(&["Media"]);
     let film = ["Media/Downloads/Alien.mkv", "Media/Downloads/Alien.srt"];
     add(&shelf, &film);

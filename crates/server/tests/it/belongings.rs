@@ -87,6 +87,7 @@ async fn a_clip_takes_nobodys_papers_and_pictures() {
         own[1],
         "Media/Lisbon/The tram 2.jpg",
         "Media/Lisbon/The tram at night.jpg",
+        "Media/Lisbon/The tram back.jpg",
         "Media/Lisbon/thesis.txt",
         "Media/Lisbon/passwords.txt",
         "Media/Lisbon/settings.xml",
@@ -97,14 +98,13 @@ async fn a_clip_takes_nobodys_papers_and_pictures() {
         shelf.add(&format!("Media/Lisbon/IMG_{number}.jpg"));
     }
     let site = open(&shelf).await;
-    let query = video(&site, clip);
-    takes(&shelf, &site, &query, &[clip]).await;
-    // With no other clip left, its own pictures go as well.
+    let gone = [clip, own[0], own[1]];
+    takes(&shelf, &site, &video(&site, clip), &gone).await;
+    // With no other clip left, there is still nobody's for certain.
     shelf.remove("Media/Lisbon/Clips/The harbour.mp4");
     shelf.add(clip);
     site.library.rescan().await;
-    let gone = [clip, own[0], own[1]];
-    let question = takes(&shelf, &site, &video(&site, clip), &gone).await;
+    let question = takes(&shelf, &site, &video(&site, clip), &[clip]).await;
     assert!(question.others_stay);
 }
 
@@ -140,6 +140,52 @@ async fn what_lies_above_goes_only_with_a_series_of_its_own() {
     let episode = video(&site, gone[0]);
     let question = takes(&shelf, &site, &episode, &gone).await;
     assert!(question.others_stay);
+}
+
+/// Media programs write both for every episode.
+#[tokio::test]
+async fn a_season_takes_what_is_named_after_its_episodes() {
+    let of = |number: usize| {
+        [".mkv", ".nfo", "-thumb.jpg"]
+            .map(|end| format!("Media/Coral/Season 1/Coral S01E{number:02}{end}"))
+    };
+    let all: Vec<String> = (1..=24).flat_map(of).collect();
+    let all: Vec<&str> = all.iter().map(String::as_str).collect();
+    let folders = ["Media/Coral/Season 1/", "Media/Coral/"];
+    let shelf = shelf_of(&all);
+    let site = open(&shelf).await;
+    let gone = [&all[..], &folders].concat();
+    let question = takes(&shelf, &site, &series(&site, "Coral"), &gone).await;
+    assert_eq!((question.extras, question.others_stay), (48, false));
+
+    // One after the other, as they are watched.
+    let shelf = shelf_of(&all[..9]);
+    let site = open(&shelf).await;
+    for (index, episode) in all[..9].chunks(3).enumerate() {
+        let rest: &[&str] = if index == 2 { &folders } else { &[] };
+        let gone = [episode, rest].concat();
+        let question = takes(&shelf, &site, &video(&site, episode[0]), &gone).await;
+        assert!(!question.others_stay);
+    }
+}
+
+/// A phone gives a clip and the photo taken with it the same name.
+#[tokio::test]
+async fn a_photo_with_the_name_of_a_clip_stays() {
+    for folder in ["Media", "Media/Films", "Media/Lisbon"] {
+        let clip = format!("{folder}/IMG_1234.mov");
+        let shelf = shelf_of(&[&clip, &format!("{folder}/The tram.mp4")]);
+        shelf.write(&format!("{folder}/IMG_1234.jpg"), vec![0; 3 << 20]);
+        let site = open(&shelf).await;
+        let question = takes(&shelf, &site, &video(&site, &clip), &[&clip]).await;
+        assert!(question.others_stay, "{folder}");
+    }
+    // Nor do digits tell whose a small one is.
+    let shelf = shelf_of(&["Media/Lisbon/01.mp4", "Media/Lisbon/01.jpg"]);
+    shelf.add("Media/Lisbon/._01.jpg");
+    let site = open(&shelf).await;
+    let clip = "Media/Lisbon/01.mp4";
+    takes(&shelf, &site, &video(&site, clip), &[clip]).await;
 }
 
 /// A journey is named by its place and year, too.
@@ -253,7 +299,7 @@ async fn a_new_video_keeps_what_may_be_its_own() {
     let film = "Media/Alien/Alien.mkv";
     let shelf = shelf_of(&[film]);
     let site = unaware(&shelf).await;
-    for name in ["Aliens.mkv", "English.srt", "poster.jpg", "Alien.nfo"] {
+    for name in ["Aliens.mkv", "English.srt", "poster.jpg", "Aliens.nfo"] {
         shelf.add(&format!("Media/Alien/{name}"));
     }
     let question = takes(&shelf, &site, &video(&site, film), &[film]).await;
@@ -340,12 +386,22 @@ async fn the_question_tells_of_what_stays_around_a_disc() {
 async fn beside_a_loose_film_no_other_file_is_looked_at() {
     for folder in ["Media", "Media/Films"] {
         let in_folder = |name: &str| format!("{folder}/{name}");
-        let gone = ["Alien.mkv", "Alien.en.srt", "Subs/Alien.de.srt"].map(in_folder);
-        let shelf = shelf_of(&gone.each_ref().map(String::as_str));
-        for name in [
+        let gone = [
+            "Alien.mkv",
+            "Alien.en.srt",
+            "Subs/Alien.de.srt",
             "Alien.nfo",
             "Alien.jpg",
+            "Alien-poster.jpg",
+        ];
+        let gone = gone.map(in_folder);
+        let shelf = shelf_of(&gone.each_ref().map(String::as_str));
+        for name in [
             "Alien-trailer.mkv",
+            "Alien 2.jpg",
+            "Alien at night.jpg",
+            "Brazil.nfo",
+            "Brazil-poster.jpg",
             "poster.jpg",
             "notes.txt",
             ".DS_Store",
