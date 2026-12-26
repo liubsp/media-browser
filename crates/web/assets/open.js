@@ -32,13 +32,35 @@
   const DELETED = "deleted"; // the queries of the questions that were answered with Delete in this tab
   const [visit] = performance.getEntriesByType("navigation");
   const isBack = visit && visit.type === "back_forward";
-  const show = () => { root.style.opacity = ""; delete root.dataset.passing; };
+  const show = () => { root.style.opacity = ""; };
 
-  function goOnBack() {
+  const LEAVING = 30000; // ms that the next page may take to come
+  let leftAt = 0; // when the browser set out for another page, by a press or by itself
+  let isGoingBack = false;
+  let isAfterDeletion = false; // whether one came back to this page, and it may be about something deleted
+  const isLeaving = () => isGoingBack || Math.abs(Date.now() - leftAt) < LEAVING;
+  addEventListener("beforeunload", () => { leftAt = Date.now(); });
+
+  function goBack(steps) {
     root.style.opacity = "0";
-    history.back();
-    setTimeout(show, UNSEEN); // there was nothing before it
+    isGoingBack = true;
+    history.go(-steps);
+    setTimeout(() => { // there was nothing before it, or that takes long
+      isGoingBack = isAfterDeletion = false;
+      delete root.dataset.passing;
+      show();
+    }, UNSEEN);
   }
+
+  /** Leads on from a page that isn't what the server has any more, as this answer to its address tells. Here and in
+   *  library.js several looks at the server may find that out at once, and the person may be on the way elsewhere: so only
+   *  this leads away, and only where nothing does already. */
+  window.goOn = ({ status, redirected, url }) => {
+    if (isLeaving()) return;
+    if (status === 404 && isAfterDeletion) goBack(1);
+    else if (redirected) location.replace(url);
+    else location.reload(); // it then says what is the matter
+  };
 
   function deleted() {
     try {
@@ -66,25 +88,32 @@
     const pages = navigation.entries().slice(0, navigation.currentEntry.index).reverse();
     const at = pages.findIndex(({ url }) => url === location.href || !url || !isAbout(new URL(url), question));
     if (at < 0 || pages[at].url !== location.href) return;
-    root.style.opacity = "0";
     root.dataset.passing = ""; // see `save` in focus.js
-    history.go(-at - 1);
-    setTimeout(show, UNSEEN);
+    goBack(at + 1);
   }
 
   async function check() {
-    if (!deleted().some((question) => isAbout(new URL(location.href), question))) return;
+    isAfterDeletion = deleted().some((question) => isAbout(new URL(location.href), question));
+    if (!isAfterDeletion) return;
     root.style.opacity = "0";
     setTimeout(show, UNSEEN);
-    const status = await fetch(location.href, { cache: "no-store" }).then((answer) => answer.status, () => 0);
-    if (status === 404) goOnBack();
-    else show();
+    const answer = await fetch(location.href, { cache: "no-store" }).catch(() => null);
+    if (answer?.status === 404) return window.goOn(answer);
+    if (answer?.ok) isAfterDeletion = false; // it was about something else
+    show();
   }
 
-  if (isBack && "gone" in root.dataset) goOnBack();
+  if (isBack && "gone" in root.dataset) goBack(1);
   else if (isBack) check();
   else if (visit?.type === "navigate") returnToPlace();
-  addEventListener("pageshow", ({ persisted }) => persisted && check());
+  addEventListener("pageshow", ({ persisted }) => { // the browser kept the page as it was left
+    if (!persisted) return;
+    leftAt = 0;
+    isGoingBack = false;
+    delete root.dataset.passing;
+    show();
+    check();
+  });
   addEventListener("submit", ({ target }) => {
     if (!target.querySelector("[data-danger]")) return;
     try {
@@ -107,15 +136,16 @@
     if (!play || event.button || event.ctrlKey || event.metaKey || event.shiftKey) return;
     event.preventDefault();
     say(null);
+    leftAt = 0; // whoever presses here is still here; the player of an earlier press may count as a page that comes
     opening.abort();
     const { signal } = opening = new AbortController();
     let link = null;
     try {
       const answer = await fetch(play.href, { headers: { accept: "application/json" }, cache: "no-store" });
-      if (answer.status === 404) return location.reload(); // the page then says that it isn't there any more
+      if (answer.status === 404) return window.goOn(answer);
       if (answer.ok) ({ link } = await answer.json());
     } catch (_) { /* no answer */ }
-    if (signal.aborted) return;
+    if (signal.aborted || isLeaving()) return;
     if (!link) return say("noAnswer");
     const late = setTimeout(say, PLAYER_WAIT, "noPlayer");
     signal.addEventListener("abort", () => clearTimeout(late));
@@ -128,9 +158,9 @@
   });
 
   async function retry() {
-    const status = await fetch(location.href, { cache: "no-store" }).then((answer) => answer.status, () => 503);
-    if (status === 503 || status === 502 || status === 504) setTimeout(retry, RETRY);
-    else location.reload();
+    const answer = await fetch(location.href, { cache: "no-store" }).catch(() => null);
+    if (answer && ![502, 503, 504].includes(answer.status)) window.goOn(answer);
+    setTimeout(retry, RETRY);
   }
   addEventListener("DOMContentLoaded", () => {
     if (document.querySelector("[data-retry]")) setTimeout(retry, RETRY);

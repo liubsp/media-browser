@@ -4,7 +4,8 @@
 //                 page, and shows how it goes in data-refresh itself (empty, "busy" or "said") and in the elements with
 //                 data-says, which holds what they say before. See "More" in style.css.
 //
-// It comes after focus.js, whose `holdStill` keeps in place what the person looks at.
+// It comes after focus.js, whose `holdStill` keeps in place what the person looks at, and after open.js, whose `goOn` alone
+// leads away from a page.
 
 (() => {
   "use strict";
@@ -87,15 +88,15 @@
     if (document.visibilityState === "hidden" || isLeftAlone) return;
     try {
       const page = await fetch(location.href, { cache: "no-cache" });
-      if (page.redirected) location.replace(page.url); // a video turned out to be a film
-      else if (page.status === 404 && !("gone" in document.documentElement.dataset)) location.reload();
+      const isNews = page.status === 404 && !("gone" in document.documentElement.dataset);
+      if (page.redirected || isNews) window.goOn(page); // a video turned out to be a film, or it is gone
       if (!page.ok || page.redirected) return;
       // The server may have been away when a picture was asked for.
       [...document.images].filter((picture) => picture.style.visibility).forEach((picture) => { picture.src = picture.src; });
       if (page.headers.get("etag") === tag) return;
       const fresh = new DOMParser().parseFromString(await page.text(), "text/html");
       tag = page.headers.get("etag");
-      if (renew(fresh) === null) location.reload();
+      if (renew(fresh) === null) window.goOn(page);
     } catch (_) { /* no answer; the page stays as it is */ }
   }
 

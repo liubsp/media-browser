@@ -219,6 +219,30 @@ describe("keeping up with the library", { concurrency: 3 }, () => {
     }
   }, clock));
 
+  for (const [name, order, act] of [
+    ["finds out that it is gone", { take: "3" }, (page) => page.away(3600000)],
+    ["hears late which player to open", {}, (page) => page.key("Enter")],
+  ]) {
+    test(`a page that ${name} doesn't undo the way the person takes meanwhile`, () => plain.on(TV, "/film/3", async (page, server) => {
+      await server.order(order);
+      await page.run(`window.fetch = ((real) => async (...asked) => {
+        const answer = await real(...asked);
+        window.asked = true;
+        await new Promise((done) => setTimeout(done, 800));
+        return answer;
+      })(window.fetch)`);
+      await act(page);
+      await page.until("window.asked");
+      await server.order({ hangs: true }); // the next page takes its time
+      await page.key("Escape");
+      await sleep(1500);
+      await server.order({ hangs: false });
+      await page.until(`document.readyState === "complete" && document.querySelector("h1, .tile")`);
+      assert.equal(await page.run(WHERE), "/films");
+      assert.deepEqual(page.opened.filter((url) => url.startsWith("intent:")), []);
+    }, clock));
+  }
+
   test("a page that says something is gone stays as it is", () => plain.on(TV, "/", async (page) => {
     await oftener(page);
     await page.open(`${await page.run("location.origin")}/film/none`);
@@ -289,14 +313,48 @@ describe("after deleting", { concurrency: 3 }, () => {
     });
   }
 
-  test("where the page it goes on to wasn't seen before, Back goes past the film and its question", () => plain.on(TV, "/", async (page) => {
+  // A page one comes back to asks the server more than once whether it is still there. Whichever answer comes first, one
+  // way is taken.
+  for (const [name, set] of [["loads pages again", () => plain], ["keeps them in memory", () => keeping]]) {
+    test(`where the page it goes on to wasn't seen before, Back goes past the film and its question, in a browser that ${name}`, async () => {
+      for (const waits of [[0, 0], [400, 0], [0, 400], [150, 160]]) {
+        await set().on(TV, "/", async (page) => {
+          await page.call("Page.addScriptToEvaluateOnNewDocument", { source: `{
+            const waits = ${JSON.stringify(waits)}, real = window.fetch;
+            window.fetch = async (...asked) => {
+              const wait = asked[0] === location.href ? waits.shift() || 0 : 0;
+              const answer = await real(...asked);
+              await new Promise((done) => setTimeout(done, wait));
+              return answer;
+            };
+          }` });
+          await page.call("Page.reload");
+          await at(page, "/");
+          await page.until(`${FOCUS}.startsWith("Harbour Lights")`);
+          await page.key("Enter");
+          await at(page, "/film/0");
+          await page.keys("ArrowRight", "Enter");
+          await at(page, "/delete?item=0");
+          await confirm(page);
+          await at(page, "/films");
+          await page.run("history.back()");
+          await at(page, "/");
+        }, { clock: true });
+      }
+    });
+  }
+
+  test("a page of what is gone that couldn't be shown for lack of an answer is passed too, once there is one", () => plain.on(TV, "/", async (page, { order }) => {
     await page.key("Enter");
     await at(page, "/film/0");
     await page.keys("ArrowRight", "Enter");
     await at(page, "/delete?item=0");
     await confirm(page);
     await at(page, "/films");
-    await page.run("history.back()");
+    await order({ away: true });
+    await page.run("history.back()"); // the browser keeps no question
+    await page.until(`${WHERE} === "/delete?item=0" && document.querySelector("h1").textContent === "The library can't be reached"`);
+    await order({ away: false });
     await at(page, "/");
   }, { clock: true }));
 
