@@ -9,11 +9,12 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use axum::http::StatusCode;
-use media_browser_server::library::{Library, Options};
+use media_browser_server::library::{Library, Options, Target};
 use tracing_subscriber::fmt::MakeWriter;
 
 use crate::shelf::{Shelf, at, quick, until};
 use crate::support::{Server, serve_library};
+use crate::waiting::{Freed, Silence};
 
 const RULES: &str = "Media/.mediaignore";
 const FILM: &str = "Media/Alien.1979.mkv";
@@ -472,4 +473,126 @@ async fn a_folder_that_is_left_out_is_never_looked_into() {
         let inside: Vec<_> = asked.iter().filter(is_inside).collect();
         assert!(inside.is_empty(), "{inside:?}");
     }
+}
+
+/// Everything but one folder.
+const BUT_ONE: &str = "/*\n!/Dark/\n";
+
+/// Whatever the server knows of the disk at the time: the videos let in are listed and their links answer.
+#[tokio::test]
+async fn what_the_rules_let_in_is_never_away() {
+    let shelf = shelf();
+    let silence = Silence::default();
+    let _freed = Freed(silence.clone());
+    let options = || Options {
+        on_disk: Box::new({
+            let (silence, root) = (silence.clone(), shelf.path("Media"));
+            move |path| {
+                // The rules are read before the folders.
+                if path == root {
+                    silence.wait();
+                }
+                Ok(())
+            }
+        }),
+        ..attentive()
+    };
+    let library = shelf.open_with(options()).await;
+    let before = links(&shelf, &library);
+    let left_out = [FILM, KIDS, TRAILER, BRACKETS, ACCENT, CYRILLIC];
+    let holds = async |library: &Library, status| {
+        hidden(library, &left_out).await;
+        let server = serve_library(library.clone(), None).await;
+        for (path, link) in &before {
+            let path_of = link.strip_prefix("https://media.example").unwrap();
+            assert_eq!(server.get(path_of, &[]).await.status, status, "{path}");
+        }
+        for path in [FIRST, SECOND] {
+            assert_eq!(shelf.link(library, path), before[path]);
+        }
+    };
+
+    // As soon as the rules are read, and once the folders were gone through.
+    silence.begin();
+    shelf.write(RULES, BUT_ONE);
+    until(&library, |library| !is_shown(library, FILM)).await;
+    holds(&library, StatusCode::OK).await;
+    silence.end();
+    library.rescan().await;
+    holds(&library, StatusCode::OK).await;
+    library.close().await;
+
+    // After a restart, before the first look.
+    silence.begin();
+    let library = Library::open(&shelf.settings, options()).await.unwrap();
+    holds(&library, StatusCode::OK).await;
+    silence.end();
+    library.close().await;
+
+    // While the disk is away, and when it is back.
+    shelf.rename("Media", "away");
+    let library = shelf.open_with(options()).await;
+    holds(&library, StatusCode::SERVICE_UNAVAILABLE).await;
+    shelf.rename("away", "Media");
+    library.rescan().await;
+    holds(&library, StatusCode::OK).await;
+
+    // They can be deleted like any other.
+    let first = at(&library, FIRST).unwrap().id;
+    let plan = library.plan(Target::Video(first)).await.unwrap();
+    assert_eq!(library.remove(plan).await.unwrap().deleted, 1);
+    assert!(!shelf.path(FIRST).exists());
+}
+
+#[tokio::test]
+async fn a_video_let_in_keeps_its_link_whatever_happens_while_the_server_is_off() {
+    type Change = fn(&Shelf);
+    let edited: Change = |shelf| shelf.write(FIRST, "the same in another version");
+    let moved: Change = |shelf| shelf.rename(FIRST, "Media/Dark/Season 1/Dark 1x01.mkv");
+    let changes: [(&str, Change); 3] = [("nothing", |_| {}), ("edited", edited), ("moved", moved)];
+    for (what, change) in changes {
+        for has_inodes in [true, false] {
+            let shelf = shelf();
+            // No other is as long, so nothing speaks for a new version of it being another video.
+            shelf.write(FIRST, "as long as no other of the videos here");
+            shelf.write(RULES, BUT_ONE);
+            let options = || {
+                let lasting = quick().node;
+                Options {
+                    node: Box::new(move |file| lasting(file).filter(|_| has_inodes)),
+                    ..attentive()
+                }
+            };
+            let library = shelf.open_with(options()).await;
+            let known = shelf.link(&library, FIRST);
+            library.close().await;
+            change(&shelf);
+            let library = shelf.open_with(options()).await;
+            library.rescan().await;
+            let folder = library.folder("Media/Dark/Season 1").unwrap();
+            let links = folder.files.iter();
+            let links: Vec<_> = links.map(|f| f.url(&shelf.settings.public_url)).collect();
+            assert!(links.contains(&known), "{what}, inodes: {has_inodes}");
+            let server = serve_library(library, None).await;
+            assert!(plays(&server, &known).await.is_some(), "{what}");
+        }
+    }
+}
+
+/// The system may tell of the folder alone, and not whether it is one.
+#[tokio::test]
+async fn a_folder_that_is_let_in_shows_soon_after_it_was_moved_there() {
+    let shelf = shelf();
+    shelf.write(RULES, "/*\n!/Dark/\n!/Series/\n");
+    shelf.add("elsewhere/Severance/s01e01.mkv");
+    let library = shelf.open_with(attentive()).await;
+    shelf.add("Media/Dark/first.mkv");
+    until(&library, |library| {
+        is_shown(library, "Media/Dark/first.mkv")
+    })
+    .await;
+    library.rescan().await;
+    shelf.rename("elsewhere", "Media/Series");
+    let new = "Media/Series/Severance/s01e01.mkv";
+    until(&library, |library| is_shown(library, new)).await;
 }

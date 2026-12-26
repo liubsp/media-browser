@@ -76,8 +76,16 @@ impl Rules {
 
     /// Whether they leave out this video: nothing in a folder that is left out can be let in.
     pub fn hide(&self, inside: &Path) -> bool {
-        let mut folders = inside.ancestors().skip(1);
-        self.match_entry(inside, false) || folders.any(|folder| self.match_entry(folder, true))
+        let folder = inside.parent().unwrap_or(Path::new(""));
+        self.match_entry(inside, false) || self.hide_folder(folder)
+    }
+
+    /// Whether they leave out all that lies in this folder.
+    pub fn hide_folder(&self, inside: &Path) -> bool {
+        // Last comes the root itself, which is no entry of any folder, though `/*` would match it.
+        let folders = inside.ancestors();
+        let mut folders = folders.filter(|folder| !folder.as_os_str().is_empty());
+        folders.any(|folder| self.match_entry(folder, true))
     }
 }
 
@@ -207,5 +215,57 @@ impl RulesFile {
         let file = File::open(&self.path)?;
         let stamp = Stamp::new(&file.metadata()?);
         Ok(Some((file, stamp)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+    use std::sync::atomic::AtomicU64;
+
+    use super::super::walk::{Met, walk};
+    use super::*;
+
+    const LINES: [&str; 20] = [
+        "*", "/*", "**", "/**", "*/", "/", "a", "a/", "/a/", "/a/*", "a/b/", "**/b", "*.mkv", "!*",
+        "!*/", "!a", "!/a/", "!/a/b/", "!b/", "!*.mkv",
+    ];
+
+    /// What is known is shown by `hide` alone, and what is new is found by the walk.
+    #[test]
+    fn the_same_is_left_out_with_and_without_a_look_at_the_disk() {
+        let root = tempfile::tempdir().unwrap();
+        let videos = [
+            "1.mkv",
+            "a/2.mkv",
+            "a/b/3.mkv",
+            "a/c/4.mkv",
+            "b/5.mkv",
+            "b/a/6.mkv",
+        ];
+        for video in videos.map(|video| root.path().join(video)) {
+            std::fs::create_dir_all(video.parent().unwrap()).unwrap();
+            std::fs::write(video, "").unwrap();
+        }
+        let options = Options::default();
+        let agree = |text: String| {
+            let rules = Rules::new(root.path(), text.clone().into());
+            let mut found = BTreeSet::new();
+            walk(root.path(), &rules, &options, &AtomicU64::new(0), |met| {
+                if let Met::Video(inside, _) = met {
+                    found.insert(inside);
+                }
+            });
+            let shown = videos.map(PathBuf::from).into_iter();
+            let shown: BTreeSet<_> = shown.filter(|video| !rules.hide(video)).collect();
+            assert_eq!(shown, found, "{text}");
+        };
+        for first in LINES {
+            for second in LINES {
+                for third in LINES {
+                    agree([first, second, third].join("\n"));
+                }
+            }
+        }
     }
 }

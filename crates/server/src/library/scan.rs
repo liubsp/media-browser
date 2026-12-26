@@ -414,7 +414,8 @@ impl Scanner {
                 let catalogue = inner.read();
                 let state = &catalogue.roots[index];
                 About {
-                    is_left_out: state.rules.hide(inside),
+                    // Nobody says whether it is a video or a folder.
+                    is_left_out: state.rules.hide(inside) && state.rules.hide_folder(inside),
                     holds_videos: state.paths.keys().any(|video| video.starts_with(inside)),
                 }
             };
