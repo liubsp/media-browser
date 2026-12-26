@@ -2,8 +2,8 @@
 // Set CHROME to the program's path if it isn't found by itself.
 
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { delimiter, join } from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
@@ -23,6 +23,14 @@ const KEYS = {
 
 export const sleep = (ms) => setTimeout(ms);
 
+/** The environment of the browser. Before Chrome on Linux opens a player's link it asks, and until somebody answers, no key
+ *  or touch reaches the page. It neither asks nor opens anything where `xdg-settings` says that such links are its own. */
+function environment(folder) {
+  if (process.platform !== "linux") return process.env;
+  writeFileSync(join(folder, "xdg-settings"), "#!/bin/sh\necho yes\n", { mode: 0o755 });
+  return { ...process.env, PATH: `${folder}${delimiter}${process.env.PATH}` };
+}
+
 /** Starts the browser with a profile of its own, which `close` deletes again. With `memory` it keeps the pages one
  *  leaves, as phones and computers do, and shows them again as they were; an Android WebView loads them again. */
 export async function launch({ memory = false } = {}) {
@@ -39,7 +47,7 @@ export async function launch({ memory = false } = {}) {
     "--force-prefers-no-reduced-motion",
     `--disable-features=${memory ? "" : "BackForwardCache,"}Translate,MediaRouter`,
     "about:blank",
-  ], { stdio: ["ignore", "ignore", "pipe"] });
+  ], { stdio: ["ignore", "ignore", "pipe"], env: environment(profile) });
   const stop = () => child.kill("SIGKILL");
   process.once("exit", stop);
 
