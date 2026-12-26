@@ -96,6 +96,7 @@ pub async fn question(
         videos: plan.videos(),
         subtitles: plan.subtitles(),
         extras: plan.extras(),
+        extra_names: plan.extra_names(),
         bytes: plan.bytes(),
         others_stay: plan.others_stay(),
         token: api.questions.ask(plan),

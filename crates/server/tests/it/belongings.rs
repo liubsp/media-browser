@@ -326,6 +326,37 @@ async fn a_hyphen_or_a_dot_stands_behind_the_name_of_a_video() {
     takes(&shelf, &site, &video(&site, gone[0]), &gone).await;
 }
 
+/// Those first that may be somebody's after all.
+#[tokio::test]
+async fn the_question_names_what_goes_along() {
+    let season = "Media/Coral.S01.1080p.WEB-GROUP";
+    let shelf = Shelf::new(&["Media"]);
+    for number in 1..=3 {
+        for end in [".mkv", ".en.srt", ".nfo", "-thumb.jpg"] {
+            shelf.add(&format!(
+                "{season}/Coral.S01E0{number}.1080p.WEB-GROUP{end}"
+            ));
+        }
+    }
+    for name in [
+        ".DS_Store",
+        "Sample/a sample.mkv",
+        "Screens/beach.jpg",
+        "notes.txt",
+        "poster.jpg",
+    ] {
+        shelf.add(&format!("{season}/{name}"));
+    }
+    let site = open(&shelf).await;
+    let all = question(&site, &series(&site, "Coral")).await;
+    assert_eq!(all.extras, 11);
+    assert_eq!(all.extra_names, ["notes.txt", "beach.jpg", "a sample.mkv"]);
+    let first = video(&site, &format!("{season}/Coral.S01E01.1080p.WEB-GROUP.mkv"));
+    let first = question(&site, &first).await;
+    let own = ["-thumb.jpg", ".nfo"].map(|end| format!("Coral.S01E01.1080p.WEB-GROUP{end}"));
+    assert_eq!(first.extra_names, own);
+}
+
 /// However many videos there are.
 #[tokio::test]
 async fn more_than_thirty_pictures_and_texts_are_a_collection() {

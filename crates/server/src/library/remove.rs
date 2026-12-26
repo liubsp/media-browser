@@ -30,6 +30,9 @@ use crate::link::MediaId;
 /// How long the disks may take to tell what would go. The pages wait for half a minute.
 const SURVEY_LIMIT: Duration = Duration::from_secs(20);
 
+/// How many names a question has room for on a TV.
+const MOST_NAMES: usize = 3;
+
 /// What is to be deleted.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Target {
@@ -91,6 +94,22 @@ impl Plan {
     /// Pictures, texts, samples and whatever else goes along.
     pub fn extras(&self) -> usize {
         self.count(What::Other)
+    }
+
+    /// The names of the first few extras: those that may be somebody's after all before those with a usual name, and what
+    /// is named after a video last.
+    pub fn extra_names(&self) -> Vec<String> {
+        let extras = self.going().filter(|(_, going)| going.what == What::Other);
+        let mut extras: Vec<_> = extras
+            .map(|(_, going)| {
+                let is_own = !going.inside.starts_with(&going.behind);
+                let name = name(&going.inside);
+                (is_own, kinds::doubt(&name), name)
+            })
+            .collect();
+        extras.sort();
+        extras.truncate(MOST_NAMES);
+        extras.into_iter().map(|(.., name)| name).collect()
     }
 
     pub fn bytes(&self) -> u64 {

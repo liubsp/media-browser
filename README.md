@@ -23,7 +23,7 @@ a small playlist for it. What was played lately is remembered in each browser al
 Deleting a film, an episode, a season or a series asks first, and takes the files from the disk at once, not to a trash. Its
 subtitles go with it, and so do pictures and texts that are named after it. The rest of its folder, such as `poster.jpg`,
 samples and extras, goes completely or not at all: only if no other video is left there and every file surely came with the
-video. The question says if others stay.
+video. The question names the first of these files, and says if others stay.
 
     cargo test --workspace
     node --test --test-concurrency=1 crates/web/assets/test/*.test.mjs

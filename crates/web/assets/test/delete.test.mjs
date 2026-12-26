@@ -48,6 +48,17 @@ async function awayAndBack(page, leave = "history.back()", back = "history.forwa
 
 // Several at a time: each has a page, a server and a clock of its own, and mostly waits.
 describe("deleting", { concurrency: 3 }, () => {
+  test("however long the names of what goes along are, Keep and Delete are on the first screen", async () => {
+    for (const screen of [TV, PHONE, SMALL_PHONE]) {
+      await on(screen, SEASON, async (page) => {
+        const [names, lowest, width] = await page.run(`[document.querySelectorAll(".along li").length,
+          document.getElementById("actions").getBoundingClientRect().bottom, document.documentElement.scrollWidth]`);
+        assert.equal(names, 4, "three, and how many more");
+        assert.ok(lowest < screen.height && width <= screen.width, `${lowest} of ${screen.height}, ${width} wide`);
+      });
+    }
+  });
+
   test("the question starts on Keep, and a press on Delete sends what was shown, once", async () => {
     await on(TV, "/film/0", async (page, { order }) => {
       await page.keys("ArrowRight", "Enter");

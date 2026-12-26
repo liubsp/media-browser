@@ -243,6 +243,7 @@ pub async fn question_page(cx: &Cx) -> Result<impl View> {
         videos,
         subtitles,
         extras,
+        extra_names,
         bytes,
         others_stay,
         token,
@@ -266,6 +267,7 @@ pub async fn question_page(cx: &Cx) -> Result<impl View> {
         .chain(kinds)
         .chain([words::size(bytes)])
         .collect();
+    let more = extras.saturating_sub(extra_names.len());
     let out = subject.place.page(web).await;
     Ok(view! {
         ((CACHE_CONTROL, HeaderValue::from_static("no-store")))
@@ -275,6 +277,16 @@ pub async fn question_page(cx: &Cx) -> Result<impl View> {
             <main class="message">
                 <h1 dir="auto">"Delete " (subject.name) "?"</h1>
                 <p class="amount" dir="auto">(amount.join(" · "))</p>
+                if !extra_names.is_empty() {
+                    <ul class="along">
+                        for name in extra_names {
+                            <li dir="auto">(name)</li>
+                        }
+                        if more > 0 {
+                            <li>"and " (more) " more"</li>
+                        }
+                    </ul>
+                }
                 <p>
                     "This deletes the files from the disk. It can't be undone."
                     if others_stay {

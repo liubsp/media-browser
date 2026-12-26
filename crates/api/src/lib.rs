@@ -258,6 +258,8 @@ pub struct Removal {
     pub subtitles: usize,
     /// Pictures, texts, samples and whatever else goes along.
     pub extras: usize,
+    /// The names of the first few of these, without their folders. Those come first that tell the least whose they are.
+    pub extra_names: Vec<String>,
     /// Of all of them together.
     pub bytes: u64,
     /// Whether other files stay beside them that no page shows.

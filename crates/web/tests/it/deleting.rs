@@ -56,7 +56,7 @@ async fn the_question_names_what_goes_and_waits_switched_off() {
         (
             "/delete?series=s1&season=2",
             "Delete Season 2 of Harbour Lights?",
-            "8 videos · 1 subtitle · 2 pictures, texts and extras · 166 GiB",
+            "8 videos · 1 subtitle · 5 pictures, texts and extras · 166 GiB",
             "/series/s1/delete",
             "/series/s1",
         ),
@@ -78,6 +78,8 @@ async fn the_question_names_what_goes_and_waits_switched_off() {
         assert!(main.contains("It can't be undone."));
         let only_all = path == "/delete?series=s1";
         assert_eq!(main.contains("Some other files stay."), only_all);
+        assert!(main.contains("notes.txt"));
+        assert_eq!(main.contains("and 2 more"), path.contains("season=2"));
         assert_eq!(
             page.all("href")
                 .into_iter()

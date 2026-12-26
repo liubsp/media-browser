@@ -105,6 +105,8 @@
  * Delete  From a series: .bar with the way back, h1.head and a .list as for folders: its seasons, and the whole series last.
  *         Then, for every kind, the question:
  *         <main class="message"><h1>Delete Season 2 of …?</h1><p class="amount">8 videos · 3 subtitles · 61.4 GiB</p>
+ *           <ul class="along"><li dir="auto">notes.txt</li><li>and 4 more</li></ul>, the first pictures, texts and extras,
+ *           each on a line of its own, however long, so that Keep and Delete stay on the first screen
  *           <p>This deletes the files from the disk. It can't be undone.</p>
  *           <form method="post" class="actions" data-row id="actions">
  *             <input type="hidden" name="shown" value="…">
@@ -605,6 +607,8 @@ main > .about { margin: 0 calc(var(--edge) - 0.75rem) 0.75rem; }
 .message h1 { font: 700 2.2rem/1.12 var(--narrow); }
 .message p { margin-top: 0.8rem; color: var(--word-dim); font-size: 1.1rem; }
 .message .amount { color: var(--word); }
+.along { margin: 0.4rem 0 0; padding: 0; list-style: none; color: var(--word-dim); }
+.along li { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .message .actions { margin-top: 1.75rem; }
 .files { margin: 1rem -0.75rem 0; padding: 0.5rem 0.75rem 0.5rem 2rem; border-radius: 0.5rem; overflow-wrap: anywhere; }
 

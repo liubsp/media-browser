@@ -158,6 +158,16 @@ pub fn is_usual(name: &str) -> bool {
         && words.any(|(word, _)| is_usual(&word))
 }
 
+/// The place of a file that goes along among others: the lower, the more likely it is somebody's own.
+pub fn doubt(name: &str) -> u8 {
+    match kind(name) {
+        Kind::Text => 0,
+        Kind::Picture if !is_usual(name) => 1,
+        Kind::Litter => 3,
+        _ => 2,
+    }
+}
+
 /// Whether a picture or a text is named after this video: `Alien-poster.jpg` for `Alien.mkv`, but neither `Alien 2.jpg`
 /// nor `Alien landscape.jpg`, which may be a photo's title.
 pub fn is_named_after(video: &str, name: &str) -> bool {

@@ -411,11 +411,23 @@ impl StandIn {
         inner.given += 1;
         let token = format!("token-{}", inner.given);
         inner.tokens.push(token.clone());
+        // A season has more than the question names.
+        let names = [
+            "notes.txt",
+            "Harbour.Lights.S02.2160p.WEB-DL.DDP5.1.Atmos.DV.HDR10.H.265-GROUP (behind the scenes with the crew).jpg",
+            "poster.jpg",
+        ];
+        let extras = if asked.season.is_some() { 5 } else { 2 };
         Ok(Json(Removal {
             title: None,
             videos: going.len() - usize::from(inner.taken),
             subtitles: 1,
-            extras: 2,
+            extras,
+            extra_names: names
+                .iter()
+                .take(extras)
+                .map(|name| (*name).to_owned())
+                .collect(),
             bytes: going.iter().map(|going| going.size_bytes).sum(),
             others_stay: asked.season.is_none() && asked.series.is_some(),
             token,
