@@ -306,6 +306,7 @@ async fn what_is_left_out_just_now_stays() {
 
     // Nor does it count any longer than it is there.
     shelf.remove("Media/.mediaignore");
+    site.library.rescan().await; // it may have left the file out already
     let query = video(&site, SECOND);
     let asked = question(&site, &query).await;
     assert!(!asked.others_stay);
