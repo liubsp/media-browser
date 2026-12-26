@@ -15,7 +15,7 @@ use crate::remove::{answer, asked, count, later};
 use crate::shelf::{Shelf, quick};
 use crate::site::{Site, no_pictures};
 
-const FOLDERS: [&str; 12] = [
+const FOLDERS: [&str; 13] = [
     "",
     "Films/",
     "Coral/",
@@ -28,6 +28,7 @@ const FOLDERS: [&str; 12] = [
     "Coral.1979.1080p.WEB-GROUP/",
     "Coral.1979.1080p.WEB-GROUP/Screens/",
     "Photos/",
+    "Photos/Screens/",
 ];
 const STEMS: [&str; 12] = [
     "Coral",
@@ -62,11 +63,11 @@ const ENDINGS: [&str; 16] = [
     ".rar",
 ];
 
+/// Those of them that name a release, by a quality or a season.
+const RELEASES: [&str; 2] = ["Coral S01E01", "Coral.1979.1080p.WEB-GROUP"];
+
 /// Nothing of these kinds may ever go.
 const KEPT: [&str; 4] = [".wmv", ".part", ".docx", ".rar"];
-
-/// Folders for what comes with the videos beside them.
-const BESIDE: [&str; 2] = ["Subs/", "Screens/"];
 
 /// The folder of a path in the root, and the name there without its ending.
 fn parts(path: &str) -> (&str, &str, &str) {
@@ -82,56 +83,58 @@ fn is_video(path: &str) -> bool {
         .any(|ending| path.ends_with(ending))
 }
 
-/// What the design says about pictures and texts, for the names above: whether this one may go where these videos went
-/// and those are left.
-fn may_go(path: &str, is_large: bool, went: &[&str], left: &[&str]) -> bool {
+/// Whether a picture or a text is named after one of these videos, and no photo.
+fn is_own(path: &str, is_large: bool, videos: &[&str]) -> bool {
     let (folder, stem, ending) = parts(path);
-    if ![".nfo", ".jpg", "-poster.jpg", ".txt"].contains(&ending) {
-        return true;
-    }
-    // Named after a video that went. Spaces around the mark don't matter.
-    let is_named = went.iter().any(|video| {
+    let has_its_name = |video: &&str| {
         let (its_folder, its_stem, _) = parts(video);
-        its_folder == folder && its_stem.trim() == stem.trim()
-    });
-    if is_named {
-        return ending != ".jpg" || !is_large;
-    }
-    // The others only with the last video around, and never from a root or a shelf.
-    let around = BESIDE.iter().find_map(|beside| {
-        let at = format!("{folder}/").find(beside)?;
-        Some(folder[..at].trim_end_matches('/'))
-    });
-    let is_emptied = |own: &&str| {
-        let is_below = |video: &&str| video.starts_with(&format!("{own}/"));
-        !["", "Films"].contains(own) && went.iter().any(is_below) && !left.iter().any(is_below)
+        (its_folder, its_stem) == (folder, stem)
     };
-    // A season's folder is part of the series', and so are extras, but a bare number may be anything.
-    let is_part = ["Coral/Season", "Coral/Extras"]
-        .iter()
-        .any(|part| folder.starts_with(part));
-    let series = if is_part { "Coral" } else { folder };
-    if ![folder, around.unwrap_or(folder), series]
-        .iter()
-        .any(is_emptied)
-    {
-        return false;
+    (ending != ".jpg" || !is_large) && videos.iter().any(has_its_name)
+}
+
+/// Whether a file surely came with the videos in its folder, by the names above.
+fn is_sure(path: &str, is_large: bool) -> bool {
+    let (folder, stem, ending) = parts(path);
+    let is_picture = ending.ends_with(".jpg");
+    let is_release = |folder: &str| RELEASES.iter().any(|name| folder.ends_with(name));
+    match ending {
+        _ if KEPT.contains(&ending) => false,
+        ".txt" => is_release(folder) && !is_large,
+        _ if !is_picture => true,
+        _ if folder.strip_suffix("/Screens").is_some_and(is_release) => true,
+        _ => stem == "poster" || is_release(folder) && !is_large,
     }
-    let is_usual = stem == "poster" && ending != ".txt";
-    let is_release = folder.ends_with("1080p.WEB-GROUP") && !is_large;
-    ending == ".nfo" || is_usual || folder.ends_with("Screens") || is_release
+}
+
+/// The folder that goes completely or not at all, if this one went where these videos did. For what belongs to no video
+/// by its name.
+fn whole<'a>(path: &'a str, went: &[&str]) -> Option<&'a str> {
+    let folder = parts(path).0;
+    let holds = |whole: &&str| went.iter().any(|v| v.starts_with(&format!("{whole}/")));
+    let is_part = |inner: &str| {
+        // A bare number may be anything.
+        ["Season ", "Extras", "Subs", "Screens"]
+            .iter()
+            .any(|part| inner.starts_with(part))
+            || inner == "Coral S01E01"
+    };
+    let mut whole = folder;
+    while !holds(&whole) {
+        let (above, inner) = whole.rsplit_once('/')?;
+        if !is_part(inner) {
+            return None;
+        }
+        whole = above;
+    }
+    Some(whole).filter(|whole| !["", "Films"].contains(whole))
 }
 
 /// Whether this one has to go with these, whatever else is there: a note or a poster with the name of a video.
 fn has_to_go(path: &str, went: &[&str], left: &[&str]) -> bool {
-    let (folder, stem, ending) = parts(path);
-    let has_name = |video: &&&str| {
-        let (its_folder, its_stem, _) = parts(video);
-        its_folder == folder && its_stem == stem
-    };
-    [".nfo", "-poster.jpg"].contains(&ending)
-        && went.iter().any(|v| has_name(&v))
-        && !left.iter().any(|v| has_name(&v))
+    [".nfo", "-poster.jpg"].contains(&parts(path).2)
+        && is_own(path, false, went)
+        && !is_own(path, false, left)
 }
 
 /// By what was in it at first, where each file is now, for as long as it isn't changed.
@@ -267,17 +270,40 @@ async fn try_one(random: &mut Random) -> bool {
             .unwrap()
             .to_owned()
     };
-    let videos: Vec<String> = before
+    let all: Vec<(String, bool)> = before
         .values()
-        .map(inside)
-        .filter(|path| is_video(path))
+        .map(|path| (inside(path), large.contains(path)))
         .collect();
-    let is_there = |video: &&str| root.join(video).exists();
-    let (left, went): (Vec<&str>, Vec<&str>) =
-        videos.iter().map(String::as_str).partition(is_there);
-    for path in &gone {
-        let may = may_go(&inside(path), large.contains(*path), &went, &left);
-        assert!(may, "{path:?} went: {told}");
+    // One that was moved away keeps what belongs to it.
+    let videos = all.iter().map(|(path, _)| &**path);
+    let (went, left): (Vec<&str>, Vec<&str>) = videos
+        .filter(|path| is_video(path))
+        .partition(|video| gone.contains(&&root.join(video)));
+    for path in gone.iter().map(|path| inside(path)) {
+        let is_large = large.contains(&root.join(&path));
+        let is_picture_or_text = [".nfo", ".jpg", ".txt"]
+            .iter()
+            .any(|end| path.ends_with(end));
+        if !is_picture_or_text || is_own(&path, is_large, &went) {
+            continue;
+        }
+        let whole = whole(&path, &went).unwrap_or_else(|| panic!("{path} went: {told}"));
+        let there = all
+            .iter()
+            .filter(|(path, _)| path.starts_with(&format!("{whole}/")));
+        for (other, is_large) in there {
+            // A sample is no other video.
+            let may = went.contains(&&**other)
+                || parts(other).1 == "sample" && !KEPT.contains(&parts(other).2)
+                || !is_video(other)
+                    && (is_sure(other, *is_large) || is_own(other, *is_large, &went));
+            assert!(may, "{path} went beside {other}: {told}");
+        }
+        let stays = root.join(whole).exists();
+        assert!(
+            is_changed || !stays,
+            "{path} went, and {whole} stays: {told}"
+        );
     }
     if !is_changed && reply.status == StatusCode::OK {
         for path in before.values().filter(|path| path.exists()) {
