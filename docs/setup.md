@@ -9,34 +9,31 @@ Write your own values in place of these:
 |---|---|
 | `media.example` | the name under which your devices reach the machine that holds the media, over HTTPS |
 | `/srv/media` | the folder with the films and series on that machine |
-| `192.168.1.20` | the address of a second machine with the web program |
+| `192.168.1.20` | the address of a second machine with only the web program, if you want one |
 
 ## 1. What runs where
 
     THE DEVICES                                     THE MACHINE THAT HOLDS THE MEDIA
 
     TV, phone, tablet, computer                     Traefik  https://media.example
-      |        |                                      |
-      |        +------- videos, HTTPS --------------> +-- /media/ and /api/ --> server --> /srv/media
-      |                                               |                           ^        (a disk or NFS)
-      |  pages, HTTP                                  +-- everything else --> web |
-      v                                               ^                        |  |
-    second web    ------------ /api/, HTTPS ----------+                        +--+
-    http://192.168.1.20:8080
+      |                                               |
+      +------- pages and videos, HTTPS -------------> +-- /media/ and /api/ --> server --> /srv/media
+                                                      |                           ^        (a disk or NFS)
+                                                      +-- everything else --> web-+
 
 - **server** (`media-browser-server`) looks through the media folder, gets descriptions and posters, and sends the
   videos.
-- **web** (`media-browser-web`) makes the pages. It runs beside the server, and a second one can run elsewhere. It keeps
-  nothing that can't be fetched again.
+- **web** (`media-browser-web`) makes the pages. It runs beside the server. A second one can run on another
+  machine, as step 5 shows. It keeps nothing that can't be fetched again.
 - **Traefik** adds HTTPS. It is yours already; this guide only adds to it.
 - **The devices** show the pages in a browser or in the TV app. A video goes from the server straight to the player on
-  the device, Just Player or VLC, and never through a second machine. So every device must reach
-  `https://media.example`.
+  the device, Just Player or VLC. So every device must reach `https://media.example`. For devices that can't, a second
+  web program that they do reach passes the videos on.
 
 **There is no login.** Whoever can open the pages or `/api/` can play every video and delete it from the disk. Keep both
 inside your private network.
 
-Both machines need Docker with Compose and this repository:
+Each machine needs Docker with Compose and this repository:
 
     git clone https://github.com/liubsp/media-browser.git
     cd media-browser
@@ -213,19 +210,38 @@ library in a browser.
 
 ## 5. A second web program elsewhere
 
-It runs on a second Linux machine. The pages then open quickly, and the TV app finds them by itself.
-It isn't needed: every device can open `https://media.example` instead.
+Leave this step out if every device reaches `https://media.example` and an address typed once into the TV app is no
+trouble. A second web program on a Linux machine in the devices' own network is good for three things:
+
+- The TV app finds it by itself.
+- The pages open quickly where the server is far away.
+- With `relay` it passes the videos on to devices that reach it but not the server.
 
 Everything for it lies in `docker/web-only/`. Copy its settings and fill in what is empty:
 
     cd docker/web-only
     cp web.example.ron web.ron
 
-- `server_url` is the server's public address, `https://media.example`. The program asks it for `/api/`.
-- `announce` holds the address of this computer, such as `http://192.168.1.20:8080`. Let your router always give it the
+- `server_url` is the server's public address, `https://media.example`. This machine must reach it.
+- `announce` holds the address of this machine, such as `http://192.168.1.20:8080`. Let your router always give it the
   same one. No name ending in `.local`: not every TV can look that up.
+- `relay` is `false`, which sends the players to the server. Set it to `true` if a device can't reach the server.
 
-The container has the computer's own network, or its announcement would never reach the TV. If the computer has a
+### If the videos come through this machine
+
+    player  <--- HTTP ---  web, http://192.168.1.20:8080  <--- HTTPS ---  server, https://media.example
+
+- The files pass as they are. Nothing is converted or kept, so a small machine will do. Its line carries each video
+  twice, in and out.
+- The links then begin with the address in `announce`, and a player finds its place in a video by the link. If that
+  address changes, or `relay` does, videos start from the beginning once. For the same reason a device should always open
+  the same one of the two web programs, or it has two places in each video.
+- The players never see the server's certificate, so for them it needn't be a trusted one.
+- The videos go over plain HTTP between this machine and the devices, unless its `tls` is set. The address in `announce` then begins with `https://`.
+
+### Starting it
+
+The container has the machine's own network, or its announcement would never reach the TV. If the machine has a
 firewall, open port 8080 for TCP and port 5353 for UDP, for the devices' network only.
 
 In three cases write `compose.override.yaml` beside `compose.yaml`. It begins with
@@ -238,7 +254,8 @@ services:
 and below that comes what applies.
 
 **The server's certificate is from an authority of your own.** Put the authority's certificate, in PEM form, beside it
-as `ca.pem`. The program then trusts this authority and no other. The players still need a certificate as in step 4.
+as `ca.pem`. The program then trusts this authority and no other. Players that fetch from the
+server themselves still need a certificate as in step 4.
 
 ```yaml
     volumes: [{type: bind, source: ./ca.pem, target: /config/ca.pem, read_only: true, bind: {create_host_path: false}}]
@@ -251,7 +268,7 @@ as `ca.pem`. The program then trusts this authority and no other. The players st
     healthcheck: {test: curl -fsS -o /dev/null http://127.0.0.1:8081/icon.svg}
 ```
 
-**The computer is too weak to build the image.** Let it take the image from a registry of your own, as
+**The machine is too weak to build the image.** Let it take the image from a registry of your own, as
 [step 8](#images-from-a-registry-of-your-own) shows.
 
 Start it:
@@ -271,8 +288,8 @@ and on Linux:
 ## 6. The devices
 
 A device needs a player, nothing else. The player remembers by the link where a video stopped, so it goes on there
-whichever of the two web programs you open it from. Only VLC on a Mac doesn't. The row of recently played videos belongs
-to the browser or app and the address it opens.
+when you open it again, also from the other web program, unless one of the two has `relay` on. Only VLC on a Mac
+doesn't. The row of recently played videos belongs to the browser or app and the address it opens.
 
 ### Google TV
 
@@ -291,7 +308,7 @@ to the browser or app and the address it opens.
        adb install -r media-browser-<version>.apk
 
    with the TV's address. The TV asks whether to allow this computer.
-4. Open **Media Browser**. It lists the library it finds at home: press OK on it. Otherwise type the address, such as
+4. Open **Media Browser**. It lists the libraries it finds in its network: press OK on yours. Otherwise type the address, such as
    `192.168.1.20:8080` or `https://media.example`.
 
 To change the address later, hold Back on the remote, or choose *More* in the menu and then *Change address*.
@@ -378,7 +395,7 @@ again has settings it can't use, and its log says which.
 
 ### Images from a registry of your own
 
-Both machines can take finished images from a registry instead of building them. Build them on any computer, at the top
+The machines can take finished images from a registry instead of building them. Build them on any computer, at the top
 of the repository, and push them:
 
     for program in server web; do
@@ -386,7 +403,7 @@ of the repository, and push them:
         -t registry.example/media-browser-$program --push .
     done
 
-Then name them in `compose.override.yaml` beside `compose.yaml`; without the server leave out `server`:
+Then name them in `compose.override.yaml` beside `compose.yaml`; in `docker/web-only/` leave out `server`:
 
 ```yaml
 services:
@@ -405,16 +422,16 @@ To update, `docker compose pull` takes the place of `docker compose build --pull
 ### Updating
 
 Make a backup first, as the next section shows: a new version may change how the server keeps the links, and the old one
-then can't read them any more. Then, in `docker/media-machine/` and on a second machine in `docker/web-only/`:
+then can't read them any more. Then, in `docker/media-machine/` and in `docker/web-only/` on a second machine:
 
     git pull
     docker compose build --pull
     docker compose up -d
 
-Update both machines together. Where a new version of the one can't talk to the old version
-of the other, the pages say *The server and these pages are of different versions*. If the new version needs a value that
-you don't have yet, `docker compose` or the log names it, and the example beside your file explains it. `--pull` takes
-the newest Debian that is published, with its ffmpeg and fixes.
+If there are two machines, update them together. Where a new version of the one can't talk to the old version of the
+other, the pages say *The server and these pages are of different versions*. If the new version needs a value that you
+don't have yet, `docker compose` or the log names it, and the example beside your file explains it. `--pull` takes the
+newest Debian that is published, with its ffmpeg and fixes.
 
 It worked if `docker compose ps` calls the containers *healthy*. One for which nothing changed goes on running as it was.
 A video that is playing stops when the server restarts: open it again, and it goes on where it stopped. The app can be
@@ -524,7 +541,7 @@ First look at `docker compose ps` and `docker compose logs`.
 | Compose: `bind source path does not exist` | It names the path: `MEDIA_FOLDER` in `.env`, or `server.ron`, or `web.ron`, which has to be copied from the example. |
 | Compose: `network … not found` or `… declared as external, but could not be found` | `TRAEFIK_NETWORK` in `.env` isn't the name of Traefik's network. |
 | A container restarts again and again, `the settings file … is not valid` | The log names the line, the setting and what is expected. If it names no setting, a comma or a quotation mark is missing there or after the setting before it. `Expected option`: the value must stand in `Some(…)`. |
-| `cannot read the settings file` | The file must be readable for `MEDIA_OWNER`, `web.ron` for user 1000. |
+| `cannot read the settings file` | `server.ron` must be readable for `MEDIA_OWNER`, `web.ron` for user 1000. |
 | `cannot write to links.sqlite` | You changed `MEDIA_OWNER`: hand over the data as in step 8. |
 | `cannot use /data/links.sqlite` | Another version of the server wrote it. Start that version again, or put back the backup that you made with this one. |
 | `404 page not found`, plain text without a picture | Traefik has no route. The container isn't *healthy* yet, `PUBLIC_NAME` isn't the name you opened, or Traefik has no entry point called `TRAEFIK_ENTRYPOINT`: its log then says `No valid entryPoint`. |
@@ -544,7 +561,7 @@ First look at `docker compose ps` and `docker compose logs`.
 | *… are still there* after a deletion | The log says why, in the line `couldn't delete`. *Try again* once that is solved. |
 | The app doesn't find the library | It must be on the same network as the second web program, `announce` must be set, and UDP port 5353 must be open. Typing the address always works. |
 | The app: *has a certificate this device doesn't trust* | The certificate in step 4. |
-| The page opens, but the player shows an error | The device must reach `https://media.example` itself: open it in the device's browser. If that works, look at `public_url` in `server.ron`: every video's link starts with it. |
+| The page opens, but the player shows an error | The device must reach `https://media.example` itself: open it in the device's browser. If that works, look at `public_url` in `server.ron`: every video's link starts with it. A device that can't reach it needs a second web program with `relay`, step 5. With `relay` on, the device must reach the address in `announce` instead. |
 | *… didn't open. Is it installed on this device?* | The player from step 6. |
 | *Play* on a computer only saves a file | Open the file with VLC, and let the browser always open files of this type. |
 | A video stalls | The line carries less than all that play now need: videos are never made smaller. [streaming.md](streaming.md) shows how to measure it. |

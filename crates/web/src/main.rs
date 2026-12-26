@@ -8,6 +8,7 @@ use media_browser_program::tls::Certificates;
 use media_browser_web::announce::Announced;
 use media_browser_web::app::{Web, service};
 use media_browser_web::client::Client;
+use media_browser_web::relay::Relay;
 use media_browser_web::settings::Settings;
 use tokio::net::TcpListener;
 use tokio::time::sleep;
@@ -22,6 +23,7 @@ async fn main() -> ExitCode {
 
 async fn run() -> anyhow::Result<()> {
     let settings = Settings::load(&start::settings_file("media-browser-web")?)?;
+    let relay = settings.relay_url().map(Relay::at);
     let tls = settings.tls.map(Certificates::load).transpose()?;
     let client = Client::new(&settings.server_url)?;
     let listener = TcpListener::bind(settings.listen)
@@ -49,7 +51,7 @@ async fn run() -> anyhow::Result<()> {
         }
         tracing::info!("the server answers at {}", tried.address());
     });
-    serve(listener, tls, service(Web::new(client)), stop).await;
+    serve(listener, tls, service(Web::new(client, relay)), stop).await;
     drop(announced);
     Ok(())
 }

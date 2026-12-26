@@ -29,6 +29,7 @@ url = { version = "2.5", features = ["serde"] }
 
 [dev-dependencies]
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio"] }
+futures-util = { version = "0.3", default-features = false }
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "pem"] }
 roxmltree = "0.21"
 tempfile = "3.27"

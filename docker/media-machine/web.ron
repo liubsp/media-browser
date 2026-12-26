@@ -9,6 +9,9 @@
     // The TV app looks only in its own network, which it can't leave from here. There its address is typed.
     announce: None,
 
+    // Whoever reaches these pages reaches the server as well.
+    relay: false,
+
     // Traefik does the HTTPS.
     tls: None,
 )

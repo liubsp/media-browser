@@ -19,6 +19,8 @@ pub struct Settings {
     pub server_url: Url,
     /// How the TV app finds these pages by itself; `None` leaves that to typing.
     pub announce: Option<Announce>,
+    /// Whether the players fetch the videos through this program, at the announced address, and not from the server.
+    pub relay: bool,
     /// `None` serves plain HTTP.
     pub tls: Option<Tls>,
 }
@@ -37,8 +39,18 @@ impl Settings {
         settings::read(file, Self::check)
     }
 
+    /// Where the players fetch the videos from this program, if they do.
+    pub fn relay_url(&self) -> Option<&Url> {
+        let announce = self.announce.as_ref().filter(|_| self.relay)?;
+        Some(&announce.url)
+    }
+
     fn check(&self) -> anyhow::Result<()> {
         let Some(Announce { name, url }) = &self.announce else {
+            ensure!(
+                !self.relay,
+                "relay: the players need an address to fetch the videos from: fill in `announce`"
+            );
             return Ok(());
         };
         // One label of a DNS name.
@@ -59,6 +71,10 @@ impl Settings {
         ensure!(
             !is_only_here,
             "announce.url must hold an address or a name that every device can find, not {url}"
+        );
+        ensure!(
+            self.tls.is_none() || url.scheme() == "https",
+            "announce.url must start with https:// while tls is set, not {url}"
         );
         Ok(())
     }

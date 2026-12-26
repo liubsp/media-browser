@@ -11,9 +11,10 @@ them. Where the server may only read a folder, nothing in it can be deleted.
 
 Two programs make it up. The server knows the disks: it streams files by their permanent links, takes descriptions and
 artwork from TMDB if it has a key, and tells all of it as JSON (`crates/api`). The web program draws the pages from that,
-for a remote, a keyboard, a mouse or a finger. The players fetch the videos from the server directly. The server and every
-web program that uses it have to be of the same version; where they aren't, the pages say so. A small Android app
-(`android`) shows the pages on Google TV.
+for a remote, a keyboard, a mouse or a finger. The players fetch the videos from the server directly, or
+through a web program that passes them on where a device reaches only that. The server and every web program that uses it
+have to be of the same version; where they aren't, the pages say so. A small Android app (`android`) shows the pages on
+Google TV.
 
 ## Without Docker
 

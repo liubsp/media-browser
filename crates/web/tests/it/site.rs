@@ -7,6 +7,7 @@ use std::future::pending;
 use media_browser_program::serve::serve;
 use media_browser_web::app::{Web, service};
 use media_browser_web::client::Client;
+use media_browser_web::relay::Relay;
 use reqwest::header::{
     ACCEPT, CONTENT_TYPE, COOKIE, HeaderMap, HeaderValue, LOCATION, ORIGIN, SET_COOKIE, USER_AGENT,
 };
@@ -56,10 +57,21 @@ impl Site {
 
 /// Serves the pages of the server there, and gives their address.
 pub async fn pages_over(server_url: &str) -> String {
+    pages_with(server_url, None).await
+}
+
+/// The same, with the players sent to these pages at `relay_url` for the videos, too.
+pub async fn pages_with(server_url: &str, relay_url: Option<&str>) -> String {
     let client = Client::new(&Url::parse(server_url).unwrap()).unwrap();
+    let relay = relay_url.map(|url| Relay::at(&Url::parse(url).unwrap()));
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
-    tokio::spawn(serve(listener, None, service(Web::new(client)), pending()));
+    tokio::spawn(serve(
+        listener,
+        None,
+        service(Web::new(client, relay)),
+        pending(),
+    ));
     format!("http://{address}")
 }
 

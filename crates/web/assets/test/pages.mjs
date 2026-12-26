@@ -35,7 +35,7 @@ export async function program(server) {
   mkdirSync(join(ROOT, ".tmp"), { recursive: true });
   const folder = mkdtempSync(join(ROOT, ".tmp/web-"));
   const file = join(folder, "web.ron");
-  writeFileSync(file, `(listen: "127.0.0.1:0", server_url: "${server}", announce: None, tls: None)`);
+  writeFileSync(file, `(listen: "127.0.0.1:0", server_url: "${server}", announce: None, relay: false, tls: None)`);
   const child = spawn(join(ROOT, "target/debug/media-browser-web"), ["--settings", file], { stdio: ["ignore", "ignore", "pipe"] });
   const stop = () => child.kill("SIGKILL");
   process.once("exit", stop);

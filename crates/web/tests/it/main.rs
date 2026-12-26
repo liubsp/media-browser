@@ -5,5 +5,6 @@ mod pages;
 mod played;
 mod player;
 mod program;
+mod relay;
 mod site;
 mod stand_in;

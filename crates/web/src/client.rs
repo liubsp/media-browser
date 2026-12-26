@@ -8,9 +8,10 @@ use media_browser_api::{
     API_HEADER, API_VERSION, About, Folder, Found, Home, Item, Refreshed, Removal, Removed, Series,
     Tile,
 };
-use reqwest::header::CACHE_CONTROL;
+use reqwest::header::{ACCEPT_ENCODING, CACHE_CONTROL, HeaderMap, HeaderValue};
 use reqwest::{Method, RequestBuilder, Response, StatusCode};
 use serde::de::DeserializeOwned;
+use tokio::time::timeout;
 use url::Url;
 
 /// A server that is there accepts a connection at once.
@@ -188,6 +189,34 @@ impl Client {
             .is_some_and(|value| value.contains("immutable"));
         let jpeg = answer.bytes().await.map_err(|error| lost(&error))?;
         Ok(Picture { jpeg, is_lasting })
+    }
+
+    /// A video, or a file with subtitles beside it, by the path of its link: the server's answer as it is, whose content
+    /// may take hours.
+    pub async fn video(
+        &self,
+        method: Method,
+        path: &str,
+        mut headers: HeaderMap,
+    ) -> Answer<Response> {
+        let (id, _) = path
+            .strip_prefix("/media/")
+            .and_then(|rest| rest.split_once('/'))
+            .ok_or(Problem::Missing)?;
+        let folder = format!("{}/media/{}/", self.base, segment(id)?);
+        // Dots in it, written in whatever way, must not lead to anything else of the server.
+        let url = Url::parse(&format!("{}{path}", self.base)).map_err(|_| Problem::Missing)?;
+        if !url.as_str().starts_with(&folder) {
+            return Err(Problem::Missing);
+        }
+        // Packed by a proxy, it would have no length and no parts.
+        headers.insert(ACCEPT_ENCODING, HeaderValue::from_static("identity"));
+        let asked = self.http.request(method, url).headers(headers).send();
+        let answer = timeout(ANSWER_LIMIT, asked).await.map_err(|_| {
+            tracing::warn!("the server doesn't answer for {path}");
+            Problem::Unreachable
+        })?;
+        answer.map_err(|error| lost(&error))
     }
 
     async fn get<T: DeserializeOwned>(&self, path: &str, query: &[(&str, String)]) -> Answer<T> {

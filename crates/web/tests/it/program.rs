@@ -13,6 +13,7 @@ use tempfile::TempDir;
 use tokio::io::{AsyncBufReadExt, BufReader, Lines};
 use tokio::process::{Child, ChildStderr, Command};
 use tokio::time::timeout;
+use url::Url;
 
 use crate::stand_in::StandIn;
 use crate::stand_in::library::Library;
@@ -65,7 +66,9 @@ impl Program {
 }
 
 fn settings(server_url: &str, tls: &str) -> String {
-    format!("(listen: \"127.0.0.1:0\", server_url: \"{server_url}\", announce: None, tls: {tls})")
+    format!(
+        "(listen: \"127.0.0.1:0\", server_url: \"{server_url}\", announce: None, relay: false, tls: {tls})"
+    )
 }
 
 #[tokio::test]
@@ -189,6 +192,17 @@ async fn settings_that_are_wrong_end_it_with_one_line_that_says_what_to_change()
             &["announce.url", "nas.local", "every device"],
         ),
         (
+            announce(r#"name: "Films", url: "http://10.0.0.3""#).replace(
+                "tls: None",
+                r#"tls: Some((certificate: "a.pem", key: "b.pem"))"#,
+            ),
+            &["announce.url", "https://", "tls"],
+        ),
+        (
+            right.replace("relay: false", "relay: true"),
+            &["relay", "address", "announce"],
+        ),
+        (
             right.replace(
                 "tls: None",
                 r#"tls: Some((certificate: "a.pem", key: "b.pem"))"#,
@@ -229,7 +243,7 @@ fn the_file_for_docker_beside_the_server_is_valid() {
 }
 
 #[test]
-fn the_file_for_docker_at_home_loads_once_both_addresses_are_filled_in() {
+fn the_file_for_docker_without_the_server_loads_once_both_addresses_are_filled_in() {
     let example = "../../docker/web-only/web.example.ron";
     let empty =
         std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(example)).unwrap();
@@ -246,7 +260,11 @@ fn the_file_for_docker_at_home_loads_once_both_addresses_are_filled_in() {
     );
     assert!(load(&half).unwrap_err().contains("announce.url"));
     let filled = half.replace(r#" url: """#, r#" url: "http://192.168.1.20:8080""#);
-    assert!(load(&filled).unwrap().announce.is_some());
+    let settings = load(&filled).unwrap();
+    assert!(settings.announce.is_some() && settings.relay_url().is_none());
+    let passing = filled.replace("relay: false", "relay: true");
+    let relay_url = load(&passing).unwrap().relay_url().map(Url::to_string);
+    assert_eq!(relay_url.as_deref(), Some("http://192.168.1.20:8080/"));
 }
 
 #[test]
@@ -256,7 +274,7 @@ fn addresses_that_can_not_work_are_refused() {
     let load = |server_url: &str, announced: &str| {
         let announce = format!("Some((name: \"Films\", url: \"{announced}\"))");
         let text = format!(
-            "(listen: \"[::]:80\", server_url: \"{server_url}\", announce: {announce}, tls: None)"
+            "(listen: \"[::]:80\", server_url: \"{server_url}\", announce: {announce}, relay: false, tls: None)"
         );
         std::fs::write(&file, text).unwrap();
         Settings::load(&file)
@@ -301,6 +319,8 @@ async fn the_app_finds_the_pages_by_their_announcement() {
         daemon.set_multicast_loop_v4(true).unwrap();
         daemon
     };
+    // This machine may run the program, too.
+    let is_ours = |name: &str| name.starts_with("Films & more.");
     let browser = quiet();
     let found = browser.browse("_media-browser._tcp.local.").unwrap();
     let announce = Announce {
@@ -308,7 +328,7 @@ async fn the_app_finds_the_pages_by_their_announcement() {
         url: "http://192.0.2.7:8080/".parse().unwrap(),
     };
     let announced = Announced::by(quiet(), &announce, 8080).unwrap();
-    let next = async |wanted: fn(&ServiceEvent) -> bool| {
+    let next = async |wanted: &dyn Fn(&ServiceEvent) -> bool| {
         let event = async {
             loop {
                 let event = found.recv_async().await.unwrap();
@@ -319,8 +339,10 @@ async fn the_app_finds_the_pages_by_their_announcement() {
         };
         timeout(LIMIT, event).await.expect("it is heard soon")
     };
-    let ServiceEvent::ServiceResolved(service) =
-        next(|event| matches!(event, ServiceEvent::ServiceResolved(_))).await
+    let ServiceEvent::ServiceResolved(service) = next(
+        &|event| matches!(event, ServiceEvent::ServiceResolved(it) if is_ours(it.get_fullname())),
+    )
+    .await
     else {
         unreachable!()
     };
@@ -328,8 +350,7 @@ async fn the_app_finds_the_pages_by_their_announcement() {
         service.get_property_val_str("url"),
         Some("http://192.0.2.7:8080/")
     );
-    assert!(service.get_fullname().starts_with("Films & more"));
     drop(announced);
-    next(|event| matches!(event, ServiceEvent::ServiceRemoved(..))).await;
+    next(&|event| matches!(event, ServiceEvent::ServiceRemoved(_, name) if is_ours(name))).await;
     browser.shutdown().unwrap();
 }

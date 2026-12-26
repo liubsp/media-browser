@@ -1,15 +1,15 @@
-// Settings of media-browser-web on a second machine. Copy this file as web.ron and fill in both addresses:
+// Settings of media-browser-web on a machine without the server. Copy this file as web.ron and fill in both addresses:
 // cp web.example.ron web.ron. Git ignores the copy. settings/web.example.ron explains every setting.
 // After a change: docker compose restart
 (
-    // The port is this computer's own, since the container uses its network. If it is taken, choose another one here
+    // The port is this machine's own, since the container uses its network. If it is taken, choose another one here
     // and in `announce`, and tell the health check, as docs/setup.md shows.
     listen: "0.0.0.0:8080",
 
     // FILL IN the server's public address, the same as `public_url` in its server.ron.
     server_url: "",
 
-    // What the TV app finds by itself. FILL IN the address of this machine, such as
+    // What the TV app finds by itself. FILL IN the address by which devices reach this machine, such as
     // "http://192.168.1.20:8080". It should always get the same one from the router. A name ending in .local doesn't
     // work on every TV.
     announce: Some((
@@ -17,6 +17,11 @@
         url: "",
     )),
 
-    // Plain HTTP is enough in a network of your own: the pages carry no video and no password.
+    // `true` if a device that opens these pages can't reach the server itself: the videos then come through this
+    // machine, too, from the address above. Choose before the first film, for a change makes the players forget once
+    // where they stopped.
+    relay: false,
+
+    // Plain HTTP, for a network that is yours alone.
     tls: None,
 )

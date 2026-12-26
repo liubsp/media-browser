@@ -37,11 +37,13 @@ use topcoat::view::{ViewExt, view};
 use self::parts::{message, page, up};
 use crate::artwork_cache::ArtworkCache;
 use crate::client::{Client, Problem};
+use crate::relay::{self, Relay};
 
 /// What all pages share.
 pub struct Web {
     client: Client,
     artwork: ArtworkCache,
+    relay: Option<Relay>,
     /// Of deletions the disk refused in part, by the query of their question.
     outcomes: Cache<String, Outcome>,
 }
@@ -54,11 +56,12 @@ struct Outcome {
 }
 
 impl Web {
-    pub fn new(client: Client) -> Self {
+    pub fn new(client: Client, relay: Option<Relay>) -> Self {
         let outcomes = Cache::builder().max_capacity(100);
         Self {
             client,
             artwork: ArtworkCache::new(),
+            relay,
             outcomes: outcomes.time_to_live(Duration::from_secs(3600)).build(),
         }
     }
@@ -72,15 +75,19 @@ const POLICY: &str = "default-src 'self'; img-src 'self' data:; base-uri 'none';
                       frame-ancestors 'none'; object-src 'none'";
 
 pub fn service(web: Web) -> impl Answers {
+    let videos = web.relay.is_some().then(|| web.client.clone());
     let router = router(web);
     tower::service_fn(move |request: Request<Incoming>| {
         let router = router.clone();
+        let videos = videos.clone().filter(|_| relay::is_video(&request));
         async move {
             let mut answer: HttpResponse<Body> = if is_unasked(&request) {
                 let mut answer =
                     HttpResponse::new(Body::from("Only the pages here may send this.\n"));
                 *answer.status_mut() = StatusCode::FORBIDDEN;
                 answer
+            } else if let Some(client) = videos {
+                relay::pass_on(&client, &request).await.map(Body::new)
             } else {
                 router.handle(request.map(Body::new)).await
             };

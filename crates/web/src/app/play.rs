@@ -25,7 +25,10 @@ pub async fn play_route(cx: &Cx) -> Result<Response> {
     let id = id(cx);
     let playlist_of = id.strip_suffix(player::PLAYLIST); // Topcoat's routes know no endings
     let item = web.client.item(playlist_of.unwrap_or(id)).await?;
-    let file = words::file(&item);
+    let mut file = words::file(&item).clone();
+    if let Some(relay) = &web.relay {
+        file.url = relay.link(&file.url);
+    }
     let title = words::player_title(&item);
     let caching = (CACHE_CONTROL, "no-store".to_owned());
     if playlist_of.is_some() {
@@ -34,7 +37,7 @@ pub async fn play_route(cx: &Cx) -> Result<Response> {
         return ([caching, kind, name], player::playlist(&file.url, &title)).into_response(cx);
     }
     let visitor = Visitor::of(cx);
-    let link = player::link(visitor.device, visitor.player, file, &title);
+    let link = player::link(visitor.device, visitor.player, &file, &title);
     let series = match &item {
         Item::Episode(episode) => Some(&*episode.place.series_id),
         _ => None,

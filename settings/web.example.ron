@@ -5,8 +5,8 @@
     listen: "0.0.0.0:8080",
 
     // The address this program reaches media-browser-server by. It may differ from the server's public_url, by which the
-    // players fetch the videos: here it may be a shorter way. With https:// the server's certificate is
-    // checked. When the program starts, it logs whether the server answers there.
+    // players fetch the videos unless `relay` is on. With https:// the server's certificate is checked.
+    // When the program starts, it logs whether the server answers there.
     server_url: "http://192.168.1.10:8090",
 
     // How the TV app finds the pages by itself on its own network (mDNS): the name it shows, and the address of the pages.
@@ -14,6 +14,11 @@
     // in .local. In a container this needs the host's network. `None` announces nothing; the address is then typed into
     // the app once.
     announce: Some((name: "Films", url: "http://192.168.1.20:8080")),
+
+    // Whether the players fetch the videos through this program, at the address in `announce`: `true` where a device
+    // reaches this program but not the server. With `false` they fetch them from the server's public_url. Players find
+    // their place in a video by its link: after a change here, or of that address, videos start from the beginning once.
+    relay: false,
 
     // `None` serves plain HTTP, for a proxy or for a network of your own. Otherwise a certificate with its whole chain, and its
     // key. The devices must trust it. Renewed files are used within seconds.

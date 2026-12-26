@@ -15,5 +15,6 @@
 /docker/*/compose.override.yaml
 /docker/media-machine/server.ron
 /docker/media-machine/media-browser-data.tar.gz
-/docker/web-only/web.ron
-/docker/web-only/ca.pem
+/docker/*/web.ron
+!/docker/media-machine/web.ron
+/docker/*/ca.pem

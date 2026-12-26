@@ -13,12 +13,15 @@ It is `public_url`, a number made from the root's name and the path inside it, a
 and no end date, and it is the same on every device. Only the number chooses the file; the name is there for the
 player's title. Subtitle files that lie beside the video are served beside its link, where Just Player looks for them.
 
+Where a second web program passes the videos on (`relay` in its settings), the link begins with that program's address
+instead, and the rest is the same.
+
 | Answer | Means |
 |---|---|
 | `200`, `206` | the file, or the part of it that was asked for |
 | `404` | there is no video with this link, or not any more, as after it was deleted |
 | `416` | the part that was asked for lies behind the end of the file |
-| `503` | the video's disk doesn't answer, or the file is being written; it will be back |
+| `503` | the video's disk doesn't answer, or the file is being written; it will be back. With `relay` also: the web program doesn't reach the server |
 
 ## A pause, a cut, a jump
 
@@ -47,7 +50,8 @@ How fast a video arrives at a computer, through Traefik as for a player, with `$
 
     curl -o /dev/null -r 0-2000000000 -w '%{speed_download} bytes per second\n' "$url"
 
-Multiply by 8 for bits. If it is slow, ask the server without Traefik and without the network:
+Multiply by 8 for bits. With `relay`, put the address in `announce` in place of `https://media.example` to measure the
+way through the second web program. If it is slow, ask the server without Traefik and without the network:
 
     docker compose exec server curl -s http://127.0.0.1:8090/api/films | head -c 300
     docker compose exec server curl -o /dev/null -r 0-2000000000 -w '%{speed_download}\n' \

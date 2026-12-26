@@ -1,4 +1,4 @@
-//! Keeps pictures in memory, so that pages far from the server don't fetch them from far away again for every device.
+//! Keeps pictures in memory, so that pages far from the server don't fetch them again for every device.
 
 use bytes::Bytes;
 use moka::sync::Cache;
