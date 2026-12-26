@@ -32,7 +32,7 @@
   const DELETED = "deleted"; // the queries of the questions that were answered with Delete in this tab
   const [visit] = performance.getEntriesByType("navigation");
   const isBack = visit && visit.type === "back_forward";
-  const show = () => { root.style.opacity = ""; };
+  const show = () => { root.style.opacity = ""; delete root.dataset.passing; };
 
   function goOnBack() {
     root.style.opacity = "0";
@@ -48,16 +48,32 @@
     }
   }
 
-  /** Whether this page may be about what this question was about. Which series an episode belongs to can't be told here. */
-  function isAbout(question) {
+  /** Whether the page at this address may be about what this question was about. Which series an episode belongs to can't be
+   *  told here. */
+  function isAbout({ pathname, searchParams }, question) {
     const asked = new URLSearchParams(question);
     const [kind, id] = asked.has("item") ? ["item", asked.get("item")] : ["series", asked.get("series")];
-    return location.pathname.split("/").includes(id) || new URLSearchParams(location.search).get(kind) === id
-      || (kind === "series" && location.pathname.startsWith("/episode/"));
+    return pathname.split("/").includes(id) || searchParams.get(kind) === id
+      || (kind === "series" && pathname.startsWith("/episode/"));
+  }
+
+  /** A deletion leads on to a page that often is the very one it began from. That one has the place one had there, and what
+   *  one came from is one step back, not behind the pages about the deletion: so this goes back to it. */
+  function returnToPlace() {
+    const question = deleted().pop();
+    if (location.pathname === "/delete") return; // nothing was deleted, and it asks again
+    if (!question || !window.navigation || document.referrer !== `${location.origin}/delete${question}`) return;
+    const pages = navigation.entries().slice(0, navigation.currentEntry.index).reverse();
+    const at = pages.findIndex(({ url }) => url === location.href || !url || !isAbout(new URL(url), question));
+    if (at < 0 || pages[at].url !== location.href) return;
+    root.style.opacity = "0";
+    root.dataset.passing = ""; // see `save` in focus.js
+    history.go(-at - 1);
+    setTimeout(show, UNSEEN);
   }
 
   async function check() {
-    if (!deleted().some(isAbout)) return;
+    if (!deleted().some((question) => isAbout(new URL(location.href), question))) return;
     root.style.opacity = "0";
     setTimeout(show, UNSEEN);
     const status = await fetch(location.href, { cache: "no-store" }).then((answer) => answer.status, () => 0);
@@ -67,6 +83,7 @@
 
   if (isBack && "gone" in root.dataset) goOnBack();
   else if (isBack) check();
+  else if (visit?.type === "navigate") returnToPlace();
   addEventListener("pageshow", ({ persisted }) => persisted && check());
   addEventListener("submit", ({ target }) => {
     if (!target.querySelector("[data-danger]")) return;

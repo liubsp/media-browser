@@ -344,7 +344,8 @@
   }
 
   function save() {
-    if (document.querySelector("[data-retry]")) return; // it stands in for the page whose place this is
+    // The one stands in for the page whose place this is, the other is only passed on the way to it.
+    if (document.querySelector("[data-retry]") || "passing" in root.dataset) return;
     const lefts = [...tracks].map(([name, { by }]) => [name, by]);
     try {
       sessionStorage.setItem(store, JSON.stringify({ top: scrollY, zone: lastZone, places: [...places], lefts }));

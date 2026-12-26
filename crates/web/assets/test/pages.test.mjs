@@ -244,13 +244,9 @@ describe("after deleting", { concurrency: 3 }, () => {
         await page.keys("ArrowRight", "Enter");
         await at(page, "/delete?item=1");
         await confirm(page);
-        await at(page, "/films");
-        assert.ok(!(await page.run(LINKS("grid"))).includes("/film/1"));
-        // Before it stand the question, the film and the list it was opened from.
-        await page.run("window.newest = true; history.back()");
-        await page.until(`${WHERE} === "/films" && !window.newest && document.readyState === "complete"`);
-        await page.until(`!(${LINKS("grid")}).includes("/film/1") && document.activeElement.matches(".tile")
-          && document.documentElement.style.opacity === ""`);
+        // It is the page it began from, at the place one had there, with the pages about the film behind it.
+        await page.until(`!(${LINKS("grid")}).includes("/film/1") && document.activeElement.getAttribute("href") === "/film/2"
+          && document.documentElement.style.opacity === "" && navigation.currentEntry.index === 0`);
         assert.deepEqual((await seen()).deleted, ["item=1"]);
       }, { clock: true });
       await set().on(TV, "/series/s1", async (page, { seen }) => {
@@ -259,11 +255,8 @@ describe("after deleting", { concurrency: 3 }, () => {
         await page.keys("ArrowRight", "Enter");
         await at(page, "/delete?item=e37");
         await confirm(page);
-        await at(page, "/series/s1");
-        assert.ok(!(await page.run(LINKS("season-3"))).includes("/episode/e37"));
-        await page.run("window.newest = true; history.back()");
-        await page.until(`${WHERE} === "/series/s1" && !window.newest && document.readyState === "complete"`);
-        await page.until(`!(${LINKS("season-3")}).includes("/episode/e37")`);
+        await page.until(`${WHERE} === "/series/s1" && !(${LINKS("season-3")}).includes("/episode/e37")
+          && document.documentElement.style.opacity === "" && navigation.currentEntry.index === 0`);
         assert.deepEqual((await seen()).deleted, ["item=e37"]);
       }, { clock: true });
     });
@@ -275,6 +268,17 @@ describe("after deleting", { concurrency: 3 }, () => {
     await order({ changed: true });
     await confirm(page);
     await page.until(`document.querySelector(".notice")?.textContent.startsWith("Nothing was deleted") && ${FOCUS} === "Keep"`);
+  test("where the page it goes on to wasn't seen before, Back goes past the film and its question", () => plain.on(TV, "/", async (page) => {
+    await page.key("Enter");
+    await at(page, "/film/0");
+    await page.keys("ArrowRight", "Enter");
+    await at(page, "/delete?item=0");
+    await confirm(page);
+    await at(page, "/films");
+    await page.run("history.back()");
+    await at(page, "/");
+  }, { clock: true }));
+
     assert.deepEqual((await seen()).deleted, []);
     await page.call("Page.reload");
     await page.until(`!document.querySelector(".notice") && ${FOCUS} === "Keep"`);
