@@ -71,7 +71,7 @@ describe("by remote", { concurrency: 3 }, () => {
         await back(page, "/series/s1", link("/episode/e32"));
         const { seen } = await page.look();
         assert.ok(seen > 0.99);
-        await page.call("Page.reload");
+        await page.reload();
         await at(page, "/series/s1", link("/episode/e32"));
         // The other season still has its place.
         await page.keys("ArrowUp", "ArrowDown");

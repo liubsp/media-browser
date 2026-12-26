@@ -106,6 +106,10 @@ const NOTE_BACK = `addEventListener("pageshow", ({ persisted }) => {
   requestAnimationFrame(() => requestAnimationFrame(() => { window.comingBack = false; }));
 })`;
 
+// Whether the page is about to be left. A tablet's first page loads itself again at once, and counts as complete until the
+// next one takes its place, which for a moment has no elements at all.
+const NOTE_LEAVING = `navigation.addEventListener("navigate", () => { window.leaving = true; })`;
+
 /** A new tab, apart from the others' storage. `screen`: width, height, and optionally scale, touch and the user agent. */
 async function openPage(send, listeners, { width, height, scale = 1, touch = false, agent }) {
   const { browserContextId } = await send("Target.createBrowserContext");
@@ -135,6 +139,7 @@ async function openPage(send, listeners, { width, height, scale = 1, touch = fal
   await call("Page.enable");
   await call("Runtime.enable");
   await call("Page.addScriptToEvaluateOnNewDocument", { source: NOTE_BACK });
+  await call("Page.addScriptToEvaluateOnNewDocument", { source: NOTE_LEAVING });
   await call("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: scale, mobile: touch });
   await call("Emulation.setTouchEmulationEnabled", { enabled: touch, maxTouchPoints: touch ? 5 : 1 });
   await call("Emulation.setFocusEmulationEnabled", { enabled: true });
@@ -181,7 +186,14 @@ async function openPage(send, listeners, { width, height, scale = 1, touch = fal
 
     async open(url) {
       await call("Page.navigate", { url });
-      await page.until(`location.href === ${JSON.stringify(url)} && document.readyState === "complete"`);
+      await page.until(`!window.leaving && location.href === ${JSON.stringify(url)} && document.readyState === "complete"`);
+    },
+
+    /** Loads the page again; the old one stays there, complete, until the new one takes its place. */
+    async reload() {
+      await page.run("window.leaving = true");
+      await call("Page.reload");
+      await page.until(`!window.leaving && document.readyState === "complete"`);
     },
 
     async key(key, { repeat = false, release = true } = {}) {

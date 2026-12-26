@@ -207,7 +207,7 @@ describe("what changes while one looks on", { concurrency: 3 }, () => {
 
   test("a page just opened shows a moment later what the server found because of it", () => on(TV, "/", "new", async (page, { order }) => {
     await page.call("Page.addScriptToEvaluateOnNewDocument", { source: `window.setTimeout = ((real) => (done, ms, ...rest) => real(done, ms / 10, ...rest))(window.setTimeout)` });
-    await page.call("Page.reload");
+    await page.reload();
     await page.until(`document.readyState === "complete" && document.querySelector(".tile")`);
     await order({ add: 3001 });
     await page.until(`document.querySelector("#added [href='/film/3001']")`, 5000);

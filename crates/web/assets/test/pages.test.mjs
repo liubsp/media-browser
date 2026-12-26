@@ -172,7 +172,7 @@ describe("keeping up with the library", { concurrency: 3 }, () => {
 
   test("artwork that comes later appears by itself while one looks on", () => plain.on(TV, "/", async (page, { order }) => {
     await oftener(page);
-    await page.call("Page.reload");
+    await page.reload();
     await page.until(`document.readyState === "complete" && document.querySelectorAll(".tile").length && !document.querySelector("#films img")`);
     const before = await page.look();
     await order({ art: true });
@@ -199,7 +199,7 @@ describe("keeping up with the library", { concurrency: 3 }, () => {
   test("what was said when no player came up stays while nothing new comes", () => plain.on(TV, "/film/3", async (page) => {
     await oftener(page);
     await page.call("Page.addScriptToEvaluateOnNewDocument", { source: `window.setTimeout = ((real) => (done, ms, ...rest) => real(done, ms > 3000 ? 300 : ms, ...rest))(window.setTimeout)` });
-    await page.call("Page.reload");
+    await page.reload();
     await page.until(`document.readyState === "complete" && ${FOCUS} === "Play"`);
     await page.key("Enter");
     await page.until(`(${NOTICE}).startsWith("Just Player didn't open")`);
@@ -282,7 +282,7 @@ describe("keeping up with the library", { concurrency: 3 }, () => {
         await page.keys("ArrowDown", "ArrowRight");
         const { link } = await page.look();
         await order({ away: true, proxy });
-        await page.call("Page.reload");
+        await page.reload();
         await page.until(`document.querySelector("h1").textContent === "The library can't be reached"`);
         await order({ away: false });
         await page.until(`document.querySelectorAll(".tile").length > 100`, 8000);
@@ -352,7 +352,7 @@ describe("after deleting", { concurrency: 3 }, () => {
               return answer;
             };
           }` });
-          await page.call("Page.reload");
+          await page.reload();
           await at(page, "/");
           await page.until(`${FOCUS}.startsWith("Harbour Lights")`);
           await page.key("Enter");
@@ -455,7 +455,7 @@ describe("after deleting", { concurrency: 3 }, () => {
     await confirm(page);
     await page.until(`document.querySelector(".notice")?.textContent.startsWith("Nothing was deleted") && ${FOCUS} === "Keep"`);
     assert.deepEqual((await seen()).deleted, []);
-    await page.call("Page.reload");
+    await page.reload();
     await page.until(`!document.querySelector(".notice") && ${FOCUS} === "Keep"`);
     await confirm(page);
     await at(page, "/films");
