@@ -24,9 +24,12 @@ A private media library for TVs, phones, tablets and computers. Private, non-com
 
 ## Licences and names
 
-- Any dependency, code or asset may be used whose licence lets us use and share it free of charge, copyleft (GPL,
-  AGPL) and non-commercial ones included. Never ask about a licence, nor pass over the best choice for one.
-- Our own code is MIT. Where a dependency asks for more, the released programs follow its terms (such as the GPL for
-  the whole program, or extra notices); the release build generates the notices.
+- Everything here is MIT and stays so. A dependency, copied code, an asset or a source is used only if its licence leaves
+  that as it is and lets anyone use, change, share and sell the result: MIT, Apache-2.0, BSD, ISC, Zlib, CC0 and the like.
+  Nothing under copyleft (GPL, AGPL, LGPL, MPL), for non-commercial use only, or of unknown terms.
+- `scripts/about.toml` lists the licences accepted for dependencies. A release stops at any other, and generates the
+  notices of those it holds.
+- A separate program that ours only starts, such as ffmpeg in the server's image, may have any licence that lets anyone
+  share it. It is never linked in.
 - Media metadata and artwork are fetched at run time into the user's own data directory and never committed.
 - Real product names may appear (Just Player, VLC, Google TV, TMDB).
