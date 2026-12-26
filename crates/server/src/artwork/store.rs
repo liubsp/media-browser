@@ -19,6 +19,9 @@ use crate::link::MediaId;
 
 const QUALITY: u8 = 85;
 
+/// In place of `jpg` at the end of the name while a picture isn't whole.
+const UNFINISHED: &str = "new";
+
 /// What a picture is of, and where it is from.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Key {
@@ -123,14 +126,17 @@ impl Artwork {
         let folder = super::folder(data_dir);
         fs::create_dir_all(&folder)?;
         let mut widths: HashMap<(Key, Stored), BTreeSet<u32>> = HashMap::new();
-        let mut unknown = Vec::new();
+        let mut unfinished = Vec::new();
         for entry in fs::read_dir(&folder)? {
             let entry = entry?;
-            match Stored::read(&entry.file_name().to_string_lossy()) {
-                Some((key, stored, width)) => {
-                    widths.entry((key, stored)).or_default().insert(width);
-                }
-                None => unknown.push(entry.path()),
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if let Some((key, stored, width)) = Stored::read(&name) {
+                widths.entry((key, stored)).or_default().insert(width);
+            } else if name
+                .strip_suffix(UNFINISHED)
+                .is_some_and(|name| Stored::read(&format!("{name}jpg")).is_some())
+            {
+                unfinished.push(entry.path());
             }
         }
         let artwork = Self {
@@ -138,9 +144,10 @@ impl Artwork {
             pictures: Mutex::default(),
             wake: Notify::new(),
         };
-        // What was being written when the server ended.
-        for path in unknown {
-            fs::remove_file(path)?;
+        // What was being written when the server ended. Whatever else lies here is somebody else's, such as the `@eaDir`
+        // of a NAS.
+        for path in unfinished {
+            remove(&path);
         }
         for ((key, stored), there) in widths {
             let is_whole = WIDTHS.iter().all(|width| there.contains(width));
@@ -197,7 +204,7 @@ impl Artwork {
             written.map_err(KeepError::Broken)?;
             let path = self.folder.join(stored.file_name(key, width));
             // Its own name while it isn't whole.
-            let unfinished = path.with_extension("new");
+            let unfinished = path.with_extension(UNFINISHED);
             let written = fs::write(&unfinished, jpeg);
             written
                 .and_then(|()| fs::rename(&unfinished, &path))
@@ -223,18 +230,22 @@ impl Artwork {
 
     fn remove_files(&self, key: &Key, stored: &Stored) {
         for width in WIDTHS {
-            let path = self.folder.join(stored.file_name(key, width));
-            if let Err(error) = fs::remove_file(&path)
-                && error.kind() != io::ErrorKind::NotFound
-            {
-                tracing::warn!("cannot remove {}: {error}", path.display());
-            }
+            remove(&self.folder.join(stored.file_name(key, width)));
         }
     }
 
     /// Looks for pictures to be made.
     pub fn wake(&self) {
         self.wake.notify_one();
+    }
+}
+
+/// A leftover picture is no reason to stop anything.
+fn remove(path: &Path) {
+    if let Err(error) = fs::remove_file(path)
+        && error.kind() != io::ErrorKind::NotFound
+    {
+        tracing::warn!("cannot remove {}: {error}", path.display());
     }
 }
 

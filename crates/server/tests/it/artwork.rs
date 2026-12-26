@@ -296,3 +296,32 @@ async fn a_frame_that_cannot_be_taken_is_tried_again_and_holds_up_no_other() {
         .count();
     assert_eq!(of_the_good, 1);
 }
+
+/// As a NAS makes its own folders everywhere, for example.
+#[tokio::test]
+async fn what_others_put_beside_the_pictures_stays_and_what_was_never_finished_goes() {
+    let shelf = Shelf::new(&["Media"]);
+    shelf.video("Media/Alien.1979.mkv", 117);
+    shelf.write("frame.png", crate::tmdb::picture("frame"));
+    let ffmpeg = program(&shelf, "cat \"$here/frame.png\"");
+    let site = Site::open(&shelf, shelf.lengths(), with(ffmpeg.clone())).await;
+    let has_art = |tiles: &Vec<Tile>| tiles.len() == 1 && tiles[0].art.wide.is_some();
+    let tiles = site.until("/api/films", has_art).await;
+    site.close().await;
+
+    let folder = shelf.path("data/artwork");
+    let names = || {
+        let entries = std::fs::read_dir(&folder).unwrap();
+        let names = entries.map(|entry| entry.unwrap().file_name().into_string().unwrap());
+        names.collect::<std::collections::BTreeSet<_>>()
+    };
+    let before = names();
+    let unfinished = before.first().unwrap().replace(".jpg", ".new");
+    shelf.write(&format!("data/artwork/{unfinished}"), "half");
+    shelf.write("data/artwork/@eaDir/index", "theirs");
+    shelf.write("data/artwork/Thumbs.db", "theirs");
+    let site = Site::open(&shelf, shelf.lengths(), with(ffmpeg)).await;
+    assert_eq!(site.json::<Vec<Tile>>("/api/films").await, tiles);
+    let theirs = ["@eaDir", "Thumbs.db"].map(str::to_owned);
+    assert_eq!(names(), before.into_iter().chain(theirs).collect());
+}
