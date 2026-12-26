@@ -490,3 +490,109 @@ async fn a_share_that_hangs_holds_up_no_picture_of_another() {
     // The first of them told enough.
     assert_eq!(silence.waiting(), 1);
 }
+
+/// Films as ffprobe tells of them: two in HDR10, one in HLG, one that has nothing but Dolby Vision's own colours, and one in neither.
+const LIGHTS: &str = r#"for last; do :; done
+case "$last" in
+*Dolby*) more=', "color_transfer": "smpte2084", "side_data_list":
+    [{"side_data_type": "DOVI configuration record", "dv_profile": 5}]' ;;
+*Dune*) more=', "color_transfer": "smpte2084"' ;;
+*Contact*) more=', "color_transfer": "arib-std-b67"' ;;
+esac
+echo "{\"streams\": [{\"codec_type\": \"video\"$more}], \"format\": {\"duration\": \"100\"}}""#;
+
+#[tokio::test]
+async fn an_hdr_frame_is_converted_by_what_the_ffmpeg_there_can_do() {
+    let shelf = Shelf::new(&["Media"]);
+    for name in [
+        "Dune.1984",
+        "Dune.2021",
+        "Contact.1997",
+        "Dolby.2020",
+        "Alien.1979",
+    ] {
+        shelf.add(&format!("Media/{name}.mkv"));
+    }
+    shelf.write("frame.png", crate::tmdb::picture("frame"));
+    // As that of Debian 13 answers.
+    let script = "echo \"$*\" >> \"$here/runs\"\ncase \"$*\" in\n\
+        *filter=scale*) echo 'out_color_matrix' ;;\n\
+        *filter=zscale*) echo 'transfer' ;;\n\
+        *filter=tonemap*) echo 'desat' ;;\n\
+        *) cat \"$here/frame.png\" ;;\nesac";
+    let library = Options {
+        ffprobe: crate::probing::stand_in(&shelf, LIGHTS),
+        ..quick()
+    };
+    let site = Site::open(&shelf, library, with(program(&shelf, script))).await;
+    let have_art = |tiles: &Vec<Tile>| {
+        let have = tiles.iter().map(|t| t.art.wide.is_some());
+        have.eq([true, true, false, true, true])
+    };
+    site.until("/api/films", have_art).await;
+    sleep(Duration::from_millis(300)).await;
+    let runs = runs(&shelf);
+    let of = |name: &str| -> Vec<&String> { runs.iter().filter(|r| r.contains(name)).collect() };
+    assert_eq!(of("filter=").len(), 3, "{runs:?}");
+    for (name, count, light) in [("Dune", 2, "smpte2084"), ("Contact", 1, "arib-std-b67")] {
+        let of = of(name);
+        assert_eq!(of.len(), count);
+        let is_converted = |run: &&String| run.contains("tonemap") && run.contains(light);
+        assert!(of.iter().all(is_converted), "{of:?}");
+    }
+    assert_eq!(of("Alien").len(), 1);
+    assert!(!of("Alien")[0].contains("tonemap"));
+    // Its colours would be wrong whatever is done.
+    assert_eq!(of("Dolby").len(), 0);
+}
+
+#[tokio::test]
+async fn an_hdr_frame_has_the_colours_of_the_film() {
+    let shelf = Shelf::new(&["Media"]);
+    // A strong green, which without the conversion is a pale one. Only the file tells how its light is stored, not the
+    // pictures themselves.
+    let made = Command::new("ffmpeg")
+        .args(["-v", "error", "-f", "lavfi", "-i", "color=0x649150:s=640x360:r=10:d=1", "-vf"])
+        .arg("format=yuv420p10le,setparams=color_primaries=bt2020:color_trc=smpte2084:colorspace=bt2020nc")
+        .args(["-c:v", "libx265", "-x265-params", "log-level=none:transfer=unknown"])
+        .arg(shelf.path("made.mkv"))
+        .status();
+    assert!(made.unwrap().success());
+    let film = std::fs::read(shelf.path("made.mkv")).unwrap();
+    shelf.write("Media/Dune.2021.mkv", film);
+    let site = Site::open(&shelf, real(), with("ffmpeg".into())).await;
+    let has_art = |tiles: &Vec<Tile>| tiles.len() == 1 && tiles[0].art.wide.is_some();
+    let film = site.until("/api/films", has_art).await.remove(0);
+    let address = format!("/api/art/{}/wide", film.id);
+    let (_, _, [red, green, blue]) = seen(&site.server.get(&address, &[]).await);
+    assert!(green > 100 && red < 50 && blue < 50, "{red} {green} {blue}");
+}
+
+#[tokio::test]
+async fn frames_of_an_earlier_release_are_taken_again() {
+    let shelf = Shelf::new(&["Media"]);
+    shelf.video("Media/Alien.1979.mkv", 117);
+    shelf.write("frame.png", crate::tmdb::picture("frame"));
+    let ffmpeg = program(
+        &shelf,
+        "echo start >> \"$here/runs\"\ncat \"$here/frame.png\"",
+    );
+    let site = Site::open(&shelf, shelf.lengths(), with(ffmpeg.clone())).await;
+    soon(|| runs(&shelf).len() == 1).await;
+    let has_art = |tiles: &Vec<Tile>| tiles.len() == 1 && tiles[0].art.wide.is_some();
+    site.until("/api/films", has_art).await;
+    site.close().await;
+
+    for file in std::fs::read_dir(shelf.path("data/artwork")).unwrap() {
+        let path = file.unwrap().path();
+        let name = path.to_str().unwrap();
+        let (of, rest) = name.split_once("_wide_").unwrap();
+        // The first ones told the size and the time of the video, and no recipe.
+        let (frame, of) = of.rsplit_once('_').unwrap();
+        let of: Vec<&str> = of.split('-').take(2).collect();
+        let earlier = format!("{frame}_{}_wide_{rest}", of.join("-"));
+        std::fs::rename(&path, earlier).unwrap();
+    }
+    let _site = Site::open(&shelf, shelf.lengths(), with(ffmpeg)).await;
+    soon(|| runs(&shelf).len() == 2).await;
+}

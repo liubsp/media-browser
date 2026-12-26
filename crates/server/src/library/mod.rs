@@ -31,7 +31,7 @@ use tokio::time::timeout;
 pub(crate) use self::catalogue::bare;
 pub use self::catalogue::{Folder, Found, Item, Season, Series, SeriesId, Subfolder, Version};
 pub use self::known::{Known, KnownFilm, KnownSeries};
-pub use self::probe::{Hdr, Technical, Track};
+pub use self::probe::{Hdr, Light, Technical, Track};
 
 use self::catalogue::{Catalogue, RootState, from_nanos};
 use self::identity::{Finished, Gone, Record, Sight};

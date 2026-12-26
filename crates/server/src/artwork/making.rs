@@ -11,10 +11,10 @@ use tokio::task::spawn_blocking;
 use tokio::time::sleep_until;
 
 use super::cover::cover;
-use super::frame::frame;
+use super::frame::{ToneMapping, frame};
 use super::store::Key;
 use crate::library::reading::wait;
-use crate::library::{Item, Library, Version, probe};
+use crate::library::{Item, Library, Light, Version, probe};
 use crate::metadata::Metadata;
 use crate::stream::MediaFiles;
 
@@ -74,6 +74,8 @@ struct Maker {
     /// Of each root, when a picture was last taken from it.
     last: HashMap<Arc<str>, Instant>,
     is_missing_told: bool,
+    /// Once ffmpeg was asked.
+    tones: Option<ToneMapping>,
 }
 
 /// Goes on until it is dropped.
@@ -84,7 +86,7 @@ pub async fn keep_making(library: Library, metadata: Metadata, options: Options)
         let due = match maker.next(&library, &metadata, &options) {
             Ok((key, item)) => {
                 maker.last.insert(Arc::clone(&item.root), Instant::now());
-                let made = make(&library, &metadata, &options, &key, &item).await;
+                let made = make(&library, &metadata, &options, &mut maker.tones, &key, &item).await;
                 maker.settle(key, &item, made, &options);
                 continue;
             }
@@ -202,6 +204,7 @@ async fn make(
     library: &Library,
     metadata: &Metadata,
     options: &Options,
+    tones: &mut Option<ToneMapping>,
     key: &Key,
     item: &Item,
 ) -> Result<(), Trouble> {
@@ -220,8 +223,17 @@ async fn make(
     let bytes = match (key, technical.cover) {
         (Key::Cover(_), Some(stream)) => cover(ffmpeg, &item.path, stream, limit).await?,
         _ => {
+            let filters = if technical.light == Light::Standard {
+                String::new()
+            } else {
+                let tones = match *tones {
+                    Some(tones) => tones,
+                    None => *tones.insert(ToneMapping::of(ffmpeg, limit).await?),
+                };
+                tones.filters(technical.light)
+            };
             let duration = technical.duration.unwrap_or_default();
-            frame(ffmpeg, &item.path, duration, limit).await?
+            frame(ffmpeg, &item.path, duration, &filters, limit).await?
         }
     };
     let (artwork, key, version) = (Arc::clone(metadata.artwork()), key.clone(), item.version);

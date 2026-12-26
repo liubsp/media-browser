@@ -81,7 +81,7 @@ struct Videos;
 
 impl Table for Videos {
     const FILE: &str = "readings.sqlite";
-    const VERSION: i64 = 4;
+    const VERSION: i64 = 5;
     const LOSS: &str = "Until then a restart has to read some videos again";
 
     type Stored = Readings;

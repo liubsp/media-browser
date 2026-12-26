@@ -14,6 +14,7 @@ use image::{DynamicImage, ImageError};
 use media_browser_api::WIDTHS;
 use tokio::sync::Notify;
 
+use super::frame::RECIPE;
 use crate::library::Version;
 use crate::link::MediaId;
 
@@ -59,7 +60,7 @@ impl FromStr for Key {
 /// A picture that is there in every width.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Stored {
-    /// The version of the video it was taken from, or nothing.
+    /// The version of the video it was taken from, and of a frame the recipe; or nothing.
     of: String,
     /// Names its content.
     pub version: String,
@@ -67,8 +68,9 @@ pub struct Stored {
 }
 
 impl Stored {
-    pub fn is_of(&self, version: &Version) -> bool {
-        self.of == name_of(version)
+    /// Whether it is what would be taken from this version of the video now.
+    pub fn is_of(&self, key: &Key, version: &Version) -> bool {
+        self.of == name_of(key, version)
     }
 
     /// `cover-0123456789abcdef_1a2b-3c4d_tall_89abcdef01234567_640.jpg`
@@ -91,8 +93,12 @@ impl Stored {
     }
 }
 
-fn name_of(version: &Version) -> String {
-    format!("{:x}-{:x}", version.size, version.modified)
+fn name_of(key: &Key, version: &Version) -> String {
+    let name = format!("{:x}-{:x}", version.size, version.modified);
+    match key {
+        Key::Frame(_) => format!("{name}-{RECIPE}"),
+        _ => name,
+    }
 }
 
 #[derive(Debug)]
@@ -186,7 +192,7 @@ impl Artwork {
         let picture = picture.map_err(KeepError::Broken)?.into_rgb8();
         let picture = DynamicImage::ImageRgb8(picture);
         let stored = Stored {
-            of: of.map(name_of).unwrap_or_default(),
+            of: of.map(|of| name_of(key, of)).unwrap_or_default(),
             version: blake3::hash(bytes).to_hex()[..16].to_owned(),
             is_tall: picture.height() > picture.width(),
         };

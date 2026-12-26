@@ -29,6 +29,7 @@ pub struct Technical {
     /// Pictures a second, the average where it varies.
     pub frame_rate: Option<f64>,
     pub hdr: Option<Hdr>,
+    pub light: Light,
     /// As ffmpeg names it, such as `hevc`.
     pub video_codec: Option<String>,
     pub audio: Vec<Track>,
@@ -37,6 +38,25 @@ pub struct Technical {
     pub title: Option<String>,
     /// Which of its streams is the largest cover, if any is large enough to be looked at.
     pub cover: Option<u32>,
+}
+
+impl Technical {
+    /// Whether a picture taken out of it can look right.
+    pub fn has_frames(&self) -> bool {
+        self.light != Light::Dolby && self.duration.is_some_and(|d| !d.is_zero())
+    }
+}
+
+/// How its pictures hold brightness and colour, which decides what makes them fit every screen.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Light {
+    #[default]
+    Standard,
+    /// By the scale of HDR10.
+    Pq,
+    Hlg,
+    /// In Dolby Vision's own way alone (profile 5), which ffmpeg shows in green and purple.
+    Dolby,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -206,6 +226,7 @@ struct Stream {
 struct SideData {
     #[serde(default)]
     side_data_type: String,
+    dv_profile: Option<u8>,
 }
 
 #[derive(Deserialize)]
@@ -265,12 +286,23 @@ fn technical(output: Output) -> Option<(Technical, bool)> {
                 has_video = true;
                 let transfer = stream.color_transfer.as_deref();
                 is_pq = transfer == Some("smpte2084");
+                let is_hlg = transfer == Some("arib-std-b67");
+                let mut data = stream.side_data_list.iter();
+                found.light = if data.any(|data| data.dv_profile == Some(5)) {
+                    Light::Dolby
+                } else if is_pq {
+                    Light::Pq
+                } else if is_hlg {
+                    Light::Hlg
+                } else {
+                    Light::Standard
+                };
                 found.hdr = if has(&stream.side_data_list, "DOVI") {
                     Some(Hdr::DolbyVision)
                 } else if is_pq {
                     Some(Hdr::Hdr10)
                 } else {
-                    (transfer == Some("arib-std-b67")).then_some(Hdr::Hlg)
+                    is_hlg.then_some(Hdr::Hlg)
                 };
                 (found.width, found.height) = (stream.width, stream.height);
                 let rates = [&stream.avg_frame_rate, &stream.r_frame_rate];

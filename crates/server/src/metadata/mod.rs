@@ -198,8 +198,9 @@ impl Metadata {
 
     /// The best pictures of a video, for its page or tile.
     pub fn art_of(&self, item: &Item) -> Chosen {
-        let keys = self.keys_of(&self.shown(), item);
-        self.choose(keys.into_iter().chain([Key::Frame(item.id)]))
+        let keys = self.keys_of(&self.shown(), item).into_iter();
+        let has_frames = item.technical.as_ref().is_some_and(|t| t.has_frames());
+        self.choose(keys.chain(has_frames.then_some(Key::Frame(item.id))))
     }
 
     /// The best pictures of a series, else those of its first episode that has any.
@@ -258,7 +259,7 @@ impl Metadata {
         let artwork = &self.0.artwork;
         let is_there = |key: &Key| {
             let stored = artwork.get(key);
-            stored.is_some_and(|stored| stored.is_of(&item.version))
+            stored.is_some_and(|stored| stored.is_of(key, &item.version))
         };
         let technical = item.technical.as_ref();
         let has_cover = technical.is_some_and(|t| t.cover.is_some());
@@ -272,9 +273,9 @@ impl Metadata {
             wanted.keys.push(cover);
         }
         let frame = Key::Frame(item.id);
-        let has_length = technical.is_some_and(|t| t.duration.is_some_and(|d| !d.is_zero()));
+        let has_frames = technical.is_some_and(|t| t.has_frames());
         let better = self.choose(self.keys_of(&shown, item).into_iter());
-        if better.wide.is_some() || !has_length || is_there(&frame) {
+        if better.wide.is_some() || !has_frames || is_there(&frame) {
             return wanted;
         }
         wanted.is_waiting = self.is_wide_on_its_way(item);
