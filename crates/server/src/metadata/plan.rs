@@ -479,20 +479,6 @@ impl Plan {
                     entry: found.entry.id(),
                     is_other_reading: found.score.is_other_reading,
                 };
-                let title = self
-                    .finds
-                    .get(subject)
-                    .and_then(|find| find.clues.titles.first());
-                tracing::info!(
-                    "{:?} is {:?} of {} at TMDB: {}",
-                    title.map_or("", String::as_str),
-                    found.entry.title(),
-                    found
-                        .entry
-                        .year()
-                        .map_or("no year".to_owned(), |year| year.to_string()),
-                    found.score
-                );
                 if let EntryId::Series(id) = answer.entry {
                     self.fresh.insert(id);
                 }
