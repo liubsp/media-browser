@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 
 use crate::site::{IPHONE, MAC, PHONE, Site, TV};
 use crate::stand_in::StandIn;
-use crate::stand_in::library::{Library, UNREAD};
+use crate::stand_in::library::{Library, UNREAD, series};
 
 #[tokio::test]
 async fn every_page_opens_and_leads_nowhere_else() {
@@ -462,6 +462,45 @@ async fn an_episode_leads_on_to_the_next_one() {
         None,
         "no season follows the specials"
     );
+}
+
+#[tokio::test]
+async fn no_episode_is_passed_over_for_the_file_it_is_in() {
+    let site = Site::new().await;
+    let tv = site.browser(TV);
+    // What each file of season 2 holds, and the way through them from the first one on.
+    let ways: [(&[&[u16]], &[&str]); 6] = [
+        (&[&[5], &[5, 6], &[7]], &["e22", "e23"]),
+        (&[&[5], &[5, 6], &[6], &[7]], &["e23", "e24"]),
+        (&[&[5, 6], &[6], &[7]], &["e23"]),
+        (&[&[5], &[7], &[6, 7, 8], &[9]], &["e23", "e24"]),
+        (&[&[5], &[4, 5], &[6]], &["e23"]),
+        (&[&[5], &[5, 6], &[6, 7]], &["e23"]),
+    ];
+    for (files, way) in ways {
+        site.server.library(|library| {
+            let mut one = series(1);
+            one.seasons.truncate(2);
+            one.seasons[1].episodes.truncate(files.len());
+            for (episode, numbers) in one.seasons[1].episodes.iter_mut().zip(files) {
+                episode.place.episodes = numbers.to_vec();
+            }
+            library.series[0] = one;
+        });
+        let mut taken = Vec::new();
+        let mut path = "/episode/e21".to_owned();
+        while let Some((_, next)) = tv
+            .open(&path)
+            .await
+            .main()
+            .split_once("data-next=\"\" href=\"")
+        {
+            path = next.split('"').next().unwrap().to_owned();
+            taken.push(path.replace("/episode/", ""));
+            assert!(taken.len() < 9, "{taken:?} goes round in {files:?}");
+        }
+        assert_eq!(taken, way, "{files:?}");
+    }
 }
 
 #[tokio::test]

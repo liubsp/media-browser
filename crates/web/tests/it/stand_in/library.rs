@@ -433,7 +433,7 @@ fn unread() -> Video {
 }
 
 /// Episode 6 of each season has no title of its own.
-fn series(number: u32) -> Series {
+pub fn series(number: u32) -> Series {
     let alike = film(if number == 1 { 0 } else { number });
     let id = format!("s{number}");
     let season = |season: u16| {
