@@ -20,7 +20,16 @@ jobs:
       - run: rustup toolchain install 1.100.1 --profile minimal -c clippy && rustup default 1.100.1
       - uses: Swatinem/rust-cache@v2
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - run: cargo test --workspace --locked
+      # Pipefail comes with naming the shell.
+      - run: cargo test --workspace --locked 2>&1 | tee "$RUNNER_TEMP/tests.txt"
+        shell: bash
+      # On the run's page, which shows without signing in to GitHub, unlike the log.
+      - if: failure()
+        run: |
+          failed=$(sed -n '/^failures:/,$p' "$RUNNER_TEMP/tests.txt" | head -c 30000)
+          failed=${failed//'%'/%25}
+          echo "::error title=Tests of the programs::${failed//$'\n'/%0A}"
+        shell: bash
 
   pages:
     runs-on: ubuntu-26.04
@@ -32,10 +41,8 @@ jobs:
       # They build the web program themselves.
       - run: rustup toolchain install 1.100.1 --profile minimal && rustup default 1.100.1
       - uses: Swatinem/rust-cache@v2
-      # Pipefail comes with naming the shell.
       - run: node --test --test-concurrency=1 crates/web/assets/test/*.test.mjs | tee "$RUNNER_TEMP/pages.txt"
         shell: bash
-      # On the run's page, which shows without signing in to GitHub, unlike the log.
       - if: failure()
         run: |
           failed=$(sed -n '/failing tests:/,$p' "$RUNNER_TEMP/pages.txt" | head -c 30000)
