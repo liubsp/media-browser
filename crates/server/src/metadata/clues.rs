@@ -8,6 +8,9 @@ use media_browser_names::{Recognised, title_variants};
 
 use crate::library::Item;
 
+/// No episode that is only counted is taken for a film below this length.
+const SHORTEST_FILM: Duration = Duration::from_secs(40 * 60);
+
 /// A film, or a video that may be anything. `is_alone` says that no other lies in its folder, whose name then counts
 /// as well if it is one of a film and not of a shelf, such as `New`.
 pub fn of_video(item: &Item, is_alone: bool) -> Clues {
@@ -37,6 +40,7 @@ pub fn of_video(item: &Item, is_alone: bool) -> Clues {
         running_time: length(item),
         frame_rate: frame_rate(item),
         episodes: Vec::new(),
+        may_be_films: false,
         country: None,
         ids: ids(names.into_iter().flatten()),
         other,
@@ -52,6 +56,7 @@ pub fn of_counted_film(item: &Item, title: &str) -> Clues {
         running_time: length(item),
         frame_rate: frame_rate(item),
         episodes: Vec::new(),
+        may_be_films: false,
         country: None,
         ids: ids([item.file_name.clone()]),
         other: None,
@@ -81,10 +86,19 @@ pub fn of_series(episodes: &[Arc<Item>]) -> Option<Clues> {
         running_time: lengths.get(lengths.len() / 2).copied(),
         frame_rate: frame_rate(first),
         episodes: reading.episodes,
+        may_be_films: episodes.iter().all(|item| counted_film(item).is_some()),
         country: None,
         ids: ids(names),
         other,
     })
+}
+
+/// The film that a file may be which is only counted: no episode is as long as that and has so little to tell it.
+pub fn counted_film(item: &Item) -> Option<&str> {
+    match &item.other {
+        Some(Recognised::Film { title, .. }) if length(item)? >= SHORTEST_FILM => Some(title),
+        _ => None,
+    }
 }
 
 /// The series, its year and all the numbers of its episodes, if every file names the same one.
@@ -131,6 +145,7 @@ pub fn have_same_names(a: &Clues, b: &Clues) -> bool {
             running_time: None,
             frame_rate: None,
             episodes: Vec::new(),
+            may_be_films: false,
             other: other.map(|other| OtherReading {
                 episodes: Vec::new(),
                 ..other

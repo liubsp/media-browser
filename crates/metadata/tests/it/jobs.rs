@@ -38,6 +38,7 @@ fn find_film(title: &str) -> Work {
         kind: Kind::Film,
         running_time: None,
         episodes: Vec::new(),
+        may_be_films: false,
         country: None,
         ids: Vec::new(),
         other: None,

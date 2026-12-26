@@ -69,7 +69,7 @@ struct Found;
 
 impl Table for Found {
     const FILE: &str = "metadata.sqlite";
-    const VERSION: i64 = 1;
+    const VERSION: i64 = 2;
     const LOSS: &str = "Until then a restart has to fetch some descriptions again";
 
     type Stored = Vec<(String, String)>;

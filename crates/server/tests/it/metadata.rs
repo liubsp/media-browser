@@ -228,6 +228,56 @@ async fn a_counted_file_becomes_a_film_when_a_film_fits_and_no_series() {
 }
 
 #[tokio::test]
+async fn a_counted_film_goes_back_to_its_series_once_that_is_found() {
+    const SECOND: &str = "Media/Garden/Garden 2.mkv";
+    let mut shelf = Shelf::new(&["Media"]);
+    shelf.video(SECOND, 50);
+    let tmdb = Tmdb::new().await;
+    let names = json!({ "alternative_titles": { "titles": [{ "title": "Garden 2" }] } });
+    tmdb.film(12, "Another Garden", 1994, 50, names);
+    let site = Site::with_tmdb(&mut shelf, &tmdb).await;
+    site.shows("/api/films", &["Another Garden"]).await;
+    let link = site.url(SECOND).await;
+    // While it runs, it searches for no name again so soon.
+    site.close().await;
+
+    tmdb.series(7, "Garden", 2015, 50, &[3], json!({}));
+    shelf.video("Media/Garden/Garden 3.mkv", 50);
+    let site = Site::with_tmdb(&mut shelf, &tmdb).await;
+    site.shows("/api/films", &[]).await;
+    let is_told = |tiles: &Vec<Tile>| tiles.len() == 1 && tiles[0].text.is_some();
+    site.until("/api/series", is_told).await;
+    let second = episode(site.item(SECOND).await);
+    assert_eq!(second.title.as_deref(), Some("Tale 1.2"));
+    assert_eq!(second.file.url, link);
+}
+
+#[tokio::test]
+async fn counted_films_are_no_episodes_of_a_series_whose_length_nobody_knows() {
+    let mut shelf = Shelf::new(&["Media"]);
+    shelf.video("Media/Rocky/Rocky 2.mkv", 119);
+    shelf.video("Media/Rocky/Rocky 3.mkv", 100);
+    // Named as an episode, it is one whatever its length.
+    shelf.video("Media/Long Nights/Long Nights S01E01.mkv", 100);
+    let tmdb = Tmdb::new().await;
+    let no_length = || json!({ "episode_run_time": [] });
+    tmdb.series(8, "Rocky", 2015, 0, &[5], no_length());
+    tmdb.series(9, "Long Nights", 2015, 0, &[5], no_length());
+    for (id, title, name, minutes) in [
+        (1367, "Rocky II", "Rocky 2", 119),
+        (1371, "Rocky III", "Rocky 3", 100),
+    ] {
+        let names = json!({ "alternative_titles": { "titles": [{ "title": name }] } });
+        tmdb.film(id, title, 1979, minutes, names);
+    }
+    let site = Site::with_tmdb(&mut shelf, &tmdb).await;
+    site.shows("/api/films", &["Rocky II", "Rocky III"]).await;
+    let is_told = |tiles: &Vec<Tile>| tiles.len() == 1 && tiles[0].text.is_some();
+    let series = site.until("/api/series", is_told).await;
+    assert_eq!(titles(&series), ["Long Nights"]);
+}
+
+#[tokio::test]
 async fn jobs_follow_the_files() {
     const FIRST: &str = "Media/Night Shift/Night Shift S01E01.mkv";
     const NEXT: &str = "Media/Night Shift/Night Shift S01E02.mkv";

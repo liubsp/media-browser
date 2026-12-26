@@ -35,6 +35,9 @@ pub struct Clues {
     pub frame_rate: Option<f32>,
     /// Season and episode of every file of a series, in any order, with gaps.
     pub episodes: Vec<(u16, u16)>,
+    /// Whether the files are only counted and as long as films, such as `Rocky/Rocky 2.mkv`: then no series is taken whose
+    /// length nobody knows.
+    pub may_be_films: bool,
     /// A country that tells versions of a series apart, as in `The Office (US)`.
     pub country: Option<String>,
     pub ids: Vec<ExternalId>,

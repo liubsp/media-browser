@@ -3,7 +3,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
-use std::time::{Duration, SystemTime};
+use std::time::SystemTime;
 
 use media_browser_metadata::Clues;
 use media_browser_names::Recognised;
@@ -12,9 +12,6 @@ use serde::{Deserialize, Serialize};
 use super::clues;
 use crate::library::{Item, Library, SeriesId};
 use crate::link::MediaId;
-
-/// No episode that is only counted is taken for a film below this length.
-const SHORTEST_FILM: Duration = Duration::from_secs(40 * 60);
 
 /// What is looked up as one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -73,7 +70,8 @@ impl Seen {
             let is_ready = !library.is_to_be_read(&item);
             if !library.can_play(&item) {
                 // One that is only counted may be known as either.
-                seen.hidden.extend([Subject::Video(item.id), subject(&item)]);
+                seen.hidden
+                    .extend([Subject::Video(item.id), subject(&item)]);
             }
             if let Some(id) = item.series {
                 let (episodes, are_ready) = series.entry(id).or_insert_with(|| (Vec::new(), true));
@@ -96,10 +94,7 @@ impl Seen {
                 continue;
             };
             for item in &episodes {
-                let is_long = clues::length(item).is_some_and(|length| length >= SHORTEST_FILM);
-                if let Some(Recognised::Film { title, .. }) = &item.other
-                    && is_long
-                {
+                if let Some(title) = clues::counted_film(item) {
                     let wanted = Wanted {
                         clues: clues::of_counted_film(item, title),
                         is_ready,

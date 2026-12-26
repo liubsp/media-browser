@@ -234,7 +234,11 @@ fn running_time(score: &mut Score, clues: &Clues, named: Length, candidate: &Can
     };
     let Some(entry) = known(candidate.running_time) else {
         // Only films hardly anybody knows have none, but many a series.
-        return candidate.id.kind() == EntryKind::Series;
+        let is_series = candidate.id.kind() == EntryKind::Series;
+        if is_series && clues.may_be_films {
+            score.add(-40, "its length isn't known, and these may be films");
+        }
+        return is_series && !clues.may_be_films;
     };
     let ratio = file.as_secs_f64() / entry.as_secs_f64();
     let lengths = format!(

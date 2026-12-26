@@ -41,6 +41,7 @@ impl Row {
             kind: self.kind,
             running_time: (self.m > 0).then(|| Duration::from_secs(self.m * 60)),
             episodes: self.eps.clone(),
+            may_be_films: false,
             country: (!self.country.is_empty()).then(|| self.country.clone()),
             ids: Vec::new(),
             other: self.other.clone(),

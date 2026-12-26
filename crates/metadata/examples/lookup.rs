@@ -38,6 +38,7 @@ fn clues(line: &str) -> Clues {
         },
         running_time: minutes.map(|minutes| Duration::from_secs(60 * minutes)),
         episodes,
+        may_be_films: false,
         country: None,
         ids: ExternalId::in_name(name),
         other: None,
