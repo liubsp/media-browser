@@ -4,3 +4,4 @@ LICENSE -size-limit
 /android/gradlew -size-limit
 *.jar binary
 *.png binary
+*.jpg binary

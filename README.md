@@ -3,6 +3,15 @@
 A private media library: browse films and series kept as plain files on your own server, from a phone, a tablet, a
 computer or a TV with its remote, and stream them to VLC or Just Player on that device.
 
+| | TV | Phone |
+| --- | --- | --- |
+| Home | <img src="docs/images/home-tv.jpg" width="640" alt="Home with what was played last and the newest films, on a TV"> | <img src="docs/images/home-phone.jpg" width="166" alt="Home with what was played last and the newest films, on a phone"> |
+| A film | <img src="docs/images/film-tv.jpg" width="640" alt="The page of a film with Play and Delete, on a TV"> | <img src="docs/images/film-phone.jpg" width="166" alt="The page of a film with Play and Delete, on a phone"> |
+| A series | <img src="docs/images/series-tv.jpg" width="640" alt="The page of a series with its seasons, on a TV"> | <img src="docs/images/series-phone.jpg" width="166" alt="The page of a series with its seasons, on a phone"> |
+| Search | <img src="docs/images/search-tv.jpg" width="640" alt="What a search finds while typing, on a TV"> | <img src="docs/images/search-phone.jpg" width="166" alt="What a search finds while typing, on a phone"> |
+
+The screenshots show an invented library.
+
 Meant for a private network only: there are no logins, and anyone who can reach the server can play its files and delete
 them. Where the server may only read a folder, nothing in it can be deleted.
 
@@ -47,3 +56,8 @@ release signs the app with two secrets of the repository on GitHub. `SIGNING_KEY
 
 `SIGNING_PROPERTIES` holds four lines: `storeFile=key.jks`, `storePassword=…`, `keyAlias=…` and `keyPassword=…`. Keep a
 copy of the key elsewhere: an app signed with another one doesn't install over the old one.
+
+## Licence
+
+MIT, see [LICENSE](LICENSE). What the programs and the app hold of others is under licences that allow the same, and comes
+with their notices.
