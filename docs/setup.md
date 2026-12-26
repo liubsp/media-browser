@@ -38,7 +38,7 @@ inside your private network.
 
 Both machines need Docker with Compose and this repository:
 
-    git clone <address of this repository> media-browser
+    git clone https://github.com/liubsp/media-browser.git
     cd media-browser
 
 It worked if `docker compose version` prints a version.
