@@ -545,6 +545,28 @@ async fn an_hdr_frame_is_converted_by_what_the_ffmpeg_there_can_do() {
     assert_eq!(of("Dolby").len(), 0);
 }
 
+/// As the system does with a program when memory runs short.
+#[tokio::test]
+async fn an_ffmpeg_that_is_killed_while_asked_what_it_can_do_is_asked_again() {
+    let shelf = Shelf::new(&["Media"]);
+    shelf.add("Media/Dune.1984.mkv");
+    shelf.write("frame.png", crate::tmdb::picture("frame"));
+    let script = "echo \"$*\" >> \"$here/runs\"\ncase \"$*\" in\n\
+        *filter=*) test -e \"$here/killed\" || { : > \"$here/killed\"; kill -9 $$; }\n\
+        echo 'out_transfer' ;;\n\
+        *) cat \"$here/frame.png\" ;;\nesac";
+    let library = Options {
+        ffprobe: crate::probing::stand_in(&shelf, LIGHTS),
+        ..quick()
+    };
+    let site = Site::open(&shelf, library, with(program(&shelf, script))).await;
+    let has_art = |tiles: &Vec<Tile>| tiles.len() == 1 && tiles[0].art.wide.is_some();
+    site.until("/api/films", has_art).await;
+    let runs = runs(&shelf);
+    let frame = runs.iter().find(|run| run.contains("Dune")).unwrap();
+    assert!(frame.contains("out_transfer=bt709"), "{runs:?}");
+}
+
 #[tokio::test]
 async fn an_hdr_frame_has_the_colours_of_the_film() {
     let shelf = Shelf::new(&["Media"]);

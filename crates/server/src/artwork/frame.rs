@@ -38,6 +38,11 @@ impl ToneMapping {
             let told = timeout(limit, asked)
                 .await
                 .map_err(|_| io::Error::other(format!("no help within {limit:?}")))??;
+            // Also of a filter it doesn't have it tells with success. Anything else, such as being killed, tells nothing.
+            if !told.status.success() {
+                let ended = format!("ffmpeg tells nothing of its filters: {}", told.status);
+                return Err(io::Error::other(ended));
+            }
             io::Result::Ok(String::from_utf8_lossy(&told.stdout).contains(option))
         };
         // One without the filter names it in its answer too.
