@@ -75,6 +75,7 @@ test("every row can be reached and left again, the menu and a row of one tile in
 
 test("OK opens a film with Play in focus; OK still held doesn't press it; going back finds the tile", () => on(TV, "/films", async (page) => {
   await page.keys("ArrowDown", "ArrowDown", "ArrowRight", "ArrowRight");
+  await page.still();
   const left = await page.look();
   for (const back of ["history.back()", "Escape"]) {
     await page.key("Enter", { release: false });
