@@ -106,32 +106,6 @@
     show();
   }
 
-  // One finds a page one comes back to as it was left, with its pictures. Where the browser builds it anew, it still has
-  // them, but would unpack them one after the other before one's eyes. So the last page stays on the screen, as a view
-  // transition, until those in sight are there, or its time in style.css is up.
-  const isBuilt = new Promise((done) => { addEventListener("DOMContentLoaded", done); }); // and focus.js has found the place
-  const frame = () => new Promise(requestAnimationFrame);
-
-  async function picturesInSight() {
-    await isBuilt;
-    const isInSight = ({ top, bottom }) => bottom > 0 && top < innerHeight;
-    const pictures = [...document.images].filter((picture) => isInSight(picture.getBoundingClientRect()));
-    pictures.forEach((picture) => Object.assign(picture, { loading: "eager", decoding: "sync" }));
-    await Promise.allSettled(pictures.map((picture) => picture.decode()));
-    await frame();
-    await frame(); // they are drawn
-  }
-
-  if (isBack) picturesInSight(); // without view transitions, before Chrome 126, that at least takes less time
-  for (const event of ["pageswap", "pagereveal"]) {
-    addEventListener(event, async ({ viewTransition, activation }) => {
-      if (!viewTransition) return;
-      viewTransition.ready.catch(() => {}); // else one that was skipped counts as an error
-      if (event === "pageswap" && activation?.navigationType === "traverse") return;
-      if (event === "pagereveal") await picturesInSight();
-      viewTransition.skipTransition();
-    });
-  }
   if (isBack && "gone" in root.dataset) goBack(1);
   else if (isBack) check();
   else if (visit?.type === "navigate") returnToPlace();
