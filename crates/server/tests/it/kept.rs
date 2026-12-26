@@ -64,3 +64,58 @@ async fn another_spelling_costs_nothing_that_was_found() {
     assert_eq!(numbers.collect::<Vec<_>>(), [(1, 2), (2, 1)]);
     assert_eq!(site.titles("/api/films").await, FILMS);
 }
+
+/// As an update does whose server keeps more of what it read.
+#[tokio::test]
+async fn reading_every_video_anew_costs_nothing_that_was_found() {
+    let mut shelf = Shelf::new(&["Media"]);
+    let tmdb = Tmdb::new().await;
+    let site = found(&mut shelf, &tmdb).await;
+    let films: Vec<Tile> = site.json("/api/films").await;
+    site.close().await;
+
+    tmdb.fails(Some(500));
+    for file in std::fs::read_dir(shelf.path("data")).unwrap() {
+        let file = file.unwrap();
+        if file.file_name().to_string_lossy().starts_with("readings") {
+            std::fs::remove_file(file.path()).unwrap();
+        }
+    }
+    let site = Site::with_tmdb(&mut shelf, &tmdb).await;
+    assert_eq!(site.shows("/api/films", &FILMS).await, films);
+    a_while().await;
+    assert_eq!(site.json::<Vec<Tile>>("/api/films").await, films);
+    let series: Vec<Tile> = site.json("/api/series").await;
+    assert_eq!(titles(&series), ["Night Shift"]);
+    assert!(series[0].text.is_some());
+}
+
+#[tokio::test]
+async fn a_disk_that_was_away_comes_back_with_what_was_found_and_nothing_is_new() {
+    let mut shelf = Shelf::new(&["Media"]);
+    let tmdb = Tmdb::new().await;
+    let site = found(&mut shelf, &tmdb).await;
+    let films: Vec<Tile> = site.json("/api/films").await;
+    let series: Vec<Tile> = site.json("/api/series").await;
+    let refresh = async || -> Refreshed {
+        let reply = site.server.post("/api/refresh").await;
+        serde_json::from_slice(&reply.body).unwrap()
+    };
+    tmdb.take_asked();
+    tmdb.fails(Some(500));
+
+    shelf.rename("Media", "away");
+    let away = refresh().await;
+    assert_eq!((away.added, away.gone, away.silent.len()), (0, 0, 1));
+    a_while().await;
+    let tiles = site.shows("/api/films", &FILMS).await;
+    assert!(tiles.iter().all(|tile| !tile.available));
+
+    shelf.rename("away", "Media");
+    let back = refresh().await;
+    assert_eq!((back.added, back.gone, back.silent.len()), (0, 0, 0));
+    a_while().await;
+    assert_eq!(site.json::<Vec<Tile>>("/api/films").await, films);
+    assert_eq!(site.json::<Vec<Tile>>("/api/series").await, series);
+    assert_eq!(tmdb.take_asked(), Vec::<String>::new());
+}

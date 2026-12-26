@@ -36,7 +36,8 @@ pub struct Seen {
     pub wanted: HashMap<Subject, Wanted>,
     /// Episodes that are only counted, such as `Rocky/Rocky 2.mkv`, with the series they are looked up as first.
     pub counted: Vec<(MediaId, SeriesId, Wanted)>,
-    /// What the rules leave out: it isn't looked up, and what is known of it stays.
+    /// What the rules leave out, and what ffprobe couldn't read yet or not again since its readings were lost: it isn't
+    /// looked up, and what is known of it stays.
     pub hidden: HashSet<Subject>,
     /// Every video that isn't left out.
     pub present: HashSet<MediaId>,
@@ -70,6 +71,10 @@ impl Seen {
         let mut series: HashMap<SeriesId, (Vec<Arc<Item>>, bool)> = HashMap::new();
         for item in items {
             let is_ready = !library.is_to_be_read(&item);
+            if !library.can_play(&item) {
+                // One that is only counted may be known as either.
+                seen.hidden.extend([Subject::Video(item.id), subject(&item)]);
+            }
             if let Some(id) = item.series {
                 let (episodes, are_ready) = series.entry(id).or_insert_with(|| (Vec::new(), true));
                 *are_ready &= is_ready;
