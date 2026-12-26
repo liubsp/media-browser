@@ -26,9 +26,12 @@
     //     !Dune trailer.mp4
     //     Ponyo \[2008\].mkv
     // Capitals count, and brackets that belong to a name need a backslash. A change shows within about 15 seconds,
-    // without a restart. Nothing is deleted, and what is let in again has the same link as before.
+    // without a restart. Nothing is deleted, not even along with a series it belongs to, and what is let in again has the
+    // same link as before.
     // The server doesn't look into a folder that is left out: a video that is moved into one counts as gone, and players
     // lose the place where it stopped.
+    // The pages can delete videos wherever the server has the right to write. For a root in which they shouldn't, give
+    // it the right to read alone, or mount the disk read-only.
     roots: [
         (name: "Media", path: "/srv/media"),
     ],

@@ -2,7 +2,8 @@
 //!
 //! `links.sqlite` holds what makes links last: it can't be made again, so the server refuses to start without
 //! understanding it. `readings.sqlite` holds what ffprobe could read again and `metadata.sqlite` what could be fetched
-//! again, and both are begun anew whenever they don't fit.
+//! again, and both are begun anew whenever they don't fit. So is `emptied.sqlite`, which holds the folders that are to be
+//! removed once a player lets go of the last file in them.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;

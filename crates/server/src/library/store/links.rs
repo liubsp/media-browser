@@ -16,7 +16,7 @@ use crate::store::{Table, Writer, is_unusable, open};
 #[derive(Clone, Debug, toasty::Model)]
 #[table = "videos"]
 pub struct VideoRow {
-    /// The `MediaId` in the link it is shown with.
+    /// The `MediaId` in the link it is shown with. An id whose video was deleted has a row without a root.
     #[key]
     pub id: String,
     /// The name in that link.
@@ -59,6 +59,30 @@ impl VideoRow {
             stray: record.stray.map(|inode| inode as i64),
             gone: gone.map(to_nanos),
         }
+    }
+
+    /// A link that leads nowhere for good. No root has an empty name.
+    pub fn ended(id: MediaId) -> Self {
+        Self {
+            id: id.to_string(),
+            link_name: String::new(),
+            other_links: "[]".to_owned(),
+            root: String::new(),
+            inside: Vec::new(),
+            size: 0,
+            modified: 0,
+            device: None,
+            inode: None,
+            added: 0,
+            listed: 0,
+            appeared: 0,
+            stray: None,
+            gone: Some(to_nanos(SystemTime::now())),
+        }
+    }
+
+    pub fn has_ended(&self) -> bool {
+        self.root.is_empty()
     }
 
     pub fn record(&self) -> anyhow::Result<Record> {

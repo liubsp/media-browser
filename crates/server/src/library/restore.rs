@@ -43,6 +43,8 @@ pub fn restore(
             off_since: None,
             missed: None,
             waits: false,
+            shut: HashSet::new(),
+            cleared: HashMap::new(),
         }
     };
     let mut catalogue = Catalogue {
@@ -53,12 +55,18 @@ pub fn restore(
         ignored: HashMap::new(),
         others: HashMap::new(),
         by_size: HashMap::new(),
+        ended: HashSet::new(),
+        leaving: HashSet::new(),
     };
     let mut touched = Finished::default();
 
     let mut videos = Vec::new();
     for row in &stored.videos {
         let mut record = row.record()?;
+        if row.has_ended() {
+            catalogue.ended.insert(record.id);
+            continue;
+        }
         read.complete(&mut record);
         videos.push((record, row.gone.map(from_nanos)));
     }

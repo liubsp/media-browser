@@ -42,7 +42,7 @@ impl Silence {
         self.0.1.notify_all();
     }
 
-    fn wait(&self) {
+    pub fn wait(&self) {
         let silent = self.0.0.lock().unwrap();
         self.0.2.fetch_add(1, Ordering::Relaxed);
         drop(self.0.1.wait_while(silent, |silent| *silent).unwrap());

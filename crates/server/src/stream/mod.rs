@@ -258,12 +258,11 @@ impl Opened {
 /// What follows a video's name in the name of a file with subtitles for it, such as `.en.srt` in `Alien.en.srt`. It
 /// starts with neither a letter nor a digit: `Aliens.srt` belongs to another video.
 fn subtitle_suffix<'a>(video_name: &str, file_name: &'a str) -> Option<&'a str> {
-    subtitle_type(file_name)?;
     let suffix = file_name.strip_prefix(stem(video_name))?;
     (!suffix.starts_with(char::is_alphanumeric)).then_some(suffix)
 }
 
-fn stem(name: &str) -> &str {
+pub fn stem(name: &str) -> &str {
     name.rsplit_once('.').map_or(name, |(stem, _)| stem)
 }
 

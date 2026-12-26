@@ -67,6 +67,8 @@ pub struct Sight {
     pub files: HashMap<PathBuf, File>,
     /// Folders and files that couldn't be read, and whether a video may lie there.
     pub unreadable: HashMap<PathBuf, bool>,
+    /// Folders with videos in which nothing can be deleted.
+    pub shut: HashSet<PathBuf>,
 }
 
 /// The same beside what was known.
@@ -153,11 +155,16 @@ const EVIDENCE: [Evidence; 3] = [
 
 impl Catalogue {
     /// Decides which videos the files of a whole scan are.
-    pub fn finish_scan(&mut self, root: usize, sight: Sight, remember: Duration) -> Finished {
+    pub fn finish_scan(&mut self, root: usize, mut sight: Sight, remember: Duration) -> Finished {
         let now = SystemTime::now();
         let mut done = Finished::default();
         let state = &mut self.roots[root];
         state.device = Some(sight.folder.0);
+        state.shut = std::mem::take(&mut sight.shut);
+        state.cleared.retain(|_, when| *when > sight.began);
+        sight
+            .files
+            .retain(|path, _| !state.cleared.contains_key(path));
         let named = std::mem::take(&mut state.unread);
         let unread = sight.unreadable.iter().filter(|(_, may_hold)| **may_hold);
         let is_named = |path: &PathBuf| named.get(path).copied().unwrap_or_default();
@@ -189,6 +196,10 @@ impl Catalogue {
         };
         for id in self.ids_in(root) {
             let item = &self.items[&id];
+            if self.leaving.contains(&id) {
+                files.remove(&item.inside);
+                continue;
+            }
             let is_here = |file: &File| file.version == item.version && file.node == item.node;
             if files.get(&item.inside).is_some_and(is_here) {
                 files.remove(&item.inside);
@@ -486,6 +497,7 @@ impl Catalogue {
             let alike = self.alike(&video.version).map(|(id, _)| id);
             let alike: Vec<&Arc<Item>> = alike.filter_map(|id| self.items.get(&id)).collect();
             let is_lost = |item: &Item| lost.contains(&item.id);
+            let is_leaving = |item: &Item| self.leaving.contains(&item.id);
             let is_fresh = |item: &Item| {
                 // A clock that was set back makes nothing old.
                 let age = now.duration_since(item.appeared).unwrap_or_default();
@@ -499,7 +511,8 @@ impl Catalogue {
             let is_only = alike.iter().filter(|item| is_lost(item)).count() == 1;
             let copies = alike
                 .into_iter()
-                .filter(|item| !is_lost(item) && is_fresh(item) && (is_only || is_itself(item)));
+                .filter(|item| !is_lost(item) && !is_leaving(item))
+                .filter(|item| is_fresh(item) && (is_only || is_itself(item)));
             // The newest is the one it was moved to. One on a disk that is away will be back.
             let copy = copies.min_by_key(|item| {
                 let is_other_time = item.version != video.version;

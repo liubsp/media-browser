@@ -7,6 +7,7 @@ mod ignored;
 mod known;
 pub(crate) mod probe;
 pub(crate) mod reading;
+mod remove;
 mod replaced;
 mod restore;
 mod scan;
@@ -21,10 +22,11 @@ use std::fs::Metadata;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::time::{Duration, Instant, SystemTime};
 
-use tokio::sync::{broadcast, watch as latest};
+use tokio::sync::{RwLock as Lock, broadcast, watch as latest};
 use tokio::task::{JoinSet, spawn_blocking};
 use tokio::time::timeout;
 
@@ -32,10 +34,12 @@ pub(crate) use self::catalogue::bare;
 pub use self::catalogue::{Folder, Found, Item, Season, Series, SeriesId, Subfolder, Version};
 pub use self::known::{Known, KnownFilm, KnownSeries};
 pub use self::probe::{Hdr, Light, Technical, Track};
+pub use self::remove::{Plan, Refusal, Removed, Target};
 
 use self::catalogue::Catalogue;
 use self::identity::{Finished, Gone, Sight};
 use self::ignored::Rules;
+use self::remove::{Emptied, keep_trying};
 use self::restore::restore;
 use self::scan::Scanner;
 pub(crate) use self::scan::version;
@@ -148,6 +152,11 @@ struct Inner {
     disks: Vec<Disk>,
     between_visits: Duration,
     tasks: Mutex<JoinSet<()>>,
+    /// Locked for reading by each deletion, of which there may be several.
+    removing: Lock<()>,
+    /// Whether deletions are to end before their next file.
+    closing: AtomicBool,
+    emptied: Emptied,
 }
 
 impl Library {
@@ -192,11 +201,15 @@ impl Library {
             disks: settings.roots.iter().map(disk).collect(),
             between_visits: options.between_visits,
             tasks: Mutex::default(),
+            removing: Lock::default(),
+            closing: AtomicBool::new(false),
+            emptied: Emptied::open(settings).await?,
         });
         inner.settle(inner.write(), touched);
         let interval = Duration::from_secs(60 * u64::from(settings.scan_interval_minutes));
         let mut tasks = JoinSet::new();
         for (index, root) in settings.roots.iter().enumerate() {
+            tasks.spawn(keep_trying(Arc::clone(&inner), index, options.minute));
             let (inner, options) = (Arc::clone(&inner), Arc::clone(&options));
             let scanner = Scanner::new(inner, options, index, root.clone());
             tasks.spawn(scans::keep_scanning(scanner, interval));
@@ -213,14 +226,25 @@ impl Library {
         Ok(Self(inner))
     }
 
-    /// Stops scanning, ends running ffprobes and writes what is left. The library still answers afterwards.
+    /// Stops scanning, ends running ffprobes, lets no deletion begin with another file and writes what is left. The
+    /// library still answers afterwards.
     pub async fn close(&self) {
+        self.0.closing.store(true, Ordering::Relaxed);
         let mut tasks = {
             let mut tasks = self.0.tasks.lock().unwrap_or_else(PoisonError::into_inner);
             std::mem::take(&mut *tasks)
         };
         tasks.shutdown().await;
-        let written = async { tokio::join!(self.0.links.close(), self.0.readings.close()) };
+        if timeout(CLOSE_LIMIT, self.0.removing.write()).await.is_err() {
+            tracing::warn!("a deletion hangs, and the next start may show some of what it took");
+        }
+        let written = async {
+            tokio::join!(
+                self.0.links.close(),
+                self.0.readings.close(),
+                self.0.emptied.close()
+            )
+        };
         if timeout(CLOSE_LIMIT, written).await.is_err() {
             tracing::warn!("the library's last changes couldn't be written in time");
         }
@@ -518,7 +542,11 @@ impl Inner {
         let mut catalogue = self.write();
         let mut done = Finished::default();
         for item in items {
-            catalogue.add(item, &mut done);
+            // One may have been deleted since the scan saw it.
+            let cleared = &catalogue.roots[item.root_index].cleared;
+            if !cleared.contains_key(&item.inside) {
+                catalogue.add(item, &mut done);
+            }
         }
         self.settle(catalogue, done);
     }
@@ -659,7 +687,11 @@ impl Inner {
                 } else if let Some(gone) = catalogue.gone.get(&id) {
                     (&gone.record, Some(gone.since))
                 } else {
-                    links.remove.push(id);
+                    if catalogue.ended.contains(&id) {
+                        links.put.push(VideoRow::ended(id));
+                    } else {
+                        links.remove.push(id);
+                    }
                     readings.remove.push(id);
                     continue;
                 };

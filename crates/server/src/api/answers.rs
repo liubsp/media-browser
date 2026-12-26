@@ -171,7 +171,10 @@ impl Api {
             badges: series_badges(series),
             art: art(self.metadata.art_of_series(series)),
             available: series.available,
-            deletable: false,
+            deletable: {
+                let mut episodes = series.seasons.iter().flat_map(|season| &season.episodes);
+                episodes.all(|episode| self.library.can_delete(episode))
+            },
             seasons: seasons.collect(),
         }
     }
@@ -193,7 +196,7 @@ impl Api {
             size_bytes: item.version.size,
             available: item.available,
             readable: self.library.can_play(item),
-            deletable: false,
+            deletable: self.library.can_delete(item),
             duration_seconds: duration(item),
             badges: badges(technical),
             width: technical.and_then(|t| t.width),
@@ -248,7 +251,7 @@ fn kind(item: &Item) -> api::TileKind {
 }
 
 /// The name a page shows. An episode without a title has none: its file's name would pass for one.
-fn title(item: &Item) -> Option<String> {
+pub fn title(item: &Item) -> Option<String> {
     match &item.recognised {
         Recognised::Episode { title, .. } => title.clone(),
         _ => Some(item.title().to_owned()),

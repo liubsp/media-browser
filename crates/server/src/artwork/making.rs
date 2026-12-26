@@ -236,6 +236,10 @@ async fn make(
             frame(ffmpeg, &item.path, duration, &filters, limit).await?
         }
     };
+    if !library.remembers(&item.id) {
+        // It was deleted meanwhile, and its other pictures with it.
+        return Ok(());
+    }
     let (artwork, key, version) = (Arc::clone(metadata.artwork()), key.clone(), item.version);
     let kept = spawn_blocking(move || artwork.keep(&key, Some(&version), &bytes)).await;
     let kept = kept.map_err(io::Error::other)?;

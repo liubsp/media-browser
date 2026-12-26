@@ -172,6 +172,7 @@ impl Scanner {
                 folder,
                 files: HashMap::new(),
                 unreadable: HashMap::new(),
+                shut: HashSet::new(),
             },
             met_removal: false,
             problems: HashSet::new(),
@@ -191,6 +192,9 @@ impl Scanner {
                     seen.sight.files.insert(inside, file);
                 }
                 Met::Removal => seen.met_removal = true,
+                Met::Shut(folder) => {
+                    seen.sight.shut.insert(folder);
+                }
                 Met::Unreadable(inside, error, is_link) => {
                     let path = root.join(&inside);
                     seen.problems.insert(format!("{}: {error}", path.display()));
@@ -336,6 +340,7 @@ impl Scanner {
             && !known.places.contains(inside)
             && catalogue.at(self.index, inside).is_none()
             && catalogue.alike(&file.version).next().is_none()
+            && !catalogue.roots[self.index].cleared.contains_key(inside)
     }
 
     /// Looks at the rules, and again at the files that may have settled by now. What they are shows only beside all

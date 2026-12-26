@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use super::catalogue::{Catalogue, Item, Version, set_available};
 use super::identity::{Finished, Gone, Record};
@@ -21,6 +21,7 @@ impl Catalogue {
                 && !self.gone.contains_key(id)
                 && !self.ignored.contains_key(id)
                 && !self.others.contains_key(id)
+                && !self.ended.contains(id)
         };
         // The id of its path may belong to a video that was there before and has moved.
         let mut ids = (0..).map(|n| MediaId::nth(&item.root, &item.inside, n));
@@ -92,6 +93,23 @@ impl Catalogue {
             };
             self.gone.insert(id, gone);
         }
+    }
+
+    /// Its file was deleted here, and its links end with it.
+    pub fn end(&mut self, id: MediaId, done: &mut Finished) {
+        self.leaving.remove(&id);
+        let root = self.items.get(&id).map(|item| item.root_index);
+        let Some((root, record)) = root.zip(self.take(id)) else {
+            return;
+        };
+        let cleared = &mut self.roots[root].cleared;
+        cleared.insert(record.inside, Instant::now());
+        let others = record.other_links.into_iter().map(|(other, _)| other);
+        for id in others.chain([id]) {
+            self.ended.insert(id);
+            done.touched.insert(id);
+        }
+        done.changed = true;
     }
 
     /// Hides what the rules leave out and shows again what they don't, without a look at the disk.

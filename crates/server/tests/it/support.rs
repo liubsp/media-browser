@@ -131,6 +131,11 @@ impl Server {
         collect(send(&mut connection, Method::POST, path, &[]).await).await
     }
 
+    pub async fn delete(&self, path: &str) -> Reply {
+        let mut connection = self.connect().await;
+        collect(send(&mut connection, Method::DELETE, path, &[]).await).await
+    }
+
     pub async fn connect(&self) -> SendRequest<Empty<Bytes>> {
         // A small receive buffer, so that a client that stops reading holds little.
         let socket = TcpSocket::new_v4().unwrap();

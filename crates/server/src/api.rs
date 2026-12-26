@@ -1,7 +1,8 @@
 //! The JSON for the web pages. No answer waits for a media disk, for TMDB or for ffmpeg: it tells what is known, and
-//! opening a page asks for a look at the disks in the background.
+//! opening a page asks for a look at the disks in the background. Only what is about deleting asks the disks itself.
 
 mod answers;
+mod removals;
 
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -9,7 +10,7 @@ use axum::extract::{Path, Query, State};
 use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE, ETAG, IF_NONE_MATCH};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use media_browser_api::{
     About, Found, Home, Item, MOST_TILES, Refreshed, Series, Source, Tile, WIDTHS,
@@ -19,6 +20,7 @@ use tokio::sync::watch;
 use tokio::task::spawn_blocking;
 use url::Url;
 
+use self::removals::Questions;
 use crate::artwork::{Key, Stored, wide_enough};
 use crate::library::Library;
 use crate::metadata::Metadata;
@@ -31,6 +33,7 @@ pub struct Api {
     public_url: Url,
     /// The look at the disks under way that somebody asked for.
     look: Arc<Mutex<Option<watch::Receiver<Option<Refreshed>>>>>,
+    questions: Arc<Questions>,
 }
 
 impl Api {
@@ -40,6 +43,7 @@ impl Api {
             metadata,
             public_url,
             look: Arc::default(),
+            questions: Arc::default(),
         }
     }
 
@@ -56,6 +60,8 @@ impl Api {
             .route("/api/art/{id}/{shape}", get(art))
             .route("/api/refresh", post(refresh))
             .route("/api/about", get(about))
+            .route("/api/removals", get(removals::question))
+            .route("/api/removals/{token}", delete(removals::answer))
             .with_state(self)
     }
 }

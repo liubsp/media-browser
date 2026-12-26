@@ -14,6 +14,7 @@ use serde_json::json;
 use tokio::time::sleep;
 
 use crate::probing::samples;
+use crate::remove::{agree, question, video};
 use crate::shelf::{Shelf, quick};
 use crate::site::{KEY, Site, no_pictures};
 use crate::support::Reply;
@@ -450,6 +451,47 @@ async fn what_others_put_beside_the_pictures_stays_and_what_was_never_finished_g
     assert_eq!(site.json::<Vec<Tile>>("/api/films").await, tiles);
     let theirs = ["@eaDir", "Thumbs.db"].map(str::to_owned);
     assert_eq!(names(), before.into_iter().chain(theirs).collect());
+}
+
+/// Also one that is still being taken when the video goes.
+#[tokio::test]
+async fn the_pictures_of_a_deleted_film_go_with_it() {
+    let shelf = Shelf::new(&["Media"]);
+    shelf.video("Media/Alien.1979.mkv", 117);
+    shelf.video("Media/Brazil.1985.mkv", 132);
+    shelf.write("frame.png", crate::tmdb::picture("frame"));
+    let slow =
+        "case \"$*\" in *Heat*) touch \"$here/begun\"; sleep 1; touch \"$here/taken\" ;; esac";
+    let ffmpeg = program(&shelf, &format!("{slow}\ncat \"$here/frame.png\""));
+    let site = Site::open(&shelf, shelf.lengths(), with(ffmpeg)).await;
+    let have_art =
+        |tiles: &Vec<Tile>| tiles.len() == 2 && tiles.iter().all(|tile| tile.art.wide.is_some());
+    site.until("/api/films", have_art).await;
+    let pictures_of = |query: &str| {
+        let id = query.trim_start_matches("item=").to_owned();
+        let entries = std::fs::read_dir(shelf.path("data/artwork")).unwrap();
+        let names = entries.map(|entry| entry.unwrap().file_name().into_string().unwrap());
+        names.filter(|name| name.contains(&id)).count()
+    };
+    let delete = async |query: &str| {
+        let asked = question(&site, query).await;
+        assert_eq!(agree(&site, query, &asked).await.deleted, 1);
+    };
+    let [alien, brazil] = ["Media/Alien.1979.mkv", "Media/Brazil.1985.mkv"];
+    let [alien, brazil] = [alien, brazil].map(|path| video(&site, path));
+    let kept = pictures_of(&brazil);
+    assert!(pictures_of(&alien) > 0 && kept > 0);
+    delete(&alien).await;
+    soon(|| pictures_of(&alien) == 0).await;
+    assert_eq!(pictures_of(&brazil), kept);
+
+    shelf.video("Media/Heat.1995.mkv", 170);
+    soon(|| shelf.path("begun").exists()).await;
+    let heat = video(&site, "Media/Heat.1995.mkv");
+    delete(&heat).await;
+    soon(|| shelf.path("taken").exists()).await;
+    sleep(Duration::from_millis(500)).await;
+    assert_eq!(pictures_of(&heat), 0);
 }
 
 #[tokio::test]

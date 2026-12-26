@@ -14,6 +14,8 @@ mod moves;
 mod probing;
 mod program;
 mod random;
+mod remove;
+mod removing;
 mod replaced;
 mod settings;
 mod shelf;

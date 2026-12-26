@@ -344,6 +344,10 @@ pub(super) struct Catalogue {
     pub others: HashMap<MediaId, MediaId>,
     /// The videos, there or gone, by their size.
     pub by_size: HashMap<u64, HashSet<MediaId>>,
+    /// Links of videos that were deleted here. They lead nowhere for good, and no other file gets them.
+    pub ended: HashSet<MediaId>,
+    /// Videos that are being deleted. Until that is done no scan decides about them.
+    pub leaving: HashSet<MediaId>,
 }
 
 pub(super) struct RootState {
@@ -376,6 +380,10 @@ pub(super) struct RootState {
     pub missed: Option<Instant>,
     /// Whether a file in it can't be judged before other roots are looked at.
     pub waits: bool,
+    /// The folders with videos in which nothing can be deleted: the server may not write there, or a link leads to them.
+    pub shut: HashSet<PathBuf>,
+    /// Where videos were deleted and when, until a scan that began later is done: others may have seen them still.
+    pub cleared: HashMap<PathBuf, Instant>,
 }
 
 impl Catalogue {
@@ -386,6 +394,14 @@ impl Catalogue {
             || self.gone.contains_key(&id)
             || self.ignored.contains_key(&id);
         is_known.then_some(id)
+    }
+
+    /// Whether the server may delete a video, as far as the last scan tells.
+    pub fn can_delete(&self, item: &Item) -> bool {
+        let root = &self.roots[item.root_index];
+        let folder = item.inside.parent().unwrap_or(Path::new(""));
+        let is_there = root.available && item.available && item.stray.is_none();
+        is_there && root.looked.is_some() && !root.shut.contains(folder)
     }
 
     fn in_root(&self, root: usize) -> impl Iterator<Item = &Arc<Item>> {

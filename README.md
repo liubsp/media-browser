@@ -3,7 +3,8 @@
 A private media library: browse films and series kept as plain files on your own server, from a phone, a tablet, a
 computer or a TV with its remote, and stream them to VLC or Just Player on that device.
 
-Meant for a private network only: there are no logins, and anyone who can reach the server can play its files.
+Meant for a private network only: there are no logins, and anyone who can reach the server can play its files and delete
+them. Where the server may only read a folder, nothing in it can be deleted.
 
 Two programs make it up. The server knows the disks: it streams files by their permanent links, takes descriptions and
 artwork from TMDB if it has a key, and tells all of it as JSON (`crates/api`). The web program draws the pages from that,
@@ -18,6 +19,10 @@ its PATH.
 
 Videos open in Just Player or VLC on Android and Google TV, and in VLC on iPhones, iPads and computers, where Play downloads
 a small playlist for it. What was played lately is remembered in each browser alone.
+
+Deleting a film, an episode, a season or a series asks first, and takes the files from the disk at once, not to a trash. Its
+subtitles go with it, and once no other video is left in its folder, so do samples, extras, pictures and small texts, and
+the folder once it is empty. Files of any other kind stay.
 
     cargo test --workspace
     node --test --test-concurrency=1 crates/web/assets/test/*.test.mjs
