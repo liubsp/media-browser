@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use axum::http::{Method, StatusCode};
 use http_body_util::BodyExt;
-use media_browser_api::{Folder, Item, Series};
+use media_browser_api::{Folder, Item, Removed, Series};
 use media_browser_server::library::Options;
 use tokio::time::sleep;
 
@@ -393,6 +393,72 @@ async fn a_whole_scan_meanwhile_decides_nothing_about_what_goes() {
     assert_eq!(sizes, ["a better copy".len() as u64]);
     assert_eq!(status_of(&site, &link).await, StatusCode::OK);
     assert!(at(&site.library, FILM).is_some());
+}
+
+/// Runs `meanwhile` after the answer came and before the first file goes.
+async fn agree_while(
+    shelf: &Shelf,
+    query: impl Fn(&Site) -> String,
+    links: &[&str],
+    meanwhile: impl Fn(),
+) -> (Site, Vec<String>, Removed) {
+    let silence = Silence::default();
+    let _freed = Freed(silence.clone());
+    let site = Site::open(shelf, held(shelf, &silence), no_pictures()).await;
+    let links = links.iter().map(|path| shelf.link(&site.library, path));
+    let links = links.collect();
+    let query = query(&site);
+    let asked = question(&site, &query).await;
+    silence.begin();
+    let act = async {
+        soon(|| silence.waiting() == 1).await;
+        meanwhile();
+        silence.end();
+    };
+    let (done, ()) = tokio::join!(agree(&site, &query, &asked), act);
+    (site, links, done)
+}
+
+#[tokio::test]
+async fn a_series_that_is_moved_away_while_it_goes_keeps_its_links() {
+    let shelf = shelf(&[FIRST, "Media/Dark/Season 1/Dark S01E01.srt", SECOND, THIRD]);
+    let all = |site: &Site| series(site, "Dark");
+    let (site, links, done) = agree_while(&shelf, all, &[FIRST, SECOND, THIRD], || {
+        shelf.rename("Media/Dark", "Media/Dark (keep)");
+    })
+    .await;
+    // To whoever asked, they are gone from there.
+    assert_eq!((done.deleted, done.refused.len()), (4, 0));
+    assert_eq!(tree(&shelf, "Media").len(), 6);
+    site.library.rescan().await;
+    for link in &links {
+        assert_eq!(status_of(&site, link).await, StatusCode::OK);
+    }
+    site.close().await;
+    let site = open(&shelf).await;
+    for link in &links {
+        assert_eq!(status_of(&site, link).await, StatusCode::OK);
+    }
+}
+
+/// Only what the server deleted itself has ended.
+#[tokio::test]
+async fn an_episode_that_is_moved_away_leaves_what_waits_for_it() {
+    let subtitles = "Media/Dark/Season 1/Dark S01E01.srt";
+    let shelf = shelf(&[FIRST, subtitles, SECOND, "Media/Dark/Season 1/cover.jpg"]);
+    let all = |site: &Site| series(site, "Dark");
+    let kept = "Media/Kept/Dark S01E01.mkv";
+    let (site, links, done) = agree_while(&shelf, all, &[FIRST, SECOND], || {
+        shelf.rename(FIRST, kept);
+    })
+    .await;
+    assert_eq!(done.deleted, 2);
+    assert_eq!(done.refused, ["Dark S01E01.srt", "cover.jpg"]);
+    assert!(shelf.path(subtitles).exists() && !shelf.path(SECOND).exists());
+    site.library.rescan().await;
+    assert_eq!(status_of(&site, &links[0]).await, StatusCode::OK);
+    assert_eq!(status_of(&site, &links[1]).await, StatusCode::NOT_FOUND);
+    assert_eq!(shelf.link(&site.library, kept), links[0]);
 }
 
 /// Of two who delete the same at once.

@@ -10,6 +10,7 @@ use super::kinds::{self, Kind};
 use super::survey::{Going, Place, Survey, View, check_folders, list, stamp};
 use crate::library::Inner;
 use crate::library::identity::Finished;
+use crate::link::MediaId;
 
 /// Whole paths.
 #[derive(Default)]
@@ -17,6 +18,8 @@ pub struct Carried {
     /// With files that were gone already when their turn came.
     pub deleted: Vec<PathBuf>,
     pub bytes: u64,
+    /// Videos that weren't there any more. They may only have been moved.
+    pub lost: Vec<MediaId>,
     pub folders: Vec<PathBuf>,
     /// Files that stayed, and why.
     pub refused: Vec<(PathBuf, String)>,
@@ -26,6 +29,7 @@ impl Carried {
     pub fn add(&mut self, other: Self) {
         self.deleted.extend(other.deleted);
         self.bytes += other.bytes;
+        self.lost.extend(other.lost);
         self.folders.extend(other.folders);
         self.refused.extend(other.refused);
     }
@@ -56,18 +60,23 @@ pub fn carry_out(
     gone: &[PathBuf],
 ) -> Carried {
     let mut carried = Carried::default();
+    // Videos that were asked for and may still be somewhere.
     let mut stayed: Vec<&Path> = Vec::new();
     for going in &survey.files {
         // What belongs to a video goes only with it.
-        let is_held_up = stayed.iter().any(|video| video.starts_with(&going.behind));
-        let removed = if is_held_up && !going.is_asked {
-            Err(io::Error::other("its video stayed"))
-        } else {
-            remove(inner, root, view, going)
-        };
+        let is_held_up =
+            !going.is_asked && stayed.iter().any(|video| video.starts_with(&going.behind));
+        let removed = remove(inner, root, view, going, is_held_up);
         let path = view.place.root.join(&going.inside);
         match removed {
-            Ok(()) => {
+            Ok(false) => {
+                carried.deleted.push(path);
+                carried.lost.extend(going.video);
+                if going.is_asked {
+                    stayed.push(&going.inside);
+                }
+            }
+            Ok(true) => {
                 carried.deleted.push(path);
                 carried.bytes += going.stamp.size;
                 if let Some(id) = going.video {
@@ -101,7 +110,14 @@ pub fn carry_out(
     carried
 }
 
-fn remove(inner: &Inner, root: usize, view: &View, going: &Going) -> io::Result<()> {
+/// Returns whether the file was deleted; not if it was gone already.
+fn remove(
+    inner: &Inner,
+    root: usize,
+    view: &View,
+    going: &Going,
+    is_held_up: bool,
+) -> io::Result<bool> {
     if inner.closing.load(Ordering::Relaxed) {
         return Err(io::Error::other("the server stops"));
     }
@@ -123,13 +139,17 @@ fn remove(inner: &Inner, root: usize, view: &View, going: &Going) -> io::Result<
     }
     view.place.check_root()?;
     match stamp(&view.place.root, inside)? {
+        None => return view.place.check_root().map(|()| false),
+        Some(_) if is_held_up => return Err(io::Error::other("its video stayed or was moved")),
         Some(there) if there == going.stamp => {}
         Some(_) => return Err(io::Error::other("it has changed")),
-        None => return view.place.check_root(),
     }
     match std::fs::remove_file(view.place.root.join(inside)) {
-        Err(error) if error.kind() == ErrorKind::NotFound => view.place.check_root(),
-        removed => removed,
+        // Who took it away in between may have moved it.
+        Err(error) if error.kind() == ErrorKind::NotFound => {
+            view.place.check_root().map(|()| false)
+        }
+        removed => removed.map(|()| true),
     }
 }
 

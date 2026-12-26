@@ -227,7 +227,7 @@ impl Library {
                 Err(error) => tracing::error!("a deletion ended early: {error}"),
             }
         }
-        self.0.catalogue_after(&now);
+        self.0.catalogue_after(&now, &done.lost);
         done.log();
         Ok(Removed {
             deleted: done.deleted.len() + vanished.len(),
@@ -320,19 +320,20 @@ impl Inner {
 
     /// The videos that stayed are the scans' business again, and those another program took aren't shown any more. They
     /// may only have been moved, so they keep their links.
-    fn catalogue_after(&self, plan: &Plan) {
+    fn catalogue_after(&self, plan: &Plan, lost: &[MediaId]) {
         let mut catalogue = self.write();
         let mut done = Finished::default();
         for part in &plan.parts {
             for id in part.survey.files.iter().filter_map(|going| going.video) {
                 catalogue.leaving.remove(&id);
             }
-            for id in &part.survey.missing {
-                if catalogue.items.contains_key(id) && !catalogue.leaving.contains(id) {
-                    catalogue.lose(*id, SystemTime::now(), &mut done);
-                }
-            }
             done.ask.insert(part.root);
+        }
+        let missing = plan.parts.iter().flat_map(|part| &part.survey.missing);
+        for id in missing.chain(lost) {
+            if catalogue.items.contains_key(id) && !catalogue.leaving.contains(id) {
+                catalogue.lose(*id, SystemTime::now(), &mut done);
+            }
         }
         self.settle(catalogue, done);
     }
