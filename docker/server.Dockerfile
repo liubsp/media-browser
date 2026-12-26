@@ -9,6 +9,8 @@ COPY . .
 RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,target=/target \
     export CARGO_TARGET_DIR="/target/$(uname -m)" \
+    # Cargo goes by the files' times, and would keep what an earlier build made of a file that changed meanwhile.
+    && find crates -type f -exec touch {} + \
     && cargo build --release --locked -p media-browser-server \
     && cp "$CARGO_TARGET_DIR/release/media-browser-server" /usr/local/bin/
 
