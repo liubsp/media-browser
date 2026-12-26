@@ -1,15 +1,19 @@
 //! When a root is scanned: at the start and regularly, when something in it changes, and when someone asks.
 
+use std::convert::Infallible;
+use std::io;
 use std::pin::pin;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use tokio::sync::watch;
-use tokio::time::{sleep_until, timeout};
+use tokio::time::{sleep, sleep_until, timeout};
 
 use super::scan::Scanner;
+use super::{Inner, Options};
 use crate::disk::Disk;
+use crate::settings::Root;
 
 /// A root that is gone is looked for this often, if the regular scans are rarer.
 const LOOK_FOR_GONE: Duration = Duration::from_secs(60);
@@ -137,7 +141,9 @@ impl Scans {
             let pause = {
                 let mut look = lock(&self.look);
                 let took = self.done.borrow().took;
-                let next = look.asked.map(|asked| asked + BETWEEN_LOOKS.max(SHORT_REST * took));
+                let next = look
+                    .asked
+                    .map(|asked| asked + BETWEEN_LOOKS.max(SHORT_REST * took));
                 let next = next.filter(|next| *next > Instant::now());
                 if !self.is_done(look.number) {
                     Err(look.number)
@@ -160,7 +166,7 @@ impl Scans {
 }
 
 /// Lets go whoever waits, when a root isn't scanned any more.
-struct End(Arc<super::Inner>, usize);
+struct End(Arc<Inner>, usize);
 
 impl Drop for End {
     fn drop(&mut self) {
@@ -192,9 +198,35 @@ impl Open {
     }
 }
 
-pub async fn keep_scanning(mut scanner: Scanner, interval: Duration) {
-    let end = End(Arc::clone(&scanner.inner), scanner.index);
-    let scans = &end.0.scans[end.1];
+/// Scans a root until the library is closed. A scan that dies, or for which the system has no thread, takes its scanner
+/// along: another one begins anew after a while, and until then the disk counts as silent.
+pub async fn keep_scanning(
+    inner: Arc<Inner>,
+    options: Arc<Options>,
+    index: usize,
+    root: Root,
+    interval: Duration,
+) {
+    let _end = End(Arc::clone(&inner), index);
+    let silent = &inner.scans[index].silent;
+    loop {
+        let (inner, options) = (Arc::clone(&inner), Arc::clone(&options));
+        let pause = options.minute;
+        let scanner = Scanner::new(inner, options, index, root.clone());
+        let Err(died) = scan_on(scanner, interval).await;
+        tracing::error!(
+            "the root {:?} can't be scanned, which is tried again in {pause:?}: {died}",
+            root.name
+        );
+        silent.send_replace(true);
+        sleep(pause).await;
+        silent.send_replace(false);
+    }
+}
+
+async fn scan_on(mut scanner: Scanner, interval: Duration) -> io::Result<Infallible> {
+    let inner = Arc::clone(&scanner.inner);
+    let scans = &inner.scans[scanner.index];
     let mut asked = scans.asked.subscribe();
     let mut open = Open::default();
     // Of its own, so that no stream holds up a scan.
@@ -209,10 +241,7 @@ pub async fn keep_scanning(mut scanner: Scanner, interval: Duration) {
             };
             begun.number
         };
-        let Some(back) = on_disk(&disk, scanner, Scanner::scan).await else {
-            return;
-        };
-        scanner = back;
+        scanner = on_disk(&disk, scanner, Scanner::scan).await?;
         let took = started.elapsed();
         open.0.push((number, scanner.last_look()));
         let settled = open.settled(started);
@@ -240,10 +269,7 @@ pub async fn keep_scanning(mut scanner: Scanner, interval: Duration) {
                         scanner.inner.read().roots[scanner.index].available
                     };
                     let was_available = is_available(&scanner);
-                    let Some(back) = on_disk(&disk, scanner, Scanner::look_again).await else {
-                        return;
-                    };
-                    scanner = back;
+                    scanner = on_disk(&disk, scanner, Scanner::look_again).await?;
                     if let Some(settled) = open.settled(began) {
                         scans.done.send_modify(|done| done.settled = settled);
                     }
@@ -263,7 +289,7 @@ pub async fn keep_scanning(mut scanner: Scanner, interval: Duration) {
 
 /// Does what waits for the disk where it holds up nobody. If the disk stops answering, the root counts as gone until it
 /// goes on.
-async fn on_disk(disk: &Disk, mut scanner: Scanner, work: fn(&mut Scanner)) -> Option<Scanner> {
+async fn on_disk(disk: &Disk, mut scanner: Scanner, work: fn(&mut Scanner)) -> io::Result<Scanner> {
     let (inner, index) = (Arc::clone(&scanner.inner), scanner.index);
     let silent = &inner.scans[index].silent;
     let (stall, progress) = (scanner.options.stall, Arc::clone(&scanner.progress));
@@ -292,11 +318,5 @@ async fn on_disk(disk: &Disk, mut scanner: Scanner, work: fn(&mut Scanner)) -> O
         }
     };
     silent.send_if_modified(|was| std::mem::replace(was, false));
-    match done {
-        Ok(scanner) => Some(scanner),
-        Err(died) => {
-            tracing::error!("a root isn't scanned any more until the next start: {died}");
-            None
-        }
-    }
+    done
 }

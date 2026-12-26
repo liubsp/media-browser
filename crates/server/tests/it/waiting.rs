@@ -455,3 +455,39 @@ async fn a_button_names_the_disks_that_say_nothing() {
     // Their films didn't go.
     assert_eq!((looked.came, looked.went), (1, 0));
 }
+
+/// A scan may stumble over something, or the system have no thread for it.
+#[tokio::test]
+async fn a_scan_that_dies_is_begun_anew_and_its_disk_is_named_meanwhile() {
+    let shelf = Shelf::new(&["Media", "More"]);
+    shelf.add("Media/Alien.mkv");
+    let dies = Arc::new(AtomicBool::new(false));
+    let options = Options {
+        minute: Duration::from_millis(300),
+        on_disk: Box::new({
+            let (dies, root) = (Arc::clone(&dies), shelf.path("Media"));
+            move |path| {
+                let is_met = path.starts_with(&root) && dies.load(Ordering::Relaxed);
+                assert!(!is_met, "a test lets the scan die");
+                Ok(())
+            }
+        }),
+        ..quick()
+    };
+    let library = shelf.open_with(options).await;
+    dies.store(true, Ordering::Relaxed);
+    shelf.add("Media/Brazil.mkv");
+    shelf.add("More/Contact.mkv");
+    for came in [1, 0] {
+        let looked = timeout(SOON, library.look_now()).await.unwrap();
+        assert_eq!((looked.came, looked.went), (came, 0));
+        assert_eq!(looked.silent, ["Media"]);
+    }
+    // What is known of it stays.
+    assert!(at(&library, "Media/Alien.mkv").is_some_and(|film| film.available));
+
+    dies.store(false, Ordering::Relaxed);
+    soon(|| at(&library, "Media/Brazil.mkv").is_some()).await;
+    let looked = timeout(SOON, library.look_now()).await.unwrap();
+    assert_eq!(looked.silent, Vec::<String>::new());
+}

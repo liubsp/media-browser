@@ -41,7 +41,6 @@ use self::identity::{Finished, Gone, Sight};
 use self::ignored::Rules;
 use self::remove::{Emptied, keep_trying};
 use self::restore::restore;
-use self::scan::Scanner;
 pub(crate) use self::scan::version;
 use self::scans::Scans;
 use self::store::links::{self, RootRow, VideoRow};
@@ -211,8 +210,13 @@ impl Library {
         for (index, root) in settings.roots.iter().enumerate() {
             tasks.spawn(keep_trying(Arc::clone(&inner), index, options.minute));
             let (inner, options) = (Arc::clone(&inner), Arc::clone(&options));
-            let scanner = Scanner::new(inner, options, index, root.clone());
-            tasks.spawn(scans::keep_scanning(scanner, interval));
+            tasks.spawn(scans::keep_scanning(
+                inner,
+                options,
+                index,
+                root.clone(),
+                interval,
+            ));
         }
         for _ in 0..reading::AT_ONCE {
             let work = inner.work.subscribe();
