@@ -73,6 +73,40 @@ async fn the_list_lasts_a_browser_s_longest_time_and_holds_forty() {
 }
 
 #[tokio::test]
+async fn a_long_series_leaves_the_films_in_the_list() {
+    let site = Site::new().await;
+    site.server.library(|library| {
+        let episodes = &mut library.series[0].seasons[1].episodes;
+        for number in 9..=60 {
+            let mut episode = episodes[0].clone();
+            episode.file.id = format!("e2x{number}");
+            episode.place.episodes = vec![number];
+            episodes.push(episode);
+        }
+    });
+    let tv = site.browser(TV);
+    tv.play("3").await;
+    tv.play("4").await;
+    for number in 9..=60 {
+        tv.play(&format!("e2x{number}")).await;
+    }
+    assert_eq!(
+        tv.open("/").await.links_in("played"),
+        ["/episode/e2x60", "/film/4", "/film/3"]
+    );
+    let start = async || {
+        let series = tv.open("/series/s1").await.body;
+        let before = series.split_once("data-start=\"last\"").unwrap().0;
+        let link = before.rsplit_once("href=\"").unwrap().1;
+        link.split('"').next().unwrap().to_owned()
+    };
+    assert_eq!(start().await, "/episode/e2x60");
+    // When the last one is deleted, the one before is.
+    site.server.library(|library| library.take("e2x60"));
+    assert_eq!(start().await, "/episode/e2x59");
+}
+
+#[tokio::test]
 async fn a_broken_cookie_breaks_no_page() {
     let site = Site::new().await;
     for broken in [
@@ -85,6 +119,7 @@ async fn a_broken_cookie_breaks_no_page() {
         "none.3.3.\u{e9}",
         "3; played=4",
         "a&ids=5",
+        "3-.4-s1-s1.-.-5.e25-s1",
         &"9".repeat(4000),
         &"3.".repeat(1500),
     ] {

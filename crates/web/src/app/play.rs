@@ -1,5 +1,6 @@
 //! Opening a video in the player of the device.
 
+use media_browser_api::Item;
 use serde_json::json;
 use topcoat::Result;
 use topcoat::context::{Cx, context};
@@ -34,7 +35,11 @@ pub async fn play_route(cx: &Cx) -> Result<Response> {
     }
     let visitor = Visitor::of(cx);
     let link = player::link(visitor.device, visitor.player, file, &title);
-    played::remember(cx, &file.id);
+    let series = match &item {
+        Item::Episode(episode) => Some(&*episode.place.series_id),
+        _ => None,
+    };
+    played::remember(cx, &file.id, series);
     if wants_json(cx) {
         return ([caching], Json(json!({ "link": link }))).into_response(cx);
     }
