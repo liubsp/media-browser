@@ -18,7 +18,7 @@ use crate::shelf::{Shelf, quick};
 use crate::site::{KEY, Site, no_pictures};
 use crate::support::Reply;
 use crate::tmdb::Tmdb;
-use crate::waiting::soon;
+use crate::waiting::{Freed, Silence, soon};
 
 /// A video of 10 s in H.264 that is red for 1 s, then blue. Its pictures are twice as wide as they are stored.
 fn squeezed(shelf: &Shelf) -> Vec<u8> {
@@ -384,4 +384,42 @@ async fn what_others_put_beside_the_pictures_stays_and_what_was_never_finished_g
     assert_eq!(site.json::<Vec<Tile>>("/api/films").await, tiles);
     let theirs = ["@eaDir", "Thumbs.db"].map(str::to_owned);
     assert_eq!(names(), before.into_iter().chain(theirs).collect());
+}
+
+#[tokio::test]
+async fn a_share_that_hangs_holds_up_no_picture_of_another() {
+    let shelf = Shelf::new(&["Media", "More"]);
+    shelf.video("More/Casablanca.1942.mkv", 102);
+    sleep(Duration::from_millis(20)).await;
+    for year in 1981..=1985 {
+        shelf.video(&format!("Media/Heat.{year}.mkv"), 170);
+    }
+    let plain = Site::plain(&shelf).await;
+    let are_read =
+        |tiles: &Vec<Tile>| tiles.len() == 6 && tiles.iter().all(|t| t.duration_seconds.is_some());
+    plain.until("/api/films", are_read).await;
+    plain.close().await;
+
+    shelf.write("frame.png", crate::tmdb::picture("frame"));
+    let silence = Silence::default();
+    let _freed = Freed(silence.clone());
+    silence.begin();
+    let library = Options {
+        stall: Duration::from_secs(3600),
+        on_disk: Options::default().on_disk,
+        ..silence.options(&shelf.path("Media"))
+    };
+    let mut options = with(program(&shelf, "cat \"$here/frame.png\""));
+    options.artwork.disk_limit = Duration::from_millis(500);
+    options.artwork.minute = Duration::from_secs(3600);
+    let site = Site::open(&shelf, library, options).await;
+    let has_other = |tiles: &Vec<Tile>| {
+        let other = tiles
+            .iter()
+            .find(|t| t.title.as_deref() == Some("Casablanca"));
+        other.is_some_and(|tile| tile.art.wide.is_some())
+    };
+    site.until("/api/films", has_other).await;
+    // The first of them told enough.
+    assert_eq!(silence.waiting(), 1);
 }

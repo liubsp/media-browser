@@ -25,6 +25,8 @@ pub struct Options {
     pub ffmpeg: PathBuf,
     /// How long ffmpeg may take for a picture.
     pub limit: Duration,
+    /// How long a disk may take to hand over a video's first byte.
+    pub disk_limit: Duration,
     /// A minute of the schedule by which a picture is tried again that couldn't be taken.
     pub minute: Duration,
     /// The least time between two pictures from a disk while a video streams from it.
@@ -36,6 +38,7 @@ impl Default for Options {
         Self {
             ffmpeg: "ffmpeg".into(),
             limit: Duration::from_secs(60),
+            disk_limit: probe::DISK_LIMIT,
             minute: Duration::from_secs(60),
             beside_streams: Duration::from_secs(30),
         }
@@ -49,9 +52,25 @@ struct Failure {
     due: Instant,
 }
 
+/// Why there is no picture.
+enum Trouble {
+    /// The disk says nothing, which tells nothing of the video.
+    Silent,
+    Failed(io::Error),
+}
+
+impl From<io::Error> for Trouble {
+    fn from(error: io::Error) -> Self {
+        Self::Failed(error)
+    }
+}
+
 #[derive(Default)]
 struct Maker {
     failures: HashMap<Key, Failure>,
+    /// Roots whose disk stopped answering, and when they are tried again. A scan finds out sooner or later that it is
+    /// gone; until then no other root's pictures wait for it again and again.
+    silent: HashMap<Arc<str>, Instant>,
     /// Of each root, when a picture was last taken from it.
     last: HashMap<Arc<str>, Instant>,
     is_missing_told: bool,
@@ -118,7 +137,8 @@ impl Maker {
                         .is_some_and(|f| f.disk.is_streaming())
                 };
                 let pause = pause.filter(|pause| *pause > now && is_streaming());
-                let due = failure.map(|failure| failure.due).max(pause);
+                let silent = self.silent.get(&item.root).copied();
+                let due = failure.map(|failure| failure.due).max(pause).max(silent);
                 match due.filter(|due| *due > now) {
                     Some(due) => later = Some(later.map_or(due, |later| later.min(due))),
                     None if failure.is_none() => return Ok((key, item)),
@@ -131,11 +151,22 @@ impl Maker {
         retry.ok_or(later)
     }
 
-    fn settle(&mut self, key: Key, item: &Item, made: io::Result<()>, options: &Options) {
-        let Err(error) = made else {
-            self.failures.remove(&key);
-            self.is_missing_told = false;
-            return;
+    fn settle(&mut self, key: Key, item: &Item, made: Result<(), Trouble>, options: &Options) {
+        let error = match made {
+            Ok(()) => {
+                self.silent.remove(&item.root);
+                self.failures.remove(&key);
+                self.is_missing_told = false;
+                return;
+            }
+            Err(Trouble::Silent) => {
+                let due = Instant::now() + options.minute;
+                if self.silent.insert(Arc::clone(&item.root), due).is_none() {
+                    tracing::warn!("the root {:?} doesn't answer, its pictures wait", item.root);
+                }
+                return;
+            }
+            Err(Trouble::Failed(error)) => error,
         };
         let is_missing = error.kind() == io::ErrorKind::NotFound;
         let now = Instant::now();
@@ -173,14 +204,16 @@ async fn make(
     options: &Options,
     key: &Key,
     item: &Item,
-) -> io::Result<()> {
+) -> Result<(), Trouble> {
     let gone = || io::Error::other("the video is gone");
     let disk = library.file(&item.id).ok_or_else(gone)?.disk;
-    if let Some(trouble) = probe::trouble(&disk, item).await {
-        return Err(io::Error::other(match trouble {
-            probe::Outcome::NotNow(error) => error.to_string(),
-            _ => "its disk doesn't answer".to_owned(),
-        }));
+    match probe::trouble(&disk, item, options.disk_limit).await {
+        None => {}
+        // It isn't ffmpeg that wasn't found.
+        Some(probe::Outcome::NotNow(error)) => {
+            return Err(io::Error::other(error.to_string()).into());
+        }
+        Some(_) => return Err(Trouble::Silent),
     }
     let (ffmpeg, limit) = (&options.ffmpeg, options.limit);
     let duration = item.technical.as_ref().and_then(|t| t.duration);
@@ -189,6 +222,7 @@ async fn make(
         _ => frame(ffmpeg, &item.path, duration.unwrap_or_default(), limit).await?,
     };
     let (artwork, key, version) = (Arc::clone(metadata.artwork()), key.clone(), item.version);
-    let kept = spawn_blocking(move || artwork.keep(&key, Some(&version), &bytes)).await?;
-    kept.map_err(io::Error::other)
+    let kept = spawn_blocking(move || artwork.keep(&key, Some(&version), &bytes)).await;
+    let kept = kept.map_err(io::Error::other)?;
+    Ok(kept.map_err(io::Error::other)?)
 }

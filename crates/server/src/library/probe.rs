@@ -16,7 +16,7 @@ use super::{Options, scan};
 use crate::disk::Disk;
 
 /// How long a disk may take to hand over a file's first byte, which includes spinning up.
-const DISK_LIMIT: Duration = Duration::from_secs(30);
+pub const DISK_LIMIT: Duration = Duration::from_secs(30);
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Technical {
@@ -66,7 +66,7 @@ pub enum Outcome {
 
 /// `limit` is how long ffprobe may take.
 pub async fn probe(options: &Options, disk: &Disk, item: &Item, limit: Duration) -> Outcome {
-    if let Some(outcome) = trouble(disk, item).await {
+    if let Some(outcome) = trouble(disk, item, DISK_LIMIT).await {
         return outcome;
     }
     let read = timeout(limit, read(&options.ffprobe, &item.path)).await;
@@ -78,11 +78,11 @@ pub async fn probe(options: &Options, disk: &Disk, item: &Item, limit: Duration)
         Err(_) => Outcome::Unreadable(format!("no result within {limit:?}")),
     };
     // It may be the disk that failed, and then this video is fine.
-    trouble(disk, item).await.unwrap_or(failed)
+    trouble(disk, item, DISK_LIMIT).await.unwrap_or(failed)
 }
 
-/// Why the file can't be judged now: it can't be opened, is another version, or its disk hangs.
-pub async fn trouble(disk: &Disk, item: &Item) -> Option<Outcome> {
+/// Why the file can't be judged now: it can't be opened, is another version, or its disk says nothing for `limit`.
+pub async fn trouble(disk: &Disk, item: &Item, limit: Duration) -> Option<Outcome> {
     let (path, version) = (item.path.clone(), item.version);
     let looked = disk.run(path.clone(), move || {
         let mut file = File::open(path)?;
@@ -91,7 +91,7 @@ pub async fn trouble(disk: &Disk, item: &Item) -> Option<Outcome> {
         }
         file.read(&mut [0])
     });
-    match timeout(DISK_LIMIT, looked).await {
+    match timeout(limit, looked).await {
         Ok(Ok(Ok(_))) => None,
         Ok(Ok(Err(error))) => Some(Outcome::NotNow(error)),
         Ok(Err(died)) => Some(Outcome::NotNow(died)),
