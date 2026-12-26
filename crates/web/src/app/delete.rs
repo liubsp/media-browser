@@ -213,6 +213,8 @@ fn query(target: &Target) -> String {
 /// Tells the question that it is asked a second time. It goes with a cookie, which the question takes away again: in the
 /// address it would tell the same each time the page is opened.
 const AGAIN: &str = "asked-again";
+const CHANGED: &str = "changed";
+const UNSURE: &str = "unsure";
 
 fn again(value: &'static str) -> Cookie<'static> {
     let cookie = Cookie::build((AGAIN, value))
@@ -228,12 +230,19 @@ fn again(value: &'static str) -> Cookie<'static> {
 pub async fn question_page(cx: &Cx) -> Result<impl View> {
     let web: &Web = context(cx);
     let target = target(cx)?;
-    let (subject, removal) =
-        tokio::try_join!(Subject::of(web, &target), web.client.removal(&target))?;
-    let is_again = cookies(cx).get(AGAIN).is_some();
-    if is_again {
+    let found = tokio::try_join!(Subject::of(web, &target), web.client.removal(&target));
+    let why = cookies(cx)
+        .get(AGAIN)
+        .and_then(|why| match why.value() {
+            CHANGED => Some("Nothing was deleted: the files changed meanwhile, or the question was open for too long."),
+            UNSURE => Some("The server didn't say whether anything was deleted. This is what is there now."),
+            _ => None,
+        });
+    // While the server is away, the question is still to come.
+    if why.is_some() && !matches!(found, Err(Problem::Unreachable)) {
         cookies(cx).remove(again(""));
     }
+    let (subject, removal) = found?;
     let Removal {
         files,
         bytes,
@@ -262,8 +271,8 @@ pub async fn question_page(cx: &Cx) -> Result<impl View> {
                         " Some other files stay, so the folder stays too."
                     }
                 </p>
-                if is_again {
-                    <p class="notice">"Nothing was deleted: the files changed meanwhile, or the question was open for too long."</p>
+                if let Some(why) = why {
+                    <p class="notice">(why)</p>
                 }
                 <form method="post" class="actions" data-row="" id="actions">
                     <input type="hidden" name="shown" value=(token)>
@@ -300,11 +309,14 @@ pub async fn delete_route(cx: &Cx, Form(Answered { shown }): Form<Answered>) -> 
     let (subject, removed) = match answered.await {
         Ok(answered) => answered,
         Err(Problem::Changed) => {
-            cookies(cx).add(again("1"));
+            cookies(cx).add(again(CHANGED));
             return Ok(see_other(asked));
         }
-        // Nobody knows whether it was deleted. The question does, once the server is back.
-        Err(Problem::Unreachable) => return Ok(see_other(asked)),
+        // Nobody knows whether it was deleted. The question does, once the server answers.
+        Err(Problem::Unreachable) => {
+            cookies(cx).add(again(UNSURE));
+            return Ok(see_other(asked));
+        }
         Err(problem) => return Err(problem.into()),
     };
     let after = subject.place.page(web).await;

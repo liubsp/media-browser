@@ -47,7 +47,7 @@ async fn is_only_root(web: &Web, path: &str) -> Result<bool, Problem> {
 /// The page of this folder, or of the nearest one above it that is there.
 pub async fn nearest(web: &Web, path: &str) -> String {
     let mut path = path;
-    while web.client.folder(path).await == Err(Problem::Missing) {
+    while !path.is_empty() && web.client.folder(path).await == Err(Problem::Missing) {
         path = path.rsplit_once('/').map_or("", |(above, _)| above);
     }
     let place = place(web, path).await;

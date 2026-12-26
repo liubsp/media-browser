@@ -1,6 +1,9 @@
+use std::time::Duration;
+
 use reqwest::StatusCode;
 use reqwest::header::CACHE_CONTROL;
 use serde_json::json;
+use tokio::time::timeout;
 
 use crate::site::{Browser, Page, Site, TV};
 use crate::stand_in::StandIn;
@@ -206,6 +209,43 @@ async fn while_the_server_is_away_the_answer_leads_back_to_the_question() {
         tv.open(question).await.status,
         StatusCode::SERVICE_UNAVAILABLE
     );
+}
+
+#[tokio::test]
+async fn a_deletion_that_failed_brings_the_question_back_and_says_so() {
+    let site = Site::new().await;
+    let tv = site.browser(TV);
+    order(&site.server, json!({ "breaks": true }));
+    assert_eq!(
+        delete(&tv, "/delete?item=0").await.leads_to(),
+        "/delete?item=0"
+    );
+    let unsure = "didn't say whether anything was deleted";
+    let again = tv.open("/delete?item=0").await;
+    assert!(again.main().contains(unsure), "{}", again.main());
+    assert!(!again.main().contains("Nothing was deleted"));
+    assert!(!tv.open("/delete?item=0").await.main().contains(unsure));
+
+    // If it is gone after all, the next question knows nothing of it.
+    delete(&tv, "/delete?item=0").await;
+    site.server.library(|library| library.take("0"));
+    assert_eq!(
+        tv.open("/delete?item=0").await.status,
+        StatusCode::NOT_FOUND
+    );
+    assert!(!tv.open("/delete?item=1").await.main().contains(unsure));
+}
+
+#[tokio::test]
+async fn a_server_that_knows_no_folder_holds_up_no_deletion() {
+    let site = Site::new().await;
+    let tv = site.browser(TV);
+    let token = tv.open("/delete?item=v7").await.all("value")[0].clone();
+    order(&site.server, json!({ "folderless": true }));
+    let form = format!("shown={token}");
+    let answer = tv.post("/delete?item=v7", &form);
+    let answer = timeout(Duration::from_secs(5), answer).await;
+    assert_eq!(answer.expect("an answer").leads_to(), "/folders");
 }
 
 #[tokio::test]

@@ -62,6 +62,12 @@ pub struct Order {
     refuses: Option<bool>,
     /// As if the server were off.
     away: Option<bool>,
+    /// Takes every request and answers none, until this is over.
+    hangs: Option<bool>,
+    /// Fails at every deletion.
+    breaks: Option<bool>,
+    /// From now on it knows no folder, not even the root folders.
+    folderless: bool,
     /// The files are others than those a question showed.
     changed: bool,
     /// Finds this film by itself.
@@ -107,6 +113,9 @@ struct Inner {
     answer: Duration,
     refuses: bool,
     away: bool,
+    hangs: bool,
+    breaks: bool,
+    folderless: bool,
     /// The tokens that are still good, and how many there were.
     tokens: Vec<String>,
     given: usize,
@@ -135,6 +144,9 @@ impl StandIn {
             answer: Duration::ZERO,
             refuses: false,
             away: false,
+            hangs: false,
+            breaks: false,
+            folderless: false,
             tokens: Vec::new(),
             given: 0,
             looking: None,
@@ -174,6 +186,9 @@ impl StandIn {
         inner.deaf = order.deaf.unwrap_or(inner.deaf);
         inner.refuses = order.refuses.unwrap_or(inner.refuses);
         inner.away = order.away.unwrap_or(inner.away);
+        inner.hangs = order.hangs.unwrap_or(inner.hangs);
+        inner.breaks = order.breaks.unwrap_or(inner.breaks);
+        inner.folderless |= order.folderless;
         if order.finish {
             inner.finish.send_replace(());
         }
@@ -264,6 +279,9 @@ impl StandIn {
         if this.lock().away {
             return StatusCode::BAD_GATEWAY.into_response();
         }
+        while this.lock().hangs {
+            sleep(Duration::from_millis(20)).await;
+        }
         next.run(request).await
     }
 
@@ -291,6 +309,9 @@ impl StandIn {
     }
 
     async fn folder(State(this): State<Self>, Query(query): Query<Asked>) -> Response {
+        if this.lock().folderless {
+            return StatusCode::NOT_FOUND.into_response();
+        }
         or_missing(this.library(|library| library.folder(&query.path)))
     }
 
@@ -389,6 +410,9 @@ impl StandIn {
     ) -> Answer<Removed> {
         let (going, answer, refuses) = {
             let mut inner = this.lock();
+            if inner.breaks {
+                return Err(StatusCode::INTERNAL_SERVER_ERROR);
+            }
             let going = inner.going(&asked).ok_or(StatusCode::NOT_FOUND)?;
             let Some(at) = inner.tokens.iter().position(|known| *known == token) else {
                 inner.seen.refused += 1;
