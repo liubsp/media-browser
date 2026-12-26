@@ -145,6 +145,8 @@ patterns! {
     NOTHING_SAID = r"(?i)^(video|movie|film|main|feature|untitled|clip|track|title)$";
     /// The release tags that end a title.
     TAG = r"(?i)[\s._(\[-]+(\d{3,4}[pi]|[48]k|uhd|blu-?ray|bd|bdrip|bdremux|brrip|web(?:[\s._-]+(?:[xh]\.?26[45]|hevc|\d{3,4}p))|web-?dl|web-?rip|hdtv|hdtvrip|hdrip|satrip|dvd|dvdrip|dvdscr|pdtv|remux|xvid|divx|[xh]\.?26[45]|hevc|(?:cd|dis[ck])\d)\b";
+    /// Tags that people's own discs bear as well.
+    DISC_TAG = r"(?i)^(dvd|(cd|dis[ck])\d)$";
     TAG_GROUP = r"\[(?:[^\[\]]*[^\d\[\]][^\[\]]*)?\]|\{[^{}]*\}";
     /// With one left open, as in `Harbour (TV Movie 2011)` before the year.
     BRACKETS = r"\(([^()]*)\)|\[([^\[\]]*)\]|\{[^{}]*\}|[(\[][^)\]]*$";

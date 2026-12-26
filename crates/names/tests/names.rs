@@ -343,13 +343,15 @@ fn a_folder_around_a_season_is_the_series_own_only_if_nothing_speaks_against_it(
 }
 
 #[test]
-fn a_release_is_named_by_more_than_a_title() {
+fn a_release_is_named_by_a_title_with_a_quality_or_a_season() {
     for (folder, stem) in [
         ("Coral.2019.1080p.WEB-GROUP", "Coral.2019.1080p.WEB-GROUP"),
         ("Coral 1080p", "coral.1080p"),
-        ("Coral-GROUP", "Coral"),
         ("Coral.S01.1080p.WEB-GROUP", "Coral.S01E02.Low.Tide.1080p"),
         ("Coral 2019 1080p", "Coral S01E02"),
+        ("Coral S01", "Coral S01E02"),
+        ("Coral.S01E02-GROUP", "Coral.S01E02-GROUP"),
+        ("Coral [1080p] [BluRay]", "Coral.1080p.BluRay"),
     ] {
         assert!(is_release_of(folder, stem), "{folder}/{stem}");
     }
@@ -357,6 +359,9 @@ fn a_release_is_named_by_more_than_a_title() {
         ("Coral", "Coral"),
         ("Coral (2019)", "Coral (2019)"),
         ("Coral 2019", "Coral 2019"),
+        ("Coral-GROUP", "Coral-GROUP"),
+        ("Coral CD1", "Coral CD1"),
+        ("Coral DVD", "Coral DVD"),
         ("Season 1", "Coral S01E02"),
         ("Coral 1080p", "Harbour 1080p"),
         ("Coral 1080p", "01"),

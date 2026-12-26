@@ -250,10 +250,13 @@ pub fn is_piece_folder(folder: &str) -> bool {
 }
 
 /// Whether a folder's own name is that of a release of the video with this file name: its title with a quality or a
-/// group. `Lisbon 1080p` is none of `The tram`, nor of `01`. A year alone says nothing: journeys have one, too.
+/// season. `Lisbon 1080p` is none of `The tram`, nor of `01`. A year, a group and a disc say nothing: `Lisbon 2019`,
+/// `Urlaub-USA` and `Hochzeit CD1` may hold anything.
 pub fn is_release_of(folder: &str, stem: &str) -> bool {
     let (folder, stem) = (tidy(folder), tidy(stem));
-    let is_release = pattern::TAG.is_match(&folder) || pattern::RELEASE_GROUP.is_match(&folder);
+    let mut tags = pattern::TAG.captures_iter(&folder);
+    let is_release = tags.any(|tag| !pattern::DISC_TAG.is_match(&tag[1]));
+    let is_release = is_release || season_folder(&folder).is_some();
     let title = |name: &str| title_of(&pattern::RELEASE_GROUP.replace(name, ""));
     let titles = title(&folder).zip(title(&stem));
     is_release
