@@ -439,7 +439,7 @@ async fn tmdb_is_named_as_a_source_only_with_a_key() {
     assert!(about.sources.is_empty());
     let site = Site::with_tmdb(&mut shelf, &Tmdb::new().await).await;
     let about: About = site.json("/api/about").await;
-    assert!(about.sources[0].notice.contains("TMDB API"));
+    assert_eq!(about.sources, ["TMDB"]);
 }
 
 #[tokio::test]

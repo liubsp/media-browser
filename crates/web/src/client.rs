@@ -5,8 +5,7 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use media_browser_api::{
-    API_HEADER, API_VERSION, About, Folder, Found, Home, Item, Refreshed, Removal, Removed, Series,
-    Tile,
+    API_HEADER, API_VERSION, Folder, Found, Home, Item, Refreshed, Removal, Removed, Series, Tile,
 };
 use reqwest::header::{ACCEPT_ENCODING, CACHE_CONTROL, HeaderMap, HeaderValue};
 use reqwest::{Method, RequestBuilder, Response, StatusCode};
@@ -157,10 +156,6 @@ impl Client {
             return Ok(Vec::new());
         }
         self.get("tiles", &[("ids", ids.join(","))]).await
-    }
-
-    pub async fn about(&self) -> Answer<About> {
-        self.get("about", &[]).await
     }
 
     /// Has the disks looked at, however long that takes. A look under way goes on without us, and the server joins those

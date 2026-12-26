@@ -309,7 +309,6 @@ button, input { font: inherit; color: inherit; }
 }
 /* On a phone on its side every second one, so that a finger can tell them apart. */
 @media (pointer: coarse) and (max-height: 30rem) { .letters a:nth-child(even) { display: none; } }
-.source { padding: 1.5rem var(--edge) 0; color: var(--word-dim); font-size: 0.75rem; }
 .part {
   display: grid;
   grid-template-columns: repeat(var(--columns), minmax(0, 1fr));

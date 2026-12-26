@@ -28,7 +28,7 @@ pub const API_HEADER: &str = "x-media-browser-api";
 /// What that header says. The server and the web programs are updated one by one, and only those of the same version
 /// understand each other: raise it with every change to what stands in this file, be it an address, a status, a field or
 /// what one of them means. A field that is only added counts too, since an older server doesn't send it.
-pub const API_VERSION: &str = "1";
+pub const API_VERSION: &str = "2";
 
 /// More ids are left out of `/api/tiles`.
 pub const MOST_TILES: usize = 40;
@@ -288,14 +288,6 @@ pub struct Removed {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct About {
-    /// Whose data the pages show, which they have to say somewhere. Empty while the server asks nobody.
-    pub sources: Vec<Source>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Source {
-    pub name: String,
-    pub url: String,
-    /// The words the source asks for.
-    pub notice: String,
+    /// Whom the server asks for descriptions and artwork, such as TMDB.
+    pub sources: Vec<String>,
 }

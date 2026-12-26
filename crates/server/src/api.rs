@@ -14,8 +14,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{any, delete, get, post};
 use axum::{Json, Router};
 use media_browser_api::{
-    API_HEADER, API_VERSION, About, Found, Home, Item, MOST_TILES, Refreshed, Series, Source, Tile,
-    WIDTHS,
+    API_HEADER, API_VERSION, About, Found, Home, Item, MOST_TILES, Refreshed, Series, Tile, WIDTHS,
 };
 use serde::Deserialize;
 use tokio::sync::watch;
@@ -255,14 +254,8 @@ async fn refresh(State(api): State<Api>) -> Result<Json<Refreshed>, StatusCode> 
     Ok(Json(refreshed))
 }
 
-/// TMDB's terms of use ask for these words and a link.
 async fn about(State(api): State<Api>) -> Json<About> {
-    let tmdb = api.metadata.has_provider().then(|| Source {
-        name: "TMDB".to_owned(),
-        url: "https://www.themoviedb.org".to_owned(),
-        notice: "This product uses the TMDB API but is not endorsed or certified by TMDB."
-            .to_owned(),
-    });
+    let tmdb = api.metadata.has_provider().then(|| "TMDB".to_owned());
     Json(About {
         sources: tmdb.into_iter().collect(),
     })

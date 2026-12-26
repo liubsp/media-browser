@@ -28,6 +28,8 @@ on its PATH.
 Deleting a film, an episode, a season or a series asks first, and takes the files from the disk at once, not to a trash.
 [The guide](docs/setup.md#deleting) says what goes along and what stays.
 
+This product uses the [TMDB](https://www.themoviedb.org) API but is not endorsed or certified by TMDB.
+
 ## Working on it
 
     cargo test --workspace

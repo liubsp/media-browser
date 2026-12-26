@@ -17,9 +17,7 @@ use axum::middleware::{Next, from_fn_with_state};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
-use media_browser_api::{
-    API_HEADER, API_VERSION, About, File, Item, Refreshed, Removal, Removed, Source,
-};
+use media_browser_api::{API_HEADER, API_VERSION, About, File, Item, Refreshed, Removal, Removed};
 use serde::{Deserialize, Serialize};
 use tokio::net::TcpListener;
 use tokio::sync::watch;
@@ -302,7 +300,15 @@ impl StandIn {
                 "/series",
                 read(|library| Json(library.series_tiles()).into_response()),
             )
-            .route("/about", read(|_| Json(about()).into_response()))
+            .route(
+                "/about",
+                read(|_| {
+                    Json(About {
+                        sources: Vec::new(),
+                    })
+                    .into_response()
+                }),
+            )
             .route("/series/{id}", get(Self::series))
             .route("/items/{id}", get(Self::item))
             .route("/folders", get(Self::folder))
@@ -575,15 +581,4 @@ fn or_missing(found: Option<impl Serialize>) -> Response {
         || StatusCode::NOT_FOUND.into_response(),
         |found| Json(found).into_response(),
     )
-}
-
-fn about() -> About {
-    About {
-        sources: vec![Source {
-            name: "TMDB".to_owned(),
-            url: "https://www.themoviedb.org".to_owned(),
-            notice: "This product uses the TMDB API but is not endorsed or certified by TMDB."
-                .to_owned(),
-        }],
-    }
 }

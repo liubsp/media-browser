@@ -21,11 +21,7 @@ use crate::played::played;
 pub async fn home_page(cx: &Cx) -> Result<impl View> {
     let web: &Web = context(cx);
     let played = played(cx);
-    let (home, played, about) = try_join!(
-        web.client.home(),
-        web.client.tiles(&played),
-        web.client.about()
-    )?;
+    let (home, played) = try_join!(web.client.home(), web.client.tiles(&played))?;
     // Of a series only the episode opened last: those of one evening would fill the row.
     let mut known = HashSet::new();
     let is_first = |tile: &Tile| match &tile.episode {
@@ -56,11 +52,6 @@ pub async fn home_page(cx: &Cx) -> Result<impl View> {
             (id, title, shape, cards, all)
         })
         .collect();
-    let notices: Vec<String> = about
-        .sources
-        .into_iter()
-        .map(|source| source.notice)
-        .collect();
     let first = rows.first().and_then(|(_, _, _, cards, _)| cards.first());
     let first = first.map(Card::heading);
     Ok(view! {
@@ -72,9 +63,6 @@ pub async fn home_page(cx: &Cx) -> Result<impl View> {
                 <main>
                     for (id, title, shape, cards, all) in rows {
                         row(id: id, title: title, shape: shape, cards: cards, all: all)
-                    }
-                    if !notices.is_empty() {
-                        <p class="source">(notices.join(" "))</p>
                     }
                 </main>
             } else {
