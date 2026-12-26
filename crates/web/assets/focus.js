@@ -49,7 +49,7 @@
 
   const root = document.documentElement;
   const spot = document.querySelector("[data-spot]");
-  const store = `place ${location.pathname}${location.search}`;
+  const store = () => `place ${location.pathname}${location.search}`; // a search changes it, see library.js
   const calm = matchMedia("(prefers-reduced-motion: reduce)");
 
   let zones = null; // rows, grids and lone links in page order; null after the page changed
@@ -354,7 +354,7 @@
     if (document.querySelector("[data-retry]") || "passing" in root.dataset) return;
     const lefts = [...tracks].map(([name, { by }]) => [name, by]);
     try {
-      sessionStorage.setItem(store, JSON.stringify({ top: scrollY, zone: lastZone, places: [...places], lefts }));
+      sessionStorage.setItem(store(), JSON.stringify({ top: scrollY, zone: lastZone, places: [...places], lefts }));
     } catch (_) { /* storage is off or full: the page then opens at its start */ }
   }
 
@@ -406,7 +406,7 @@
     const [visit] = performance.getEntriesByType("navigation");
     if (visit && visit.type === "navigate" && document.referrer !== location.href) return null;
     try {
-      return JSON.parse(sessionStorage.getItem(store));
+      return JSON.parse(sessionStorage.getItem(store()));
     } catch (_) {
       return null;
     }

@@ -76,7 +76,8 @@
  *         data-icon="video" for a file; .is-away as on a tile, with "Disk offline" or "Can't be read yet" as its note.
  *
  * Search  <form class="search" data-row role="search"><input type="search" name="q" aria-label="Search">
- *           <button class="button">Search</button></form>, then a grid.
+ *           <button class="button">Search</button></form>, then a grid. library.js brings what is found with every
+ *         letter; the button is for those without it, and leads to the first of what was found.
  *
  * More    <main class="more"><h1 class="head">More</h1>
  *           <form method="post" action="/refresh" data-refresh=""><button class="entry" id="refresh" data-icon="refresh">

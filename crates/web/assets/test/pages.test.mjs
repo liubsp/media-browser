@@ -151,6 +151,57 @@ test("a letter leads to its first title, at every size", async () => {
   }
 });
 
+describe("searching", { concurrency: 3 }, () => {
+  const type = (page, text) => page.call("Input.insertText", { text });
+  const titles = `[...document.querySelectorAll("#found .tile-title")].map((title) => title.textContent.toLowerCase())`;
+  const all = (words) => `((titles) => titles.length && titles.every((title) => title.includes("${words}")))(${titles})`;
+
+  test("each letter brings what fits, and going back finds the words and the place", async () => {
+    for (const screen of [TV, PHONE]) {
+      for (const browser of [plain, keeping]) {
+        await browser.on(screen, "/", async (page) => {
+          await page.run(`document.querySelector(".menu [href='/search']").click(); 0`);
+          await at(page, "/search");
+          await page.run(`document.querySelector("input").focus()`);
+          for (const [letter, words] of [["l", "l"], ["i", "li"], ["g", "lig"], [" ", "lig"], ["h", "lig h"]]) {
+            await type(page, letter);
+            await page.until(words === "lig h" ? `document.querySelector(".nothing")` : all(words));
+            assert.equal(await page.run("document.activeElement.tagName"), "INPUT");
+          }
+          assert.equal(await page.run(`document.querySelector("input").value`), "lig h");
+          await page.run(`document.querySelector("input").select()`);
+          await type(page, "li");
+          await page.until(all("li"));
+          await page.key("ArrowDown");
+          await page.key("ArrowRight");
+          const { row, link } = await page.look();
+          assert.equal(row, "found");
+          await page.key("Enter");
+          await at(page, link);
+          await page.run("history.back()");
+          await at(page, "/search?q=li");
+          await page.until(`document.activeElement.getAttribute("href") === "${link}"`);
+          assert.equal(await page.run(`document.querySelector("input").value`), "li");
+          await page.run("history.back()"); // however many letters it were
+          await at(page, "/");
+        });
+      }
+    }
+  });
+
+  test("an answer that comes late doesn't replace that to what was typed since", () => plain.on(TV, "/search", async (page, { order }) => {
+    await page.run(`document.querySelector("input").focus()`);
+    await order({ answer: 1000 });
+    await type(page, "li");
+    await sleep(300);
+    await order({ answer: 0 });
+    await type(page, "ghts");
+    await page.until(all("lights"));
+    await sleep(1200);
+    assert.ok(await page.run(all("lights")));
+  }));
+});
+
 describe("keeping up with the library", { concurrency: 3 }, () => {
   const clock = { clock: true };
 

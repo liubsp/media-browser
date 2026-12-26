@@ -1,4 +1,4 @@
-// Has the disks looked at again, and keeps an open page up to date with the library.
+// Has the disks looked at again, keeps an open page up to date with the library, and searches with every letter typed.
 //
 //   data-refresh  on the form with the button that has the disks looked at again. The script sends it without leaving the
 //                 page, and shows how it goes in data-refresh itself (empty, "busy" or "said") and in the elements with
@@ -89,8 +89,11 @@
   async function update() {
     const isLeftAlone = location.pathname.startsWith("/delete") || document.querySelector("[data-retry],[data-refresh]");
     if (document.visibilityState === "hidden" || isLeftAlone) return;
+    const { href } = location;
+    const isOld = () => location.href !== href; // more was typed meanwhile, and its answer may be there already
     try {
-      const page = await fetch(location.href, { cache: "no-cache" });
+      const page = await fetch(href, { cache: "no-cache" });
+      if (isOld()) return;
       const isNews = page.status === 404 && !("gone" in document.documentElement.dataset);
       if (page.redirected || isNews) window.goOn(page); // a video turned out to be a film, or it is gone
       if (!page.ok || page.redirected) return;
@@ -98,6 +101,7 @@
       [...document.images].filter((picture) => picture.style.visibility).forEach((picture) => { picture.src = picture.src; });
       if (page.headers.get("etag") === tag) return;
       const fresh = new DOMParser().parseFromString(await page.text(), "text/html");
+      if (isOld()) return;
       tag = page.headers.get("etag");
       if (renew(fresh) === null) window.goOn(page);
     } catch (_) { /* no answer; the page stays as it is */ }
@@ -109,6 +113,17 @@
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "hidden") hiddenAt = Date.now();
     else if (Math.abs(Date.now() - hiddenAt) > AWAY) update();
+  });
+
+  // What is searched for goes into the address, so that whoever comes back finds the same, and into the field as the server
+  // sends it, or it would count as changed and lose the focus.
+  addEventListener("input", ({ target }) => {
+    if (!target.closest("[role=search]")) return;
+    const words = target.value.trim();
+    if (words === target.getAttribute("value")) return;
+    target.setAttribute("value", words);
+    history.replaceState(history.state, "", words ? `?${new URLSearchParams({ q: words })}` : location.pathname);
+    update();
   });
 
   const PART = 120;
