@@ -220,13 +220,23 @@ impl Table for Links {
     }
 }
 
-/// Never begins anew in place of a file that is there: that would give every renamed video another link.
+/// Never begins anew in place of a file that holds anything: that would give every renamed video another link.
 pub async fn open_links(data_dir: &Path) -> anyhow::Result<(Stored, Writer<Change>)> {
-    open::<Links>(data_dir).await.map_err(|error| {
+    let file = data_dir.join(Links::FILE);
+    let was_emptied = file.metadata().is_ok_and(|file| file.len() == 0);
+    let opened = open::<Links>(data_dir).await;
+    if was_emptied && opened.is_ok() {
+        tracing::warn!(
+            "{} was empty, as a crash of the machine may leave it, and is begun anew: players lose the places in all \
+             videos that were ever renamed or moved. A backup of the file brings them back, if it is put in its place \
+             while the server is stopped",
+            file.display()
+        );
+    }
+    opened.map_err(|error| {
         if !is_unusable(&error) {
             return error;
         }
-        let file = data_dir.join(Links::FILE);
         error.context(format!(
             "cannot use {}, which holds the permanent links of all videos. Start the version of this server that \
              wrote it, or put a backup of the file in its place. If the file is moved away, the server begins a new \

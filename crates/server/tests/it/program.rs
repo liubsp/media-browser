@@ -183,6 +183,29 @@ fn another_public_address_is_warned_about_once() {
     assert_eq!((warnings(), warnings()), (1, 0));
 }
 
+/// As a crash of the machine may leave it. Without a word nobody would know why players begin anew.
+#[test]
+fn an_emptied_file_of_links_is_warned_about_with_what_is_lost() {
+    let media = Media::new();
+    let file = settings(&media, "data", "None");
+    let warnings = || {
+        let program = Program::start(&file, &By::Flag);
+        let lines = program.start_log.lines();
+        let about = lines.filter(|line| line.contains("WARN") && line.contains("links.sqlite"));
+        let about: Vec<_> = about.map(str::to_owned).collect();
+        program.stop("-TERM");
+        about
+    };
+    assert_eq!(warnings(), Vec::<String>::new(), "at the first start");
+    media.add("data/links.sqlite", "");
+    let said = warnings();
+    assert!(
+        said.len() == 1 && said[0].contains("renamed or moved") && said[0].contains("backup"),
+        "{said:?}"
+    );
+    assert_eq!(warnings(), Vec::<String>::new());
+}
+
 #[tokio::test]
 async fn a_plain_request_to_the_https_port_gets_no_film() {
     let media = Media::new();
