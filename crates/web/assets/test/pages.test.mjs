@@ -1,4 +1,4 @@
-// What the pages do beyond moving: playing, jumping by letter, keeping up with the library, and never coming back to what is
+// What the pages do beyond moving: playing, keeping up with the library, and never coming back to what is
 // gone. Run with
 //   node --test --test-concurrency=1 crates/web/assets/test/*.test.mjs
 
@@ -121,33 +121,6 @@ describe("playing", { concurrency: 3 }, () => {
 test("only a TV's app is shown as a TV", async () => {
   for (const [screen, tv] of [[TV, "tv"], [{ ...PHONE, agent: TV.agent }, null], [COMPUTER, null]]) {
     await plain.on(screen, "/", async (page) => assert.equal(await page.run("document.documentElement.getAttribute('data-screen')"), tv));
-  }
-});
-
-test("a letter leads to its first title, at every size", async () => {
-  for (const screen of SCREENS) {
-    await plain.on(screen, "/films", async (page) => {
-      const where = `(() => { const tile = document.getElementById(document.querySelector("#letters a:nth-child(7)").hash.slice(1));
-        const box = tile.getBoundingClientRect(), spot = document.querySelector(".spot");
-        const top = getComputedStyle(spot).position === "sticky" ? spot.getBoundingClientRect().bottom : 0;
-        return { below: box.top - top, seen: box.bottom <= innerHeight, focused: document.activeElement === tile, history: history.length }; })()`;
-      const before = await page.run(where);
-      if (screen.touch) await page.tap(...await page.run(middle("#letters a:nth-child(7)")));
-      else if (screen === COMPUTER) await page.click(...await page.run(middle("#letters a:nth-child(7)")));
-      else {
-        const isTV = screen.agent === TV.agent; // there they are one step from the first tile
-        for (let i = 0; i < 20 && !await page.run(`document.activeElement.matches("#letters a")`); i++) await page.key(isTV ? "ArrowLeft" : "ArrowRight");
-        for (let i = 0; i < 20 && !await page.run(`document.activeElement.matches("#letters a:nth-child(7)")`); i++) {
-          await page.key(await page.run(`[...document.querySelectorAll("#letters a")].indexOf(document.activeElement) < 6`) ? "ArrowDown" : "ArrowUp");
-        }
-        await page.key("Enter");
-      }
-      await page.until(`(${where}).focused`);
-      await page.still();
-      const now = await page.run(where);
-      assert.ok(now.below > -1 && now.seen, `${JSON.stringify(now)} at ${screen.width}x${screen.height}`);
-      assert.equal(now.history, before.history);
-    }, { order: { sort: true } });
   }
 });
 

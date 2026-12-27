@@ -6,7 +6,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use axum::http::StatusCode;
-use media_browser_api::{Item, Removal, Removed, Series, Tile};
+use media_browser_api::{Item, Removal, Removed, Series};
 use media_browser_server::settings::Root;
 use tokio::time::{advance, pause, resume};
 
@@ -168,7 +168,7 @@ async fn a_film_takes_its_own_folder_along() {
     assert_eq!((question.subtitles, question.extras), (3, 6));
     assert!(!question.others_stay);
     // It is gone at once, and its extras with it.
-    let films: Vec<Tile> = site.json("/api/films").await;
+    let films = site.tiles("/api/films").await;
     assert_eq!(films.len(), 1);
     assert_eq!(site.library.by_name().len(), 1);
     assert_eq!(asked(&site, &query).await.status, StatusCode::NOT_FOUND);
@@ -669,7 +669,7 @@ async fn what_can_not_be_read_or_is_new_stays() {
     shelf.write("Media/Dark/Dark S01E03.mkv", "half of it");
     let site = Site::plain(&shelf).await;
     let has_both = |series: &Vec<media_browser_api::Tile>| !series.is_empty();
-    site.until("/api/series", has_both).await;
+    site.tiles_until("/api/series", has_both).await;
     let query = series(&site, "Dark");
     let page = format!("/api/series/{}", query.trim_start_matches("series="));
     site.until(&page, |series: &Series| {

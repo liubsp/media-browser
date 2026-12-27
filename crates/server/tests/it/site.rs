@@ -124,9 +124,22 @@ impl Site {
         titles(&self.json::<Vec<Tile>>(path).await)
     }
 
+    /// A list by title, in whatever order it comes.
+    pub async fn tiles(&self, path: &str) -> Vec<Tile> {
+        by_title(self.json(path).await)
+    }
+
+    /// Waits until a list, by title, is as wanted.
+    pub async fn tiles_until(&self, path: &str, holds: impl Fn(&Vec<Tile>) -> bool) -> Vec<Tile> {
+        by_title(
+            self.until(path, |tiles: &Vec<Tile>| holds(&by_title(tiles.clone())))
+                .await,
+        )
+    }
+
     /// Waits for a list of just these titles.
     pub async fn shows(&self, path: &str, wanted: &[&str]) -> Vec<Tile> {
-        self.until(path, |tiles: &Vec<Tile>| titles(tiles) == wanted)
+        self.tiles_until(path, |tiles| titles(tiles) == wanted)
             .await
     }
 
@@ -164,6 +177,11 @@ impl Site {
 }
 
 /// Without those of episodes that have none.
+fn by_title(mut tiles: Vec<Tile>) -> Vec<Tile> {
+    tiles.sort_by_key(|tile| tile.title.as_deref().map(str::to_lowercase));
+    tiles
+}
+
 pub fn titles(tiles: &[Tile]) -> Vec<String> {
     tiles.iter().filter_map(|tile| tile.title.clone()).collect()
 }

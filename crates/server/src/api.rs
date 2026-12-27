@@ -24,7 +24,7 @@ use url::Url;
 
 use self::removals::Questions;
 use crate::artwork::{Key, Stored, wide_enough};
-use crate::library::Library;
+use crate::library::{self, Library};
 use crate::metadata::Metadata;
 
 /// What the answers are made from.
@@ -80,11 +80,8 @@ async fn marked(mut answer: Response) -> Response {
 
 async fn home(State(api): State<Api>) -> Json<Home> {
     api.library.look_soon();
-    let mut films = api.library.films();
-    films.sort_by_key(|film| Reverse(film.newness()));
+    let (mut films, mut series) = (api.newest_films(), api.newest_series());
     films.truncate(MOST_TILES);
-    let mut series = api.library.series();
-    series.sort_by_key(|series| Reverse(series.newness()));
     series.truncate(MOST_TILES);
     Json(Home {
         films: api.tiles_of(&films),
@@ -94,12 +91,12 @@ async fn home(State(api): State<Api>) -> Json<Home> {
 
 async fn films(State(api): State<Api>) -> Json<Vec<Tile>> {
     api.library.look_soon();
-    Json(api.tiles_of(&api.library.films()))
+    Json(api.tiles_of(&api.newest_films()))
 }
 
 async fn all_series(State(api): State<Api>) -> Json<Vec<Tile>> {
     api.library.look_soon();
-    Json(api.tiles_of_series(&api.library.series()))
+    Json(api.tiles_of_series(&api.newest_series()))
 }
 
 async fn series(
@@ -211,6 +208,18 @@ async fn art(
 }
 
 impl Api {
+    fn newest_films(&self) -> Vec<Arc<library::Item>> {
+        let mut films = self.library.films();
+        films.sort_by_key(|film| Reverse(film.newness()));
+        films
+    }
+
+    fn newest_series(&self) -> Vec<library::Series> {
+        let mut series = self.library.series();
+        series.sort_by_key(|series| Reverse(series.newness()));
+        series
+    }
+
     async fn read(&self, key: Key, stored: Stored, width: u32) -> std::io::Result<Vec<u8>> {
         let artwork = Arc::clone(self.metadata.artwork());
         spawn_blocking(move || artwork.read(&key, &stored, width)).await?

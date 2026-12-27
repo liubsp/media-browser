@@ -3,7 +3,6 @@
 mod assets;
 mod delete;
 mod folders;
-mod letters;
 mod listing;
 mod more;
 mod parts;

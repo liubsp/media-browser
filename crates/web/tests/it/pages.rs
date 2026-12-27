@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use media_browser_api::{API_VERSION, Item};
+use media_browser_api::API_VERSION;
 use reqwest::header::{
     ACCEPT, CACHE_CONTROL, CONTENT_SECURITY_POLICY, CONTENT_TYPE, ETAG, HeaderMap, IF_NONE_MATCH,
     ORIGIN,
@@ -91,53 +91,6 @@ async fn long_grids_come_in_parts_of_120() {
         .map(|part| part.matches("class=\"tile-art").count())
         .collect();
     assert_eq!(sizes, [120, 120, 61]);
-}
-
-#[tokio::test]
-async fn the_letters_lead_to_the_first_title_with_each() {
-    let mut library = Library::new(200);
-    // The server sorts it among the signs, far from the letter A.
-    library.film("3").title = "'Allo in the Attic".to_owned();
-    library.films.sort_by_key(|item| match item {
-        Item::Film(film) => film.title.clone(),
-        _ => String::new(),
-    });
-    let site = Site::with(library).await;
-    let page = site.browser(TV).open("/films").await;
-    let (grid, letters) = page.main().split_once("class=\"letters\"").unwrap();
-    assert!(letters.contains(">#<") && letters.contains(">A<") && letters.contains(">雪<"));
-    let begins = |title: String, sign: &str| match sign {
-        "#" => !title.starts_with(char::is_alphabetic),
-        sign => title.starts_with(sign),
-    };
-    for link in letters.split("href=\"#").skip(1) {
-        let (anchor, after) = link.split_once('"').unwrap();
-        let sign = after.split(['>', '<']).nth(1).unwrap();
-        let (before, tile) = grid.split_once(&format!("id=\"{anchor}\"")).unwrap();
-        let title = |tile: &str| {
-            let (_, title) = tile
-                .split_once("class=\"tile-title\" dir=\"auto\">")
-                .unwrap();
-            title.split('<').next().unwrap().to_owned()
-        };
-        assert!(begins(title(tile), sign), "{sign} leads to {}", title(tile));
-        if let Some((_, previous)) = before
-            .rsplit_once("<a ")
-            .and_then(|(before, _)| before.rsplit_once("<a "))
-        {
-            assert!(!begins(title(previous), sign), "{sign} isn't the first");
-        }
-    }
-    // A short grid is quicker to walk through.
-    let short = Site::with(Library::new(12)).await;
-    assert!(
-        !short
-            .browser(TV)
-            .open("/films")
-            .await
-            .body
-            .contains("class=\"letters\"")
-    );
 }
 
 #[tokio::test]

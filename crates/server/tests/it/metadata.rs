@@ -96,12 +96,12 @@ async fn a_film_that_runs_faster_is_known_by_its_length_all_the_same() {
     }
     let site = Site::with_tmdb(&mut shelf, &tmdb).await;
     let of = |tiles: &[Tile]| tiles.iter().map(|tile| tile.year).collect::<Vec<_>>();
-    let tiles = site.until("/api/films", |tiles: &Vec<Tile>| {
+    let tiles = site.tiles_until("/api/films", |tiles: &Vec<Tile>| {
         of(tiles).contains(&Some(1995))
     });
     tiles.await;
     a_while().await;
-    let tiles: Vec<Tile> = site.json("/api/films").await;
+    let tiles = site.tiles("/api/films").await;
     assert_eq!(
         (titles(&tiles), of(&tiles)),
         (vec!["Glass".into(), "Heat".into()], vec![None, Some(1995)])
@@ -246,7 +246,7 @@ async fn a_counted_film_goes_back_to_its_series_once_that_is_found() {
     let site = Site::with_tmdb(&mut shelf, &tmdb).await;
     site.shows("/api/films", &[]).await;
     let is_told = |tiles: &Vec<Tile>| tiles.len() == 1 && tiles[0].text.is_some();
-    site.until("/api/series", is_told).await;
+    site.tiles_until("/api/series", is_told).await;
     let second = episode(site.item(SECOND).await);
     assert_eq!(second.title.as_deref(), Some("Tale 1.2"));
     assert_eq!(second.file.url, link);
@@ -273,7 +273,7 @@ async fn counted_films_are_no_episodes_of_a_series_whose_length_nobody_knows() {
     let site = Site::with_tmdb(&mut shelf, &tmdb).await;
     site.shows("/api/films", &["Rocky II", "Rocky III"]).await;
     let is_told = |tiles: &Vec<Tile>| tiles.len() == 1 && tiles[0].text.is_some();
-    let series = site.until("/api/series", is_told).await;
+    let series = site.tiles_until("/api/series", is_told).await;
     assert_eq!(titles(&series), ["Long Nights"]);
 }
 
@@ -288,7 +288,7 @@ async fn jobs_follow_the_files() {
     harbour(&tmdb);
     tmdb.series(7, "Night Shift", 2015, 45, &[1], json!({}));
     let site = Site::with_tmdb(&mut shelf, &tmdb).await;
-    site.until("/api/series", |tiles: &Vec<Tile>| {
+    site.tiles_until("/api/series", |tiles: &Vec<Tile>| {
         tiles.iter().any(|t| t.text.is_some())
     })
     .await;
@@ -356,7 +356,7 @@ async fn what_the_rules_leave_out_is_in_no_answer_and_comes_back_as_it_was() {
     let all = ["The Silent Harbour", "Unheard Of"];
     let tile = site.shows("/api/films", &all).await.remove(0);
     let is_told = |tiles: &Vec<Tile>| tiles.iter().any(|tile| tile.text.is_some());
-    let series = site.until("/api/series", is_told).await;
+    let series = site.tiles_until("/api/series", is_told).await;
     a_while().await;
     tmdb.take_asked();
 
@@ -387,7 +387,7 @@ async fn what_the_rules_leave_out_is_in_no_answer_and_comes_back_as_it_was() {
     shelf.remove("Media/.mediaignore");
     site.library.rescan().await;
     assert_eq!(site.shows("/api/films", &all).await.remove(0), tile);
-    assert_eq!(site.json::<Vec<Tile>>("/api/series").await, series);
+    assert_eq!(site.tiles("/api/series").await, series);
     a_while().await;
     assert!(tmdb.take_asked().is_empty());
 }

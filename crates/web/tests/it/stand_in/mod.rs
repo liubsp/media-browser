@@ -88,8 +88,6 @@ pub struct Order {
     /// Whether films have pictures.
     art: Option<bool>,
     empty: bool,
-    /// Lists the films by title, as the server does; without it they stand in the order of their numbers.
-    sort: bool,
     /// The file that can't be read turns out to be a film.
     read: bool,
 }
@@ -227,12 +225,6 @@ impl StandIn {
         }
         if order.empty {
             inner.library = Library::empty();
-        }
-        if order.sort {
-            inner.library.films.sort_by_key(|item| match item {
-                Item::Film(film) => film.title.to_lowercase(),
-                _ => String::new(),
-            });
         }
         if order.read {
             inner.library.read();

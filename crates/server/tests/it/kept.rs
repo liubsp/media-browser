@@ -63,13 +63,13 @@ async fn another_spelling_costs_nothing_that_was_found() {
     let is_found = |found: &Found| has_all(&found.episodes);
     site.until("/api/search?q=tale", is_found).await;
     a_while().await;
-    let series: Vec<Tile> = site.json("/api/series").await;
+    let series = site.tiles("/api/series").await;
     assert_eq!(titles(&series), ["Night Shift"]);
     let series: Series = site.json(&format!("/api/series/{}", series[0].id)).await;
     assert!(series.text.is_some());
     let numbers = series.seasons.iter().map(|s| (s.number, s.episodes.len()));
     assert_eq!(numbers.collect::<Vec<_>>(), [(1, 2), (2, 1)]);
-    assert_eq!(site.titles("/api/films").await, FILMS);
+    assert_eq!(titles(&site.tiles("/api/films").await), FILMS);
 }
 
 /// As an update does whose server keeps more of what it read.
@@ -78,7 +78,7 @@ async fn reading_every_video_anew_costs_nothing_that_was_found() {
     let mut shelf = Shelf::new(&["Media"]);
     let tmdb = Tmdb::new().await;
     let site = found(&mut shelf, &tmdb).await;
-    let films: Vec<Tile> = site.json("/api/films").await;
+    let films = site.tiles("/api/films").await;
     site.close().await;
 
     tmdb.fails(Some(500));
@@ -91,8 +91,8 @@ async fn reading_every_video_anew_costs_nothing_that_was_found() {
     let site = Site::with_tmdb(&mut shelf, &tmdb).await;
     assert_eq!(site.shows("/api/films", &FILMS).await, films);
     a_while().await;
-    assert_eq!(site.json::<Vec<Tile>>("/api/films").await, films);
-    let series: Vec<Tile> = site.json("/api/series").await;
+    assert_eq!(site.tiles("/api/films").await, films);
+    let series = site.tiles("/api/series").await;
     assert_eq!(titles(&series), ["Night Shift"]);
     assert!(series[0].text.is_some());
 }
@@ -102,8 +102,8 @@ async fn a_disk_that_was_away_comes_back_with_what_was_found_and_nothing_is_new(
     let mut shelf = Shelf::new(&["Media"]);
     let tmdb = Tmdb::new().await;
     let site = found(&mut shelf, &tmdb).await;
-    let films: Vec<Tile> = site.json("/api/films").await;
-    let series: Vec<Tile> = site.json("/api/series").await;
+    let films = site.tiles("/api/films").await;
+    let series = site.tiles("/api/series").await;
     let refresh = async || -> Refreshed {
         let reply = site.server.post("/api/refresh").await;
         serde_json::from_slice(&reply.body).unwrap()
@@ -122,7 +122,7 @@ async fn a_disk_that_was_away_comes_back_with_what_was_found_and_nothing_is_new(
     let back = refresh().await;
     assert_eq!((back.added, back.gone, back.silent.len()), (0, 0, 0));
     a_while().await;
-    assert_eq!(site.json::<Vec<Tile>>("/api/films").await, films);
-    assert_eq!(site.json::<Vec<Tile>>("/api/series").await, series);
+    assert_eq!(site.tiles("/api/films").await, films);
+    assert_eq!(site.tiles("/api/series").await, series);
     assert_eq!(tmdb.take_asked(), Vec::<String>::new());
 }

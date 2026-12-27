@@ -29,9 +29,6 @@
  *         which fills whole lines at every number of columns; the browser skips the parts that are out of sight.
  *         A row has no parts: keep it to some 40 tiles, with the page of all of them behind its last one.
  *         Below the rows of Home: [<p class="source">whose texts and pictures these are</p>]
- * Letters <main class="lettered">, a grid, and then <nav class="letters" data-grid id="letters" aria-label="…">
- *           <a href="#at-61">A</a> … </nav>: at most 20 links to the ids of tiles, where the grid is long.
- *         They stand on the right, under the thumb; on a TV on the left, one step from the first tile.
  *
  * Tile    <a class="tile" href="…" [data-text="description"]>
  *           <span class="tile-art">
@@ -277,34 +274,10 @@ button, input { font: inherit; color: inherit; }
 .track::after { content: ""; flex: 0 0 calc(var(--edge) - var(--pad)); } /* the end's margin, which flex drops */
 
 .grid {
-  --room: calc(100vw - 2 * var(--edge) + 2 * var(--pad) - var(--aside, 0rem));
+  --room: calc(100vw - 2 * var(--edge) + 2 * var(--pad));
   --tile: calc(var(--room) / var(--columns));
-  margin-right: var(--aside, 0rem);
   padding: 0 calc(var(--edge) - var(--pad));
 }
-.lettered { --aside: calc(1.3rem + var(--pad)); } /* the letters end 0.6rem further out than the tiles */
-.letters {
-  position: fixed;
-  z-index: 1;
-  top: 7rem;
-  right: calc(var(--edge) - 0.6rem);
-  bottom: calc(5rem + env(safe-area-inset-bottom));
-  display: flex;
-  flex-direction: column;
-  width: 1.9rem;
-}
-.letters a {
-  display: flex;
-  flex: 1 1 0;
-  align-items: center;
-  justify-content: center;
-  max-height: 2.4rem;
-  border-radius: 0.3rem;
-  color: var(--word-dim);
-  font: 600 0.8rem/1 var(--narrow);
-}
-/* On a phone on its side every second one, so that a finger can tell them apart. */
-@media (pointer: coarse) and (max-height: 30rem) { .letters a:nth-child(even) { display: none; } }
 .part {
   display: grid;
   grid-template-columns: repeat(var(--columns), minmax(0, 1fr));
@@ -442,7 +415,6 @@ html:not([data-input]) :focus-visible:not(.tile) { box-shadow: 0 0 0 0.2rem var(
   [data-input=mouse] .tile:hover .tile-art { transform: scale(1.035); }
   [data-input=mouse] .entry:hover, [data-input=mouse] .up:hover { background: var(--seat-lit); color: var(--word); }
   [data-input=mouse] .menu a:hover { color: var(--word); }
-  [data-input=mouse] .letters a:hover { background: var(--seat-lit); color: var(--word); }
   [data-input=mouse] .button:hover { background: var(--seat-lit); }
   [data-input=mouse] .button--main:hover { background: #fff; }
 }
@@ -559,7 +531,6 @@ main > .about { margin: 0 calc(var(--edge) - 0.75rem) 0.75rem; }
 }
 .entry-note { flex: none; color: var(--word-dim); font-size: 0.875rem; }
 [data-input=keys] .entry:focus { background: var(--seat-lit); }
-[data-input=keys] .letters a:focus { background: var(--exit); box-shadow: none; color: var(--exit-ink); }
 
 .search { display: flex; gap: 0.75rem; padding: 0.75rem var(--edge) 1.25rem; }
 .search input {
@@ -636,8 +607,6 @@ main > .about { margin: 0 calc(var(--edge) - 0.75rem) 0.75rem; }
   .menu a { flex: none; flex-direction: row; gap: 0.5rem; padding: 0.5rem 0.75rem; border-radius: 0.5rem; font-size: 1rem; }
   .menu a::before { width: 1.2rem; height: 1.2rem; }
   .video-art--wide { height: 46vw; }
-  .lettered { --aside: calc(1.9rem + var(--pad)); }
-  .letters { right: var(--edge); bottom: 1.5rem; }
 }
 
 /* A phone on its side: the picture beside the words, so that Play is on the first screen */
@@ -683,10 +652,6 @@ main > .about { margin: 0 calc(var(--edge) - 0.75rem) 0.75rem; }
   .spot-title { margin-top: -0.25rem; padding-top: 0.25rem; overflow: hidden; font-size: 2.1rem; line-height: 1.18; white-space: nowrap; text-overflow: ellipsis; }
   .spot-meta { margin-top: 0; }
   .head { padding-top: 1.2rem; }
-  .letters { top: 12rem; }
-  [data-screen=tv] .lettered .grid { margin-right: 0; margin-left: var(--aside); }
-  [data-screen=tv] .letters { right: auto; left: calc(var(--edge) - 0.6rem); }
-  .letters a { max-height: 1.8rem; }
   .search { padding-top: 1rem; }
   .spot-text { margin-top: 0.15rem; max-width: 46rem; overflow: hidden; font-size: 0.9rem; white-space: nowrap; text-overflow: ellipsis; }
   .spot.is-long .spot-title {

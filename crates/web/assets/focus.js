@@ -5,8 +5,7 @@
 //               Up and down leave it; coming back finds the place it had.
 //   data-track  on the element inside a row that scrolls sideways.
 //   data-grid   on an element whose links wrap into lines, or stand below each other (a list). Coming back from beside
-//               it finds the place it had. A link to `#id` leads to that element on the page, and coming from beside
-//               such links finds the one that leads to where one is.
+//               it finds the place it had.
 //   data-start  on the link or button that has the focus when the page opens: Play, the first episode, the first
 //               search result. Without it, that is the first one in <main>. Coming back to a page finds the place it had
 //               instead, except with data-start="always": Keep, on the question before deleting.
@@ -149,7 +148,7 @@
       const known = recall(zone) || items.find((item) => item.matches("[data-start],[aria-current],[aria-pressed=true]"));
       if (known) return known;
     } else if (side) {
-      const known = letterOf(items, from) || recall(zone);
+      const known = recall(zone);
       if (known) return known;
     } else {
       near = sign > 0 ? items.slice(0, line) : items.slice(Math.floor((items.length - 1) / line) * line);
@@ -161,14 +160,6 @@
     const wanted = middle(from);
     const far = near.map((item) => Math.abs(middle(item) - wanted));
     return near[far.indexOf(Math.min(...far))];
-  }
-
-  /** Of links to places on this page, the one that leads to where this item stands or last before it. */
-  function letterOf(links, item) {
-    return links.filter((link) => {
-      const place = link.matches("[href^='#']") && onPage(link) && document.getElementById(link.hash.slice(1));
-      return place && (place === item || place.compareDocumentPosition(item) & Node.DOCUMENT_POSITION_FOLLOWING);
-    }).pop();
   }
 
   /** The item at the place a zone had: the same link, else the one standing there now. */
@@ -531,14 +522,6 @@
       event.preventDefault();
       setWentOn(location.pathname, link.getAttribute("href"));
       location.replace(link.href);
-    } else if (link.matches("[href^='#']")) { // a letter: leads to its first title, without a step in the history
-      const item = document.getElementById(link.hash.slice(1));
-      if (!item) return;
-      event.preventDefault();
-      settle();
-      go(item, false);
-      glides = [];
-      scrollBy({ top: item.getBoundingClientRect().top - (stuck() || innerHeight * SAFE), behavior: "auto" });
     }
   });
 
@@ -548,10 +531,10 @@
     fit();
   });
   addEventListener("pagehide", save);
-  addEventListener("pageshow", ({ persisted }) => { // the browser kept the page as it was; an Android WebView without the focus
+  addEventListener("pageshow", ({ persisted }) => { // the browser kept the page as it was
     const zone = persisted && named(comeBack(lastZone));
     const item = zone && root.dataset.input === "keys" && recall(zone);
-    if (item && item !== document.activeElement) go(item, false);
+    if (item && item !== last) go(item, false);
   });
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "hidden") save();

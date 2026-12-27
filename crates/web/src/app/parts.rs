@@ -164,8 +164,6 @@ pub struct Card {
     pub art: Art,
     /// For `data-start`, see `focus.js`.
     pub start: Option<&'static str>,
-    /// For links to it from the same page.
-    pub anchor: Option<String>,
 }
 
 impl Card {
@@ -191,7 +189,6 @@ impl Card {
             id: tile.id,
             art: tile.art,
             start: None,
-            anchor: None,
         }
     }
 
@@ -272,7 +269,6 @@ pub async fn tile(cx: &Cx, card: Card, shape: Shape) -> Result<impl View> {
         <a
             class=(class!("tile", "is-away" if card.is_away))
             href=(card.address)
-            id=(card.anchor)
             data-start=(card.start)
             data-text=((!card.text.is_empty()).then_some(card.text))
         >

@@ -80,43 +80,6 @@ describe("by remote", { concurrency: 3 }, () => {
     }
   });
 
-  test("a page the app kept has its focus again, which an Android WebView took away without a word", () => keeping.on(TV, "/", async (page) => {
-    await page.keys("ArrowDown", "ArrowRight", "ArrowRight");
-    const film = await page.run(`document.activeElement.getAttribute("href")`);
-    await page.run(`addEventListener("pagehide", () => {
-      window.kept = true;
-      addEventListener("focusout", (event) => event.stopImmediatePropagation(), { capture: true, once: true });
-      const { requestAnimationFrame: real } = window;
-      window.requestAnimationFrame = () => 0; // nothing notices
-      document.activeElement.blur();
-      window.requestAnimationFrame = real;
-    }); 0`);
-    await page.key("Enter");
-    await at(page, film, `${FOCUS} === "Play"`);
-    await back(page, "/", `window.kept && ${link(film)}`);
-  }));
-
-  test("a film by its first letter: 6 presses and the way down the letters", () => set.on(TV, "/", async (page) => {
-    await page.keys("ArrowUp", "ArrowRight", "Enter");
-    await at(page, "/films", `document.activeElement.matches(".tile")`);
-    await page.key("ArrowLeft");
-    const letters = await page.run(`[...document.querySelectorAll("#letters a")].map((letter) => letter.innerText)`);
-    assert.equal(await page.run(FOCUS), letters[0]);
-    const down = letters.indexOf("H");
-    await page.keys(...Array(down).fill("ArrowDown"), "Enter");
-    await page.until(`document.activeElement.querySelector(".tile-title")?.textContent.startsWith("H")`);
-    const film = await page.run(`document.activeElement.getAttribute("href")`);
-    await page.key("Enter");
-    await at(page, film, `${FOCUS} === "Play"`);
-    await back(page, "/films", link(film));
-    let from = "";
-    for (let i = 0; i < 6 && await page.run(`!document.activeElement.closest("#letters")`); i++) {
-      from = await page.run(`document.activeElement.querySelector(".tile-title").textContent`);
-      await page.key("ArrowLeft");
-    }
-    assert.equal(await page.run(FOCUS), from[0], "the letters are entered where one is");
-  }, { order: { sort: true } }));
-
   test("the newest film takes 3 presses, and the newest series 4, which begins where one was", async () => {
     await set.on(TV, "/", async (page) => {
       await page.keys("ArrowDown", "Enter");
@@ -216,17 +179,6 @@ describe("by thumb", { concurrency: 3 }, () => {
     await tap(page, "Play");
     await plays(page, "3001");
   }));
-
-  test("a film by its first letter", () => set.on(PHONE, "/", async (page) => {
-    await tap(page, "Films");
-    await at(page, "/films");
-    await tap(page, "H");
-    await page.still();
-    const film = await page.run(`(() => { const tile = [...document.querySelectorAll(".tile")].find((tile) => tile.getBoundingClientRect().top > 0
-      && tile.querySelector(".tile-title").textContent.startsWith("H")); tile.id = "wanted"; return tile.getAttribute("href"); })()`);
-    await tap(page, "#wanted");
-    await at(page, film);
-  }, { order: { sort: true } }));
 
   test("the buttons of an episode stand beside each other", async () => {
     for (const width of [360, 390]) {

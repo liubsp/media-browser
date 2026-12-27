@@ -10,7 +10,6 @@ use topcoat::router::{page as route_page, query_params};
 use topcoat::view::{View, component, view};
 
 use super::Web;
-use super::letters::{letters, mark_letters};
 use super::parts::{
     Card, Entry, Heading, Shape, grid, menu, message, page, page_heading, row, tile_heading,
 };
@@ -112,8 +111,7 @@ async fn all(
     meta: String,
     tiles: Vec<Tile>,
 ) -> Result<impl View> {
-    let mut cards: Vec<Card> = tiles.into_iter().map(Card::new).collect();
-    let jumps = mark_letters(&mut cards);
+    let cards: Vec<Card> = tiles.into_iter().map(Card::new).collect();
     let own = Heading {
         title: title.to_owned(),
         meta,
@@ -127,9 +125,8 @@ async fn all(
                 nothing_yet(what: what)
             } else {
                 page_heading(own: own)
-                <main class=((!jumps.is_empty()).then_some("lettered"))>
+                <main>
                     grid(id: "grid", cards: cards)
-                    letters(jumps: jumps)
                 </main>
             }
         )

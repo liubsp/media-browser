@@ -111,7 +111,7 @@ async fn every_page_tells_what_there_is_and_every_video_its_permanent_link() {
 }
 
 #[tokio::test]
-async fn home_shows_the_newest_first() {
+async fn the_newest_come_first() {
     let shelf = Shelf::new(&["Media"]);
     let day = Duration::from_secs(24 * 60 * 60);
     let add = |path: &str, days: u32| {
@@ -136,6 +136,9 @@ async fn home_shows_the_newest_first() {
             titles(&home.films) == films && titles(&home.series) == ["Severance", "Dark"]
         };
         site.until("/api/home", is_so).await;
+        assert_eq!(titles(&site.json::<Vec<Tile>>("/api/films").await), films);
+        let series: Vec<Tile> = site.json("/api/series").await;
+        assert_eq!(titles(&series), ["Severance", "Dark"]);
     };
     shows(&site, &["Contact", "Brazil"]).await;
 
@@ -146,8 +149,6 @@ async fn home_shows_the_newest_first() {
     site.library.rescan().await;
     let sorted = ["Tremors", "Solaris", "Contact", "Brazil"];
     shows(&site, &sorted).await;
-    let by_title = ["Brazil", "Contact", "Solaris", "Tremors"];
-    site.shows("/api/films", &by_title).await;
     site.close().await;
     let site = Site::open(&shelf, settling(), no_pictures()).await;
     shows(&site, &sorted).await;

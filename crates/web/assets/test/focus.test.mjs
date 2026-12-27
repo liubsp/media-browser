@@ -102,9 +102,7 @@ test("a grid moves by lines and reaches a short last line", () => on(TV, "/films
   await page.key("ArrowDown");
   const { at: line } = await page.look();
   await page.key("ArrowLeft");
-  assert.equal((await page.look()).row, "letters", "beside the lines are the letters");
-  await page.keys("ArrowLeft", "ArrowRight");
-  assert.equal((await page.look()).at, line, "and back is where one was");
+  assert.equal((await page.look()).at, line, "a line begins there");
   for (let i = 1; i < line; i++) await page.key("ArrowRight");
   assert.equal((await page.look()).at, 2 * line - 1);
   await page.key("ArrowRight");

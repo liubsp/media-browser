@@ -115,7 +115,7 @@ async fn a_cover_or_a_frame_is_taken_once_and_comes_in_the_width_asked_for() {
                 .iter()
                 .all(|t| t.art.poster.is_some() && t.art.wide.is_some())
     };
-    let tiles = site.until("/api/films", have_art).await;
+    let tiles = site.tiles_until("/api/films", have_art).await;
 
     // A frame from a fifth into the film, in its true shape, that stands in for the poster as well.
     let film = &tiles[0];
@@ -167,7 +167,7 @@ async fn a_cover_or_a_frame_is_taken_once_and_comes_in_the_width_asked_for() {
     assert_eq!(runs(&shelf), ["start", "end", "start", "end"]);
     site.close().await;
     let site = Site::open(&shelf, real(), with(program(&shelf, NOTED))).await;
-    assert_eq!(site.json::<Vec<Tile>>("/api/films").await, tiles);
+    assert_eq!(site.tiles("/api/films").await, tiles);
     sleep(Duration::from_millis(500)).await;
     assert_eq!(runs(&shelf).len(), 4);
 }
@@ -203,8 +203,8 @@ async fn pictures_from_tmdb_come_before_a_frame() {
             .iter()
             .any(|t| t.art.poster.as_ref().is_some_and(|p| p.is_tall) && t.art.wide.is_some())
     };
-    let film = site.until("/api/films", has_art).await.remove(0);
-    let series = site.until("/api/series", has_art).await.remove(0);
+    let film = site.tiles_until("/api/films", has_art).await.remove(0);
+    let series = site.tiles_until("/api/series", has_art).await.remove(0);
     let episode = site
         .json::<Series>(&format!("/api/series/{}", series.id))
         .await;
@@ -292,7 +292,7 @@ async fn a_cover_is_taken_without_reading_the_film_to_its_end() {
     let has_poster = |tiles: &Vec<Tile>| {
         tiles.len() == 1 && tiles[0].art.poster.as_ref().is_some_and(|p| p.is_tall)
     };
-    let tiles = site.until("/api/films", has_poster).await;
+    let tiles = site.tiles_until("/api/films", has_poster).await;
     let address = format!("/api/art/{}/poster", tiles[0].id);
     let (_, _, colour) = seen(&site.server.get(&address, &[]).await);
     assert!(is_like(colour, [254, 0, 0]), "{colour:?}");
@@ -335,7 +335,7 @@ async fn a_large_cover_takes_a_few_mb_of_a_large_film() {
             && tiles[0].art.poster.as_ref().is_some_and(|p| p.is_tall)
             && tiles[0].art.wide.is_some()
     };
-    site.until("/api/films", have_art).await;
+    site.tiles_until("/api/films", have_art).await;
     let files = std::fs::read_dir(shelf.path("")).unwrap().flatten();
     let counts = files.filter(|file| file.file_name().to_string_lossy().starts_with("io."));
     let read: Vec<u64> = counts
@@ -365,7 +365,7 @@ async fn a_damaged_cover_holds_up_no_other_picture() {
     let site = Site::open(&shelf, real(), with("ffmpeg".into())).await;
     let have_art =
         |tiles: &Vec<Tile>| tiles.len() == 2 && tiles.iter().all(|t| t.art.wide.is_some());
-    site.until("/api/films", have_art).await;
+    site.tiles_until("/api/films", have_art).await;
 }
 
 #[tokio::test]
@@ -395,10 +395,10 @@ async fn a_cover_comes_before_the_poster_of_tmdb_unless_it_is_tiny_or_damaged() 
                 .iter()
                 .all(|t| t.art.poster.as_ref().is_some_and(|p| p.is_tall) && t.art.wide.is_some())
     };
-    site.until("/api/films", have_art).await;
+    site.tiles_until("/api/films", have_art).await;
     // The tiny one isn't even taken out.
     soon(|| runs(&shelf).len() == 4).await;
-    let tiles = site.until("/api/films", have_art).await;
+    let tiles = site.tiles_until("/api/films", have_art).await;
     let wanted = blake3::hash(b"poster-film.png").as_bytes()[..3]
         .try_into()
         .unwrap();
@@ -464,7 +464,7 @@ async fn while_tmdb_is_down_a_frame_is_taken_after_a_while() {
     let site = Site::open(&shelf, shelf.lengths(), options).await;
     let have_art =
         |tiles: &Vec<Tile>| tiles.len() == 8 && tiles.iter().all(|t| t.art.wide.is_some());
-    site.until("/api/films", have_art).await;
+    site.tiles_until("/api/films", have_art).await;
     assert!(began.elapsed() >= patience, "{:?}", began.elapsed());
 }
 
@@ -518,9 +518,10 @@ async fn a_frame_that_cannot_be_taken_is_tried_again_and_holds_up_no_other() {
     let have_art = |wanted: [bool; 2]| {
         move |tiles: &Vec<Tile>| tiles.iter().map(|t| t.art.wide.is_some()).eq(wanted)
     };
-    site.until("/api/films", have_art([false, true])).await;
+    site.tiles_until("/api/films", have_art([false, true]))
+        .await;
     shelf.write("ready", "");
-    site.until("/api/films", have_art([true, true])).await;
+    site.tiles_until("/api/films", have_art([true, true])).await;
     let of_the_good = runs(&shelf)
         .iter()
         .filter(|run| run.contains("Brazil"))
@@ -537,7 +538,7 @@ async fn what_others_put_beside_the_pictures_stays_and_what_was_never_finished_g
     let ffmpeg = program(&shelf, "cat \"$here/frame.png\"");
     let site = Site::open(&shelf, shelf.lengths(), with(ffmpeg.clone())).await;
     let has_art = |tiles: &Vec<Tile>| tiles.len() == 1 && tiles[0].art.wide.is_some();
-    let tiles = site.until("/api/films", has_art).await;
+    let tiles = site.tiles_until("/api/films", has_art).await;
     site.close().await;
 
     let folder = shelf.path("data/artwork");
@@ -552,7 +553,7 @@ async fn what_others_put_beside_the_pictures_stays_and_what_was_never_finished_g
     shelf.write("data/artwork/@eaDir/index", "theirs");
     shelf.write("data/artwork/Thumbs.db", "theirs");
     let site = Site::open(&shelf, shelf.lengths(), with(ffmpeg)).await;
-    assert_eq!(site.json::<Vec<Tile>>("/api/films").await, tiles);
+    assert_eq!(site.tiles("/api/films").await, tiles);
     let theirs = ["@eaDir", "Thumbs.db"].map(str::to_owned);
     assert_eq!(names(), before.into_iter().chain(theirs).collect());
 }
@@ -570,7 +571,7 @@ async fn the_pictures_of_a_deleted_film_go_with_it() {
     let site = Site::open(&shelf, shelf.lengths(), with(ffmpeg)).await;
     let have_art =
         |tiles: &Vec<Tile>| tiles.len() == 2 && tiles.iter().all(|tile| tile.art.wide.is_some());
-    site.until("/api/films", have_art).await;
+    site.tiles_until("/api/films", have_art).await;
     let pictures_of = |query: &str| {
         let id = query.trim_start_matches("item=").to_owned();
         let entries = std::fs::read_dir(shelf.path("data/artwork")).unwrap();
@@ -609,7 +610,7 @@ async fn a_share_that_hangs_holds_up_no_picture_of_another() {
     let plain = Site::plain(&shelf).await;
     let are_read =
         |tiles: &Vec<Tile>| tiles.len() == 6 && tiles.iter().all(|t| t.duration_seconds.is_some());
-    plain.until("/api/films", are_read).await;
+    plain.tiles_until("/api/films", are_read).await;
     plain.close().await;
 
     shelf.write("frame.png", crate::tmdb::picture("frame"));
@@ -631,7 +632,7 @@ async fn a_share_that_hangs_holds_up_no_picture_of_another() {
             .find(|t| t.title.as_deref() == Some("Casablanca"));
         other.is_some_and(|tile| tile.art.wide.is_some())
     };
-    site.until("/api/films", has_other).await;
+    site.tiles_until("/api/films", has_other).await;
     // The first of them told enough.
     assert_eq!(silence.waiting(), 1);
 }
@@ -674,7 +675,7 @@ async fn an_hdr_frame_is_converted_by_what_the_ffmpeg_there_can_do() {
         let have = tiles.iter().map(|t| t.art.wide.is_some());
         have.eq([true, true, false, true, true])
     };
-    site.until("/api/films", have_art).await;
+    site.tiles_until("/api/films", have_art).await;
     sleep(Duration::from_millis(300)).await;
     let runs = runs(&shelf);
     let of = |name: &str| -> Vec<&String> { runs.iter().filter(|r| r.contains(name)).collect() };
@@ -707,7 +708,7 @@ async fn an_ffmpeg_that_is_killed_while_asked_what_it_can_do_is_asked_again() {
     };
     let site = Site::open(&shelf, library, with(program(&shelf, script))).await;
     let has_art = |tiles: &Vec<Tile>| tiles.len() == 1 && tiles[0].art.wide.is_some();
-    site.until("/api/films", has_art).await;
+    site.tiles_until("/api/films", has_art).await;
     let runs = runs(&shelf);
     let frame = runs.iter().find(|run| run.contains("Dune")).unwrap();
     assert!(frame.contains("out_transfer=bt709"), "{runs:?}");
@@ -743,7 +744,7 @@ async fn an_hdr_frame_has_the_colours_of_the_film() {
     let site = Site::open(&shelf, real(), with("ffmpeg".into())).await;
     let has_art =
         |tiles: &Vec<Tile>| tiles.len() == 2 && tiles.iter().all(|tile| tile.art.wide.is_some());
-    let films = site.until("/api/films", has_art).await;
+    let films = site.tiles_until("/api/films", has_art).await;
     for film in &films {
         let is_hdr = film.badges.iter().any(|badge| badge == "HDR");
         assert_eq!(is_hdr, hdr.contains(&film.year.unwrap()), "{film:?}");
@@ -771,7 +772,7 @@ async fn frames_of_an_earlier_release_are_taken_again() {
     let site = Site::open(&shelf, shelf.lengths(), with(ffmpeg.clone())).await;
     soon(|| runs(&shelf).len() == 1).await;
     let has_art = |tiles: &Vec<Tile>| tiles.len() == 1 && tiles[0].art.wide.is_some();
-    site.until("/api/films", has_art).await;
+    site.tiles_until("/api/films", has_art).await;
     site.close().await;
 
     for file in std::fs::read_dir(shelf.path("data/artwork")).unwrap() {
