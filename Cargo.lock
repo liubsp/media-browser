@@ -1645,14 +1645,14 @@ dependencies = [
 
 [[package]]
 name = "media-browser-api"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "media-browser-metadata"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "deunicode",
  "fastrand",
@@ -1672,7 +1672,7 @@ dependencies = [
 
 [[package]]
 name = "media-browser-names"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "hunch",
  "proptest",
@@ -1684,7 +1684,7 @@ dependencies = [
 
 [[package]]
 name = "media-browser-program"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "anyhow",
  "http",
@@ -1705,7 +1705,7 @@ dependencies = [
 
 [[package]]
 name = "media-browser-server"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "anyhow",
  "axum",
@@ -1741,7 +1741,7 @@ dependencies = [
 
 [[package]]
 name = "media-browser-web"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "anyhow",
  "axum",
