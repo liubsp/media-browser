@@ -127,6 +127,24 @@ class LinksTest {
     }
 
     @Test
+    fun `a trailer opens at YouTube, and no other address does`() {
+        val trailer = "https://www.youtube.com/watch?v=aB-9_x"
+        val intents = trailerIntents(trailer)
+        assertEquals("com.google.android.youtube.tv", intents.first().`package`)
+        for (intent in intents) {
+            assertEquals(Intent.ACTION_VIEW, intent.action)
+            assertEquals(trailer, intent.dataString)
+        }
+        for (link in listOf(
+            "http://www.youtube.com/watch?v=aB-9_x", "https://www.youtube.com.evil.example/watch?v=aB-9_x",
+            "https://evil.example/https://www.youtube.com/watch?v=aB-9_x", "$trailer&list=x", "$trailer#x", "$trailer\n",
+            "https://www.youtube.com/watch?v=", "https://www.youtube.com/", "intent:$trailer", "",
+        )) {
+            assertTrue(link, trailerIntents(link).isEmpty())
+        }
+    }
+
+    @Test
     fun `only pages of the library's host open inside the app`() {
         val home = "http://media.example:8080/"
         for (page in listOf("http://media.example:8080/film/1", "https://MEDIA.example/")) {

@@ -27,6 +27,8 @@
     <string name="missing_text">This device needs %1$s to play this video. Install it, or choose another player in the library.</string>
     <string name="no_player_title">No player is installed</string>
     <string name="no_player_text">Videos open in Just Player, or in VLC. Install one of them and try again.</string>
+    <string name="no_youtube_title">The trailer can’t be opened</string>
+    <string name="no_youtube_text">It is on YouTube. Install the YouTube app on this device and try again.</string>
     <string name="install">Install %1$s</string>
     <string name="open_in">Open in %1$s</string>
     <string name="close">Close</string>

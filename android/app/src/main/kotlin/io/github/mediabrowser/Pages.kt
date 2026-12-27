@@ -2,6 +2,7 @@ package io.github.mediabrowser
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.content.Intent
 import android.net.Uri
 import android.net.http.SslError
 import android.os.Bundle
@@ -59,6 +60,9 @@ class Pages(private val activity: Activity, private val frame: ViewGroup, privat
         fun pageFailed(reason: String)
 
         fun openPlayer(request: PlayerRequest)
+
+        /** Opens the first of these that can be. */
+        fun openTrailer(ways: List<Intent>)
 
         fun changeAddress()
     }
@@ -274,8 +278,11 @@ class Pages(private val activity: Activity, private val frame: ViewGroup, privat
             }
             val link = request.url.toString()
             val video = playerRequest(link)
+            val trailer = trailerIntents(link)
             if (video != null) {
                 events.openPlayer(video)
+            } else if (trailer.isNotEmpty()) {
+                events.openTrailer(trailer)
             } else if (link == CHANGE_ADDRESS_LINK) {
                 events.changeAddress()
             } else if (request.isRedirect && request.isForMainFrame && !stay()) {

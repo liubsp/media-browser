@@ -177,6 +177,20 @@ class MainActivity : Activity(), Pages.Events {
         return DialogInterface.OnClickListener { _, _ -> startActivity(page) }
     }
 
+    override fun openTrailer(ways: List<Intent>) {
+        pages.keepCookies()
+        if (ways.any(::opens) || missing?.isShowing == true) return
+        missing = AlertDialog.Builder(this).setTitle(R.string.no_youtube_title).setMessage(R.string.no_youtube_text)
+            .setNegativeButton(R.string.close, null).show()
+    }
+
+    private fun opens(intent: Intent) = try {
+        startActivity(intent)
+        true
+    } catch (_: ActivityNotFoundException) {
+        false
+    }
+
     override fun changeAddress() {
         setup.show(address)
         arrange()

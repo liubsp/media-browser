@@ -48,6 +48,20 @@ fun playerRequest(link: String): PlayerRequest? {
     return PlayerRequest(player, video, asked.type, asked.getStringExtra("title"))
 }
 
+private val TRAILER = Regex("""https://www\.youtube\.com/watch\?v=[A-Za-z0-9_-]+""")
+
+/**
+ * What may open a trailer, the best first; nothing for any other link. YouTube's app for TVs and that for phones are
+ * asked by name: left to choose, a TV without a browser takes a stand-in for one that shows nothing. Like a player each
+ * gets a task of its own.
+ */
+fun trailerIntents(link: String): List<Intent> {
+    if (!TRAILER.matches(link)) return emptyList()
+    return listOf("com.google.android.youtube.tv", "com.google.android.youtube", null).map {
+        Intent(Intent.ACTION_VIEW, Uri.parse(link)).setPackage(it).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+}
+
 /** The link a page may offer, to be asked for another address of the library. */
 const val CHANGE_ADDRESS_LINK = "mediabrowser:change-address"
 
