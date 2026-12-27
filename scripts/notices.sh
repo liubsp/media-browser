@@ -18,16 +18,14 @@ else
 fi
 cargo about generate --locked --fail -c scripts/about.toml -o "$out" "$@" scripts/about.hbs
 
-# shortcut: written by hand, since cargo-about doesn't know the app's libraries. It matters once android/app/build.gradle.kts
-# has another `implementation` line than androidx.webkit.
+# shortcut: written by hand, since the app has no other library. It matters once android/app/build.gradle.kts has an
+# `implementation` line.
 if [ "${app:-}" ]; then
     cat >> "$out" <<'END'
 
 --------------------------------------------------------------------------------
 The Android app holds parts of the Kotlin standard library and of its annotations,
 Copyright JetBrains s.r.o. and Kotlin Programming Language contributors,
-and of the AndroidX libraries webkit, core, collection, lifecycle, annotation and
-versionedparcelable, Copyright The Android Open Source Project,
-all under the Apache License 2.0, whose text is above.
+under the Apache License 2.0, whose text is above.
 END
 fi
