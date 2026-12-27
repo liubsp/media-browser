@@ -142,6 +142,24 @@ pub async fn page_heading(cx: &Cx, own: Heading, #[default] over: String) -> Res
     })
 }
 
+/// The description, and a line below it.
+#[component]
+pub async fn about(cx: &Cx, text: Option<String>, more: Option<String>) -> Result<impl View> {
+    let has_any = text.is_some() || more.is_some();
+    Ok(view! {
+        if has_any {
+            <div class="about" id="about" tabindex="0">
+                if let Some(text) = text {
+                    <p class="about-text" dir="auto">(text)</p>
+                }
+                if let Some(more) = more {
+                    <p class="about-more" dir="auto">(more)</p>
+                }
+            </div>
+        }
+    })
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Shape {
     Wide,

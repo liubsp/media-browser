@@ -37,6 +37,9 @@ const PICTURE_HOST: &str = "tmdb.org";
 /// TMDB takes at most this many additions to one request.
 const ADDITIONS: usize = 20;
 
+/// How many actors are kept of a film or series.
+const ACTORS: usize = 4;
+
 pub struct Tmdb {
     client: Client,
     base: Url,
@@ -311,9 +314,21 @@ impl Provider for Tmdb {
     }
 
     async fn film(&self, id: u64) -> Result<Option<Film>, ProviderError> {
-        let page: Option<Page> = self.ask(&["movie", &id.to_string()], &[TITLES]).await?;
+        let language = self.language.split('-').next().unwrap_or_default();
+        let additions = [
+            (
+                "append_to_response",
+                "alternative_titles,translations,credits,videos",
+            ),
+            ("include_video_language", &*format!("{language},en,null")),
+        ];
+        let page: Option<Page> = self.ask(&["movie", &id.to_string()], &additions).await?;
         Ok(page.map(|page| Film {
             id: page.id,
+            rating: page.rating(),
+            directors: page.credits.directors(),
+            actors: page.credits.actors(),
+            trailer: page.videos.trailer(language),
             other_titles: page.other_titles(),
             overview: page.text(&self.language),
             countries: page.countries(),
@@ -330,9 +345,21 @@ impl Provider for Tmdb {
     }
 
     async fn series(&self, id: u64) -> Result<Option<Series>, ProviderError> {
-        let page: Option<Page> = self.ask(&["tv", &id.to_string()], &[TITLES]).await?;
+        let additions = [(
+            "append_to_response",
+            "alternative_titles,translations,credits",
+        )];
+        let page: Option<Page> = self.ask(&["tv", &id.to_string()], &additions).await?;
         Ok(page.map(|page| Series {
             id: page.id,
+            rating: page.rating(),
+            actors: page.credits.actors(),
+            creators: names(page.created_by.iter()),
+            has_ended: matches!(page.status.as_deref(), Some("Ended" | "Canceled")),
+            next_aired: page
+                .next_episode_to_air
+                .as_ref()
+                .and_then(|episode| filled(episode.air_date.clone())),
             other_titles: page.other_titles(),
             overview: page.text(&self.language),
             countries: page.countries(),
@@ -435,9 +462,6 @@ fn is_picture(bytes: &[u8]) -> bool {
         || bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP")
 }
 
-/// Everything a page adds in the same request.
-const TITLES: (&str, &str) = ("append_to_response", "alternative_titles,translations");
-
 #[derive(Deserialize)]
 struct Found {
     results: Vec<Value>,
@@ -497,6 +521,15 @@ struct Page {
     backdrop_path: Option<String>,
     #[serde(default, deserialize_with = "or_nothing")]
     vote_count: u32,
+    vote_average: Option<f64>,
+    #[serde(default, deserialize_with = "or_nothing")]
+    credits: Credits,
+    #[serde(default, deserialize_with = "or_nothing")]
+    videos: Videos,
+    #[serde(default, deserialize_with = "list")]
+    created_by: Vec<Person>,
+    status: Option<String>,
+    next_episode_to_air: Option<NextEpisode>,
     #[serde(default, deserialize_with = "or_nothing")]
     alternative_titles: AlternativeTitles,
     #[serde(default, deserialize_with = "or_nothing")]
@@ -508,6 +541,93 @@ struct Page {
 #[derive(Deserialize)]
 struct LatestEpisode {
     runtime: Option<u64>,
+}
+
+#[derive(Deserialize)]
+struct NextEpisode {
+    air_date: Option<String>,
+}
+
+#[derive(Default, Deserialize)]
+struct Credits {
+    #[serde(default, deserialize_with = "list")]
+    cast: Vec<Person>,
+    #[serde(default, deserialize_with = "list")]
+    crew: Vec<Person>,
+}
+
+#[derive(Deserialize)]
+struct Person {
+    name: String,
+    /// Of an actor: 0 for the first.
+    order: Option<u32>,
+    /// Of anyone else.
+    job: Option<String>,
+}
+
+impl Credits {
+    fn directors(&self) -> Vec<String> {
+        let crew = self.crew.iter();
+        names(crew.filter(|person| person.job.as_deref() == Some("Director")))
+    }
+
+    fn actors(&self) -> Vec<String> {
+        let mut cast: Vec<&Person> = self.cast.iter().collect();
+        cast.sort_by_key(|person| person.order.unwrap_or(u32::MAX));
+        let mut names = names(cast.into_iter());
+        names.truncate(ACTORS);
+        names
+    }
+}
+
+/// Every name once.
+fn names<'a>(people: impl Iterator<Item = &'a Person>) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    for person in people {
+        if !person.name.trim().is_empty() && !names.contains(&person.name) {
+            names.push(person.name.clone());
+        }
+    }
+    names
+}
+
+#[derive(Default, Deserialize)]
+struct Videos {
+    #[serde(default, deserialize_with = "list")]
+    results: Vec<Video>,
+}
+
+#[derive(Deserialize)]
+struct Video {
+    key: String,
+    site: String,
+    #[serde(rename = "type")]
+    kind: String,
+    iso_639_1: Option<String>,
+    #[serde(default, deserialize_with = "or_nothing")]
+    official: bool,
+}
+
+impl Videos {
+    /// Rather one in `language`, then one in English, then an official one. The key becomes part of an address.
+    fn trailer(&self, language: &str) -> Option<String> {
+        let is_key = |key: &str| {
+            let is_sign = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_');
+            !key.is_empty() && key.bytes().all(is_sign)
+        };
+        let trailers = self.results.iter().filter(|video| {
+            video.site == "YouTube" && video.kind == "Trailer" && is_key(&video.key)
+        });
+        let best = trailers.min_by_key(|video| {
+            let spoken = video.iso_639_1.as_deref();
+            (
+                spoken != Some(language),
+                spoken != Some("en"),
+                !video.official,
+            )
+        });
+        best.map(|video| video.key.clone())
+    }
 }
 
 #[derive(Deserialize)]
@@ -619,6 +739,12 @@ impl Page {
             last_episode_time: None,
             seasons: None,
         }
+    }
+
+    /// TMDB gives 0 where nobody rated it.
+    fn rating(&self) -> Option<u8> {
+        let tenths = (self.vote_average? * 10.0).round();
+        (1.0..=100.0).contains(&tenths).then_some(tenths as u8)
     }
 
     fn countries(&self) -> Vec<String> {

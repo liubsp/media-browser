@@ -197,7 +197,11 @@ impl Provider for World {
                 countries: entry.c.clone(),
                 poster: None,
                 wide: None,
+                rating: None,
                 votes: entry.v,
+                directors: Vec::new(),
+                actors: Vec::new(),
+                trailer: None,
             }))
     }
 
@@ -222,7 +226,12 @@ impl Provider for World {
                 countries: entry.c.clone(),
                 poster: None,
                 wide: None,
+                rating: None,
                 votes: entry.v,
+                creators: Vec::new(),
+                actors: Vec::new(),
+                has_ended: false,
+                next_aired: None,
                 seasons: entry
                     .s
                     .iter()

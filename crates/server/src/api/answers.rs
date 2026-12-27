@@ -1,6 +1,6 @@
 //! Makes the API's types from what the library holds and what TMDB tells.
 
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use media_browser_api as api;
 use media_browser_names::Recognised;
@@ -8,10 +8,14 @@ use media_browser_names::Recognised;
 use super::Api;
 use crate::artwork::{Chosen, Key, Stored};
 use crate::library::{Folder, Hdr, Item, Series, Technical, Track};
+use crate::metadata::{DAY, day};
 use crate::stream::video_type;
 
 /// Films in 4K may be cut to a wider or a narrower picture than the screen's.
 const LEAST_4K: (u32, u32) = (3200, 1800);
+
+/// The ratings of fewer people say little.
+const LEAST_VOTES: u32 = 20;
 
 impl Api {
     pub fn tiles_of(&self, items: &[impl AsRef<Item>]) -> Vec<api::Tile> {
@@ -115,6 +119,13 @@ impl Api {
                     year: *year,
                     text: self.text(item),
                     genres: entry.map(|film| film.genres.clone()).unwrap_or_default(),
+                    rating: entry.and_then(|film| rating(film.rating, film.votes)),
+                    directors: entry.map(|film| film.directors.clone()).unwrap_or_default(),
+                    actors: entry.map(|film| film.actors.clone()).unwrap_or_default(),
+                    trailer: entry.and_then(|film| {
+                        let key = film.trailer.as_ref()?;
+                        Some(format!("https://www.youtube.com/watch?v={key}"))
+                    }),
                     art,
                 })
             }
@@ -168,6 +179,17 @@ impl Api {
             year: series.year,
             text: entry.and_then(|entry| entry.overview.clone()),
             genres: entry.map(|entry| entry.genres.clone()).unwrap_or_default(),
+            rating: entry.and_then(|entry| rating(entry.rating, entry.votes)),
+            creators: entry
+                .map(|entry| entry.creators.clone())
+                .unwrap_or_default(),
+            actors: entry.map(|entry| entry.actors.clone()).unwrap_or_default(),
+            next_aired: entry.and_then(|entry| {
+                let is_past =
+                    |date: &String| day(date).is_none_or(|day| day + DAY <= SystemTime::now());
+                entry.next_aired.clone().filter(|date| !is_past(date))
+            }),
+            has_ended: entry.is_some_and(|entry| entry.has_ended),
             badges: series_badges(series),
             art: art(self.metadata.art_of_series(series)),
             available: series.available,
@@ -335,6 +357,10 @@ fn track(track: &Track) -> api::Track {
         codec: track.codec.clone(),
         channels: track.channels,
     }
+}
+
+fn rating(rating: Option<u8>, votes: u32) -> Option<u8> {
+    rating.filter(|_| votes >= LEAST_VOTES)
 }
 
 fn original(title: &str, original: &str) -> Option<String> {

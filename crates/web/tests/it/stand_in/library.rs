@@ -43,6 +43,7 @@ const EPISODES: [&str; 8] = [
 ];
 pub const TEXT: &str = "A lighthouse keeper's log goes missing the night the ferry fails to arrive, and the only person who \
                         remembers what it said is nine years old. ";
+pub const TRAILER: &str = "https://www.youtube.com/watch?v=aB-9_x";
 /// The file that can't be read yet.
 pub const UNREAD: &str = "Paper.Moons.2024.2160p.WEB-DL.HDR.HEVC-EXAMPLEGROUP.mkv";
 /// The only root folder.
@@ -395,6 +396,12 @@ pub fn film(number: u32) -> Film {
         year: Some((1961 + (number * 17) % 65) as u16),
         text: Some(TEXT.repeat(if number == 9 { 30 } else { 5 })),
         genres: vec!["Drama".to_owned(), "Mystery".to_owned()],
+        rating: (number % 4 != 3).then_some((55 + number % 40) as u8),
+        directors: vec!["Mia Holm".to_owned()],
+        actors: ["Anna Sjöberg", "Li Wei", "Ivan Petrov", "Fatima El Amrani"]
+            .map(str::to_owned)
+            .into(),
+        trailer: (number % 4 == 2).then(|| TRAILER.to_owned()),
         art: match number % 9 {
             4 => Art::default(),
             // Only a frame of the film.
@@ -454,7 +461,7 @@ pub fn series(number: u32) -> Series {
                 },
                 title: (at != 6).then(|| title.to_owned()),
                 text: Some(TEXT.to_owned()),
-                aired: None,
+                aired: Some(format!("{}-03-{:02}", 2020 + season, 2 + at)),
                 art: Art {
                     poster: None,
                     wide: picture(false),
@@ -473,6 +480,11 @@ pub fn series(number: u32) -> Series {
         year: Some(2021),
         text: Some(TEXT.repeat(2)),
         genres: alike.genres,
+        rating: alike.rating,
+        creators: alike.directors,
+        actors: alike.actors,
+        next_aired: (number == 1).then(|| "2999-03-14".to_owned()),
+        has_ended: number != 1,
         badges: vec!["4K".to_owned()],
         art: alike.art,
         available: true,

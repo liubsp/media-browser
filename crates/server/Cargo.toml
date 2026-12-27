@@ -26,6 +26,7 @@ serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 toasty = { version = "0.12", default-features = false, features = ["sqlite"] }
 toasty-driver-sqlite = "0.12"
+time = { version = "0.3", features = ["parsing"] }
 tokio = { version = "1.55", features = ["io-util", "macros", "net", "process", "rt-multi-thread", "sync", "time"] }
 tracing = "0.1"
 unicode-normalization = "0.1"

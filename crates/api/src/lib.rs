@@ -3,8 +3,8 @@
 //! | Request | Answer |
 //! |---|---|
 //! | `GET /api/home` | [`Home`] |
-//! | `GET /api/films` | films and videos of unknown kind by title, `Vec<Tile>` |
-//! | `GET /api/series` | by name, `Vec<Tile>` |
+//! | `GET /api/films` | films and videos of unknown kind, the newest first, `Vec<Tile>` |
+//! | `GET /api/series` | the newest first, `Vec<Tile>` |
 //! | `GET /api/series/{id}` | [`Series`], or 404 |
 //! | `GET /api/items/{id}` | [`Item`], or 404 |
 //! | `GET /api/folders?path=` | [`Folder`], or 404; without a path the root folders |
@@ -28,7 +28,7 @@ pub const API_HEADER: &str = "x-media-browser-api";
 /// What that header says. The server and the web programs are updated one by one, and only those of the same version
 /// understand each other: raise it with every change to what stands in this file, be it an address, a status, a field or
 /// what one of them means. A field that is only added counts too, since an older server doesn't send it.
-pub const API_VERSION: &str = "3";
+pub const API_VERSION: &str = "4";
 
 /// More ids are left out of `/api/tiles`.
 pub const MOST_TILES: usize = 40;
@@ -147,6 +147,13 @@ pub struct Film {
     pub year: Option<u16>,
     pub text: Option<String>,
     pub genres: Vec<String>,
+    /// In tenths, up to 100. `None` too where only a few people rated it.
+    pub rating: Option<u8>,
+    pub directors: Vec<String>,
+    /// The main ones.
+    pub actors: Vec<String>,
+    /// Its address at YouTube.
+    pub trailer: Option<String>,
     pub art: Art,
 }
 
@@ -182,6 +189,15 @@ pub struct Series {
     pub year: Option<u16>,
     pub text: Option<String>,
     pub genres: Vec<String>,
+    /// In tenths, up to 100. `None` too where only a few people rated it.
+    pub rating: Option<u8>,
+    pub creators: Vec<String>,
+    /// The main ones.
+    pub actors: Vec<String>,
+    /// When the next episode comes, `YYYY-MM-DD`: today or later.
+    pub next_aired: Option<String>,
+    /// Whether no more episodes will come.
+    pub has_ended: bool,
     pub badges: Vec<String>,
     pub art: Art,
     pub available: bool,

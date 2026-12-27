@@ -98,10 +98,29 @@ async fn a_series_is_found_by_its_own_fields() {
 }
 
 #[tokio::test]
-async fn a_film_comes_with_all_its_titles_in_one_request() {
+async fn a_film_comes_with_all_that_is_told_of_it_in_one_request() {
     let stub = Stub::new(answer(json!({
         "id": 11, "imdb_id": "tt0099999", "title": "The Silent Harbour", "original_title": "Тихая гавань",
         "release_date": "1988-05-01", "runtime": 104, "overview": "", "vote_count": 321,
+        "vote_average": 7.849,
+        "credits": {
+            "cast": [
+                { "name": "Second", "order": 1 }, { "name": "First", "order": 0 }, { "name": "Third", "order": 2 },
+                { "name": "Fourth", "order": 3 }, { "name": "Fifth", "order": 4 },
+            ],
+            "crew": [
+                { "name": "Writer", "job": "Screenplay" }, { "name": "One", "job": "Director" },
+                { "name": "Other", "job": "Director" }, { "name": "Second", "job": "Second Unit Director" },
+            ],
+        },
+        "videos": { "results": [
+            { "site": "Vimeo", "type": "Trailer", "key": "1", "iso_639_1": "en", "official": true },
+            { "site": "YouTube", "type": "Teaser", "key": "teaser", "iso_639_1": "en", "official": true },
+            { "site": "YouTube", "type": "Trailer", "key": "a&b", "iso_639_1": "en", "official": true },
+            { "site": "YouTube", "type": "Trailer", "key": "ru", "iso_639_1": "ru", "official": true },
+            { "site": "YouTube", "type": "Trailer", "key": "fan", "iso_639_1": "en", "official": false },
+            { "site": "YouTube", "type": "Trailer", "key": "own-En_1", "iso_639_1": "en", "official": true },
+        ] },
         "genres": [{ "id": 18, "name": "Drama" }], "origin_country": ["RU"],
         "poster_path": "/poster.jpg", "backdrop_path": null,
         "alternative_titles": { "titles": [{ "iso_3166_1": "RU", "title": "Tikhaya gavan", "type": "romanization" }] },
@@ -128,6 +147,10 @@ async fn a_film_comes_with_all_its_titles_in_one_request() {
         Some("A harbour."),
         "a missing text is taken from the English one"
     );
+    assert_eq!((film.rating, film.votes), (Some(78), 321));
+    assert_eq!(film.directors, ["One", "Other"]);
+    assert_eq!(film.actors, ["First", "Second", "Third", "Fourth"]);
+    assert_eq!(film.trailer.as_deref(), Some("own-En_1"));
     assert_eq!(stub.take_asked().len(), 1);
 }
 
@@ -159,6 +182,8 @@ async fn a_series_comes_with_its_seasons_and_their_episodes() {
             json!({
                 "id": 7, "name": "Night Shift", "original_name": "Nachtdienst", "first_air_date": "2015-09-01",
                 "last_air_date": "2017-01-02", "episode_run_time": [], "last_episode_to_air": { "runtime": 45 },
+                "status": "Returning Series", "next_episode_to_air": { "air_date": "2017-01-09" },
+                "created_by": [{ "name": "Maker" }], "credits": { "cast": [{ "name": "Player", "order": 0 }], "crew": [] },
                 "alternative_titles": { "results": [{ "iso_3166_1": "FR", "title": "Garde de nuit", "type": "" }] },
                 "seasons": [
                     { "season_number": 0, "episode_count": 2, "name": "Specials" },
@@ -178,6 +203,12 @@ async fn a_series_comes_with_its_seasons_and_their_episodes() {
         (None, last)
     );
     assert_eq!(series.other_titles, ["Garde de nuit"]);
+    assert_eq!(series.next_aired.as_deref(), Some("2017-01-09"));
+    assert!(!series.has_ended);
+    assert_eq!(
+        (series.creators, series.actors),
+        (vec!["Maker".to_owned()], vec!["Player".to_owned()])
+    );
     let counts: Vec<_> = series
         .seasons
         .iter()
@@ -432,6 +463,9 @@ async fn what_an_answer_sets_to_null_is_missing() {
         "id": 11, "title": "The Silent Harbour", "original_title": null, "release_date": null, "runtime": null,
         "genres": [{ "id": 18, "name": null }, { "id": 35, "name": "Comedy" }], "origin_country": null,
         "production_countries": null, "vote_count": null, "episode_run_time": null, "seasons": null,
+        "vote_average": null, "created_by": null, "status": null, "next_episode_to_air": null,
+        "credits": { "cast": null, "crew": [{ "name": null, "job": "Director" }] },
+        "videos": { "results": [null, { "site": "YouTube", "type": "Trailer", "key": null }] },
         "alternative_titles": { "titles": [{ "title": null }, { "title": "Harbour" }] },
         "translations": { "translations": [{ "iso_639_1": "de", "data": null }, null] },
     });
@@ -446,11 +480,13 @@ async fn what_an_answer_sets_to_null_is_missing() {
         (film.other_titles, film.votes),
         (vec!["Harbour".to_owned()], 0)
     );
+    assert_eq!((film.rating, film.trailer), (None, None));
     let series = tmdb(&stub).series(11).await.unwrap().unwrap();
     assert!(series.seasons.is_empty());
+    assert_eq!((series.next_aired, series.has_ended), (None, false));
 
-    let nothing =
-        json!({ "id": 11, "alternative_titles": null, "translations": null, "genres": null });
+    let nothing = json!({ "id": 11, "alternative_titles": null, "translations": null, "genres": null,
+                "credits": null, "videos": null });
     let stub = Stub::new(answer(nothing)).await;
     assert!(tmdb(&stub).film(11).await.unwrap().is_some());
 }

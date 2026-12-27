@@ -9,7 +9,7 @@ use topcoat::router::error::redirect;
 use topcoat::router::{page as route_page, path_param};
 use topcoat::view::{View, view};
 
-use super::parts::{Card, Heading, Shape, address, page, page_heading, row, up};
+use super::parts::{Card, Heading, Shape, about, address, page, page_heading, row, up};
 use super::{Web, words};
 use crate::played::played;
 
@@ -42,6 +42,7 @@ pub async fn series_page(cx: &Cx) -> Result<impl View> {
         .deletable
         .then(|| format!("/series/{}/delete", series.id));
     let title = series.title.clone();
+    let more = more(&series);
     let rows = series.seasons.into_iter().map(|season| {
         let id = format!("season-{}", season.number);
         (id, season_title(&season), cards(season, start.as_ref()))
@@ -53,9 +54,7 @@ pub async fn series_page(cx: &Cx) -> Result<impl View> {
             up(address: "/series", name: "Series", delete: delete)
             page_heading(own: heading, over: title)
             <main>
-                if let Some(text) = series.text {
-                    <p class="about" id="about" tabindex="0">(text)</p>
-                }
+                about(text: series.text, more: more)
                 for (id, title, cards) in rows {
                     row(id: id, title: title, shape: Shape::Wide, cards: cards)
                 }
@@ -96,9 +95,22 @@ fn meta(series: &Series, episodes: usize) -> String {
         Some(words::count(series.seasons.len(), "season", "seasons")),
         Some(words::count(episodes, "episode", "episodes")),
         (!series.badges.is_empty()).then(|| series.badges.join(" ")),
+        series.rating.map(words::rating),
         (!series.genres.is_empty()).then(|| series.genres.join(", ")),
     ];
     parts.into_iter().flatten().collect::<Vec<_>>().join(" · ")
+}
+
+/// How it goes on, and who made it.
+fn more(series: &Series) -> Option<String> {
+    let next = series.next_aired.as_deref().and_then(words::date_to_come);
+    let next = next.map(|date| format!("Next episode on {date}"));
+    let parts = [
+        next.or_else(|| series.has_ended.then(|| "Ended".to_owned())),
+        words::people("Created by", &series.creators, &series.actors),
+    ];
+    let parts: Vec<String> = parts.into_iter().flatten().collect();
+    (!parts.is_empty()).then(|| parts.join(" · "))
 }
 
 /// With the name a season has of its own, which often is just "Season 2" in some language.

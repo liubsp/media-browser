@@ -22,6 +22,8 @@ pub struct KnownFilm {
     pub year: Option<u16>,
     /// All names it is found by.
     pub names: Vec<String>,
+    /// Those who made it or play in it. It is found by them as well.
+    pub people: Vec<String>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -32,6 +34,8 @@ pub struct KnownSeries {
     pub year: Option<u16>,
     /// All names it is found by.
     pub names: Vec<String>,
+    /// Those who made it or play in it. It is found by them as well.
+    pub people: Vec<String>,
     /// Whether the second way to read the names of its files led to it.
     pub is_other_reading: bool,
     /// By season and number.
@@ -54,6 +58,7 @@ impl Known {
             };
             placed.series = None;
             placed.search = format!("{} {}", item.search, fold(&film.names.join(" ")));
+            placed.people = fold(&film.people.join(" ")).into();
             return Arc::new(placed);
         }
         match item.series.and_then(|series| self.series.get(&series)) {
@@ -104,6 +109,7 @@ impl KnownSeries {
         placed.series = Some(self.id);
         placed.series_search =
             format!("{} {}", item.series_search, fold(&self.names.join(" "))).into();
+        placed.people = fold(&self.people.join(" ")).into();
         placed.search = format!("{} {}", item.search, fold(&titles.join(" ")));
         placed
     }

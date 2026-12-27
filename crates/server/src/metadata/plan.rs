@@ -19,7 +19,10 @@ use crate::library::{Known, KnownFilm, KnownSeries, SeriesId, bare};
 use crate::link::MediaId;
 
 /// An episode missing from an entry that was fetched just now isn't there a moment later either.
-const DAY: Duration = Duration::from_secs(24 * 60 * 60);
+pub const DAY: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// How long what is known of a series that goes on may be old.
+const WEEK: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 
 /// What a job is for. There is never more than one for the same.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -326,6 +329,16 @@ impl Plan {
                         added.push((purpose.clone(), work, due));
                     }
                     purposes.push(purpose);
+                } else if !series.has_ended {
+                    let purpose = Purpose::Refresh(series.id);
+                    if !self.jobs.contains_key(&purpose) {
+                        let work = Work::Refresh {
+                            series: series.id,
+                            episodes: Vec::new(),
+                        };
+                        added.push((purpose.clone(), work, renewal(series, now)));
+                    }
+                    purposes.push(purpose);
                 }
             }
             if used.is_awake {
@@ -373,6 +386,7 @@ impl Plan {
                         title: film.title.clone(),
                         year: film.year,
                         names: names(&film.title, &film.original_title, &film.other_titles),
+                        people: [&film.directors[..], &film.actors].concat(),
                     };
                     known.films.insert(*id, film);
                 }
@@ -401,12 +415,14 @@ impl Plan {
                 })
                 .filter_map(|(season, e)| Some(((season, e.number), e.title.clone()?)))
                 .collect();
+            let people = [&series.creators[..], &series.actors].concat();
             for (member, is_other_reading) in members {
                 let series = KnownSeries {
                     id,
                     title: series.title.clone(),
                     year: series.year,
                     names: names(&series.title, &series.original_title, &series.other_titles),
+                    people: people.clone(),
                     is_other_reading,
                     titles: titles.clone(),
                 };
@@ -529,6 +545,19 @@ fn insert<K: std::hash::Hash + Eq, V>(all: &mut HashMap<K, V>, key: K, value: Op
     let is_read = value.is_some();
     all.extend(value.map(|value| (key, value)));
     is_read
+}
+
+/// When to ask for a series again that goes on: the day after its next episode, when the one after that may be known.
+fn renewal(series: &Series, now: SystemTime) -> SystemTime {
+    let next = series.next_aired.as_deref().and_then(day);
+    let after = next.map_or(now + WEEK, |next| next + 2 * DAY);
+    after.clamp(now + DAY, now + WEEK)
+}
+
+/// The beginning of a `YYYY-MM-DD` in Greenwich.
+pub fn day(date: &str) -> Option<SystemTime> {
+    let date = time::Date::parse(date, &time::format_description::well_known::Iso8601::DATE);
+    Some(date.ok()?.midnight().assume_utc().into())
 }
 
 fn is_untried(job: &Job) -> bool {

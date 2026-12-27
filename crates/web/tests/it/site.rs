@@ -20,7 +20,7 @@ use crate::stand_in::StandIn;
 use crate::stand_in::library::Library;
 
 pub const TV: &str =
-    "Mozilla/5.0 (Linux; Android 14; Google TV Streamer) Mobile Chrome/140.0 MediaBrowserApp/0.1.0";
+    "Mozilla/5.0 (Linux; Android 14; Google TV Streamer) Mobile Chrome/140.0 MediaBrowserApp/0.1.6";
 pub const PHONE: &str =
     "Mozilla/5.0 (Linux; Android 16; K) AppleWebKit/537.36 Chrome/140.0 Mobile Safari/537.36";
 pub const IPHONE: &str =

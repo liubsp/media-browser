@@ -99,6 +99,8 @@ pub struct Item {
     pub(super) search: String,
     /// The words an episode's series is found by.
     pub(super) series_search: Arc<str>,
+    /// Those who made the film or the series, or play in it.
+    pub(super) people: Arc<str>,
 }
 
 impl Item {
@@ -158,6 +160,7 @@ impl Item {
             root_index,
             search: String::new(),
             series_search: "".into(),
+            people: "".into(),
         };
         if let Recognised::Episode { series, year, .. } = &item.recognised {
             let year = year.map(|year| year.to_string()).unwrap_or_default();
@@ -576,7 +579,7 @@ fn one_series(id: SeriesId, mut episodes: Vec<Arc<Item>>) -> Option<Series> {
     })
 }
 
-/// Finds what holds every word of `text`, ignoring case and accents.
+/// Finds what holds every word of `text`, ignoring case and accents. What only its people led to comes last.
 pub(super) fn search(items: &[Arc<Item>], text: &str) -> Found {
     let text = fold(text);
     let words: Vec<&str> = text.split_whitespace().collect();
@@ -584,25 +587,33 @@ pub(super) fn search(items: &[Arc<Item>], text: &str) -> Found {
         return Found::default();
     }
     let holds = |text: &str| words.iter().all(|word| text.contains(word));
+    let has = |text: &str, people: &str| {
+        let is_in = |word: &&str| text.contains(word) || people.contains(word);
+        words.iter().all(is_in)
+    };
 
-    let mut films = films(items);
-    films.retain(|film| holds(&film.search));
+    let films = films(items);
+    let films = films.into_iter().filter(|f| has(&f.search, &f.people));
+    let (mut films, by_people): (Vec<_>, Vec<_>) = films.partition(|film| holds(&film.search));
+    films.extend(by_people);
     let mut found = Found {
         films,
         ..Found::default()
     };
+    let mut by_people = Vec::new();
     for series in series(items, None) {
-        let episodes = series.seasons.iter().flat_map(|season| &season.episodes);
-        if episodes
-            .clone()
-            .any(|episode| holds(&episode.series_search))
-        {
+        let mut episodes = series.seasons.iter().flat_map(|season| &season.episodes);
+        if episodes.clone().any(|e| holds(&e.series_search)) {
             found.series.push(series);
+        } else if episodes.any(|e| has(&e.series_search, &e.people)) {
+            by_people.push(series);
         } else {
+            let episodes = series.seasons.iter().flat_map(|season| &season.episodes);
             let found = &mut found.episodes;
             found.extend(episodes.filter(|e| holds(&e.search)).cloned());
         }
     }
+    found.series.extend(by_people);
     found
 }
 

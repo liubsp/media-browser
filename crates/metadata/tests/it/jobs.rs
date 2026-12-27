@@ -438,7 +438,7 @@ fn harbour(id: u64) -> Film {
     let page = json!({
         "id": id, "imdb_id": null, "title": format!("Harbour {id}"), "original_title": format!("Harbour {id}"),
         "other_titles": [], "year": null, "running_time": null, "overview": null, "genres": [], "countries": [],
-        "poster": null, "wide": null, "votes": 0,
+        "poster": null, "wide": null, "rating": null, "votes": 0, "directors": [], "actors": [], "trailer": null,
     });
     serde_json::from_value(page).unwrap()
 }

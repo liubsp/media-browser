@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 
 use crate::site::{Browser, IPHONE, MAC, PHONE, Page, Site, TV};
 use crate::stand_in::StandIn;
-use crate::stand_in::library::{Library, UNREAD, series};
+use crate::stand_in::library::{Library, TRAILER, UNREAD, series};
 
 #[tokio::test]
 async fn every_page_opens_and_leads_nowhere_else() {
@@ -58,7 +58,8 @@ async fn every_page_opens_and_leads_nowhere_else() {
         let links = ["href", "src", "action", "srcset"]
             .iter()
             .flat_map(|name| page.all(name));
-        for link in links.filter(|link| *link != "mediabrowser:change-address") {
+        let outside = ["mediabrowser:change-address", TRAILER];
+        for link in links.filter(|link| !outside.contains(&link.as_str())) {
             assert!(
                 link.starts_with('/') && !link.starts_with("//") || link.starts_with('#'),
                 "{link} on {path}"
@@ -361,6 +362,56 @@ async fn a_player_can_be_chosen_only_on_android() {
             .contains("href=\"mediabrowser:change-address\"")
     );
     assert!(!more.body.contains("mediabrowser:"));
+}
+
+#[tokio::test]
+async fn a_page_tells_how_good_it_is_who_made_it_and_when_it_was_shown() {
+    let site = Site::new().await;
+    let browser = site.browser(TV);
+    let film = browser.open("/film/2").await;
+    for words in [
+        "★ 5.7",
+        "Directed by Mia Holm · With Anna Sjöberg, Li Wei, Ivan Petrov, Fatima El Amrani",
+    ] {
+        assert!(film.main().contains(words), "{words}");
+    }
+    // Without a rating nothing is said.
+    let film = browser.open("/film/3").await;
+    assert!(!film.main().contains('★'));
+
+    let series = browser.open("/series/s1").await;
+    let words = "Next episode on 14 March 2999 · Created by Mia Holm · With Anna Sjöberg, ";
+    assert!(series.main().contains(words));
+    assert!(series.body.contains("★ 5.5"));
+    let series = browser.open("/series/s300").await;
+    assert!(series.main().contains("Ended · Created by Mia Holm"));
+    let episode = browser.open("/episode/e25").await;
+    assert!(episode.main().contains("7 March 2022"));
+}
+
+#[tokio::test]
+async fn a_trailer_is_offered_where_it_opens() {
+    let site = Site::new().await;
+    for (agent, is_offered) in [
+        (MAC, true),
+        (PHONE, true),
+        (TV, true),
+        (
+            "Mozilla/5.0 (Linux; Android 14) MediaBrowserApp/0.1.10",
+            true,
+        ),
+        (
+            "Mozilla/5.0 (Linux; Android 14) MediaBrowserApp/0.1.5",
+            false,
+        ),
+    ] {
+        let browser = site.browser(agent);
+        let film = browser.open("/film/2").await;
+        let has_trailer = film.all("href").iter().any(|link| link == TRAILER);
+        assert_eq!(has_trailer, is_offered, "{agent}");
+        let film = browser.open("/film/3").await;
+        assert!(!film.main().contains("Trailer"), "{agent}");
+    }
 }
 
 #[tokio::test]

@@ -45,18 +45,20 @@
  * Video   The page of a film or an episode.
  *         <main class="video"><div class="video-art video-art--wide"> .tile-name and img as in a tile </div>
  *           <div class="video-words"><h1 class="video-title [video-title--long]">…</h1> [<p class="video-original">]
- *             <p class="video-meta">2024 <span>2 h 46 min</span> <span class="badge">4K</span></p>
+ *             <p class="video-meta">2024 <span>2 h 46 min</span> <span class="badge">4K</span> <span>★ 7.8</span></p>
  *             <div class="actions" data-row id="actions">
  *               <a class="button button--main" data-start data-play data-icon="play" href="…">Play</a>
  *               [<a class="button" data-next href="…">Next episode</a>] on the page of an episode that has one
+ *               [<a class="button" href="https://www.youtube.com/…" target="_blank">Trailer</a>], but not in an app too old for it
  *               [<a class="button button--quiet" data-icon="delete" href="…">Delete</a>]</div>
  *             [<p class="video-player">how a computer plays it</p>]
  *             <p class="notice" role="status" [data-no-player="…"] data-no-answer="…" hidden></p>, see open.js
- *             [<p class="about" id="about" tabindex="0">the whole description</p>]</div>
+ *             [<div class="about" id="about" tabindex="0">[<p class="about-text">the whole description</p>]
+ *               [<p class="about-more">Directed by … · With …</p>]</div>]</div>
  *           <section class="facts" id="facts" tabindex="0"><h2>…</h2><dl><dt>Audio</dt><dd>…</dd> … </dl></section></main>
  *         video-art--wide: a still or backdrop. video-art--poster: a poster, or no picture at all.
  *         video-title--long: over 44 characters, those of Chinese, Japanese and Korean counted twice.
- *         An episode has "Season 2" in place of the year, and leads up to its series. Texts say film or episode, never the
+ *         An episode has "Season 2" in place of the year and the day it was first shown, and leads up to its series. Texts say film or episode, never the
  *         one for the other, and video for what can be either.
  *         A video that can't be played has <p class="notice" data-icon="offline">why</p> in place of .actions.
  *         One that can't be read yet is only in its folder. Its page has the file's name as title, a .notice with
@@ -480,6 +482,8 @@ html:not([data-input]) :focus-visible:not(.tile) { box-shadow: 0 0 0 0.2rem var(
 .video-player { max-width: 40rem; margin-top: 0.75rem; color: var(--word-dim); font-size: 0.85rem; }
 .video-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.9rem; margin-top: 0.7rem; color: var(--word-dim); }
 .about { max-width: 41.5rem; margin: 0.75rem -0.75rem 0; padding: 0.5rem 0.75rem; border-radius: 0.5rem; }
+.about-text + .about-more { margin-top: 0.6rem; }
+.about-more { color: var(--word-dim); }
 main > .about { margin: 0 calc(var(--edge) - 0.75rem) 0.75rem; }
 .video .actions { margin-top: 1.25rem; }
 .notice {

@@ -1,6 +1,8 @@
 //! Numbers and names as a page says them.
 
 use media_browser_api::{File, Item, Place, Track};
+use time::format_description::well_known::Iso8601;
+use time::{Date, OffsetDateTime};
 
 /// `2 h 46 min`.
 pub fn duration(seconds: u64) -> String {
@@ -10,6 +12,35 @@ pub fn duration(seconds: u64) -> String {
         (hours, 0) => format!("{hours} h"),
         (hours, minutes) => format!("{hours} h {minutes} min"),
     }
+}
+
+/// `14 March 2027` for `2027-03-14`.
+pub fn date(date: &str) -> Option<String> {
+    let date = Date::parse(date, &Iso8601::DATE).ok()?;
+    Some(format!("{} {} {}", date.day(), date.month(), date.year()))
+}
+
+/// The same without this year.
+pub fn date_to_come(date: &str) -> Option<String> {
+    let whole = self::date(date)?;
+    let this_year = format!(" {}", OffsetDateTime::now_utc().year());
+    let without = whole.strip_suffix(&this_year).map(str::to_owned);
+    Some(without.unwrap_or(whole))
+}
+
+/// `★ 7.8` for 78 tenths.
+pub fn rating(tenths: u8) -> String {
+    format!("★ {}.{}", tenths / 10, tenths % 10)
+}
+
+/// `Directed by Mia Holm · With Li Wei, Ivan Petrov`. `made` is what the first of them did.
+pub fn people(made: &str, makers: &[String], actors: &[String]) -> Option<String> {
+    let line = |what: &str, names: &[String]| {
+        (!names.is_empty()).then(|| format!("{what} {}", names.join(", ")))
+    };
+    let lines = [line(made, makers), line("With", actors)];
+    let lines: Vec<String> = lines.into_iter().flatten().collect();
+    (!lines.is_empty()).then(|| lines.join(" · "))
 }
 
 /// `61.4 GiB`.

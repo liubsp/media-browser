@@ -84,6 +84,136 @@ async fn a_film_gets_its_titles_and_text_and_is_found_by_each_name() {
     );
 }
 
+/// So many days from today, as TMDB writes it.
+fn in_days(days: i64) -> String {
+    let day = time::OffsetDateTime::now_utc().date() + time::Duration::days(days);
+    format!(
+        "{}-{:02}-{:02}",
+        day.year(),
+        u8::from(day.month()),
+        day.day()
+    )
+}
+
+#[tokio::test]
+async fn a_film_tells_its_rating_its_people_and_its_trailer_and_is_found_by_them() {
+    let mut shelf = Shelf::new(&["Media"]);
+    shelf.video(HARBOUR, 104);
+    shelf.video("Media/Annas.Reise.1999.mkv", 90);
+    shelf.video("Media/Night Shift/Night Shift S01E01.mkv", 45);
+    let tmdb = Tmdb::new().await;
+    let cast = json!([{ "name": "Anna Sjöberg", "order": 0 }, { "name": "Li Wei", "order": 1 }]);
+    let more = json!({
+        "vote_average": 7.849, "vote_count": 321,
+        "credits": { "cast": cast, "crew": [{ "name": "Ivan Petrov", "job": "Director" }] },
+        "videos": { "results": [{ "site": "YouTube", "type": "Trailer", "key": "aB-9_x" }] },
+    });
+    tmdb.film(11, "Tikhaya Gavan", 1988, 104, more);
+    // One vote says nothing.
+    let more = json!({ "vote_average": 10.0, "vote_count": 1 });
+    tmdb.film(12, "Annas Reise", 1999, 90, more);
+    let more = json!({
+        "created_by": [{ "name": "Mia Holm" }],
+        "credits": { "cast": [{ "name": "Anna Sjöberg", "order": 0 }] },
+    });
+    tmdb.series(7, "Night Shift", 2015, 45, &[1], more);
+    let site = Site::with_tmdb(&mut shelf, &tmdb).await;
+    let are_known = |tiles: &Vec<Tile>| tiles.iter().all(|tile| tile.text.is_some());
+    site.until("/api/films", |films: &Vec<Tile>| {
+        films.len() == 2 && are_known(films)
+    })
+    .await;
+    site.until("/api/series", |series: &Vec<Tile>| {
+        series.len() == 1 && are_known(series)
+    })
+    .await;
+
+    let Item::Film(film) = site.item(HARBOUR).await else {
+        panic!("it is no film");
+    };
+    assert_eq!(film.rating, Some(78));
+    assert_eq!(film.directors, ["Ivan Petrov"]);
+    assert_eq!(film.actors, ["Anna Sjöberg", "Li Wei"]);
+    assert_eq!(
+        film.trailer.as_deref(),
+        Some("https://www.youtube.com/watch?v=aB-9_x")
+    );
+    let Item::Film(film) = site.item("Media/Annas.Reise.1999.mkv").await else {
+        panic!("it is no film");
+    };
+    assert_eq!((film.rating, film.trailer), (None, None));
+
+    for (words, films, series) in [
+        ("petrov", &["Tikhaya Gavan"][..], &[][..]),
+        ("sjoberg+anna", &["Tikhaya Gavan"], &["Night Shift"]),
+        // What has it in its title comes first.
+        ("anna", &["Annas Reise", "Tikhaya Gavan"], &["Night Shift"]),
+        ("gavan+wei", &["Tikhaya Gavan"], &[]),
+        ("holm", &[], &["Night Shift"]),
+        ("holm+petrov", &[], &[]),
+    ] {
+        let found: Found = site.json(&format!("/api/search?q={words}")).await;
+        assert_eq!(titles(&found.films), films, "{words}");
+        assert_eq!(titles(&found.series), series, "{words}");
+        assert!(found.episodes.is_empty(), "{words}");
+    }
+}
+
+#[tokio::test]
+async fn a_series_tells_when_it_goes_on_and_is_asked_for_again_until_it_ends() {
+    const FIRST: &str = "Media/Night Shift/Night Shift S01E01.mkv";
+    let mut shelf = Shelf::new(&["Media"]);
+    shelf.video(FIRST, 45);
+    let tmdb = Tmdb::new().await;
+    let goes_on = |days: i64| {
+        let next = json!({ "air_date": in_days(days) });
+        json!({ "status": "Returning Series", "next_episode_to_air": next })
+    };
+    let told = |more| tmdb.series(7, "Night Shift", 2015, 45, &[1], more);
+    // Makes what is planned for later due, as if the time had passed.
+    let let_time_pass = |shelf: &Shelf| {
+        let done = std::process::Command::new("sqlite3")
+            .arg(shelf.path("data/metadata.sqlite"))
+            .arg("UPDATE kept SET content = json_set(content, '$.due.secs_since_epoch', 0) WHERE key LIKE '%Refresh%'; SELECT changes();")
+            .output()
+            .unwrap();
+        String::from_utf8(done.stdout).unwrap().trim().to_owned()
+    };
+
+    told(goes_on(3));
+    let site = Site::with_tmdb(&mut shelf, &tmdb).await;
+    let tiles = site.tiles_until("/api/series", |tiles: &Vec<Tile>| {
+        tiles.iter().any(|tile| tile.text.is_some())
+    });
+    let address = format!("/api/series/{}", tiles.await[0].id);
+    let series: Series = site.json(&address).await;
+    assert_eq!(
+        (series.next_aired, series.has_ended),
+        (Some(in_days(3)), false)
+    );
+    a_while().await;
+    site.close().await;
+
+    // A day that is over tells of nothing to come.
+    assert_eq!(let_time_pass(&shelf), "1");
+    told(goes_on(-1));
+    let site = Site::with_tmdb(&mut shelf, &tmdb).await;
+    let is_over = |series: &Series| series.next_aired.is_none();
+    let series = site.until(&address, is_over).await;
+    assert!(!series.has_ended);
+    a_while().await;
+    site.close().await;
+
+    assert_eq!(let_time_pass(&shelf), "1");
+    told(json!({ "status": "Ended", "next_episode_to_air": null }));
+    let site = Site::with_tmdb(&mut shelf, &tmdb).await;
+    site.until(&address, |series: &Series| series.has_ended)
+        .await;
+    a_while().await;
+    site.close().await;
+    assert_eq!(let_time_pass(&shelf), "0");
+}
+
 /// European discs and television show 25 pictures a second of films that have 24, so these end sooner.
 #[tokio::test]
 async fn a_film_that_runs_faster_is_known_by_its_length_all_the_same() {

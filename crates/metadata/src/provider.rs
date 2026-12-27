@@ -130,8 +130,15 @@ pub struct Film {
     pub countries: Vec<String>,
     pub poster: Option<PictureId>,
     pub wide: Option<PictureId>,
+    /// In tenths, up to 100.
+    pub rating: Option<u8>,
     /// How many people rated it.
     pub votes: u32,
+    pub directors: Vec<String>,
+    /// The main ones, the first first.
+    pub actors: Vec<String>,
+    /// YouTube's name for it.
+    pub trailer: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -151,8 +158,17 @@ pub struct Series {
     pub countries: Vec<String>,
     pub poster: Option<PictureId>,
     pub wide: Option<PictureId>,
+    /// In tenths, up to 100.
+    pub rating: Option<u8>,
     /// How many people rated it.
     pub votes: u32,
+    pub creators: Vec<String>,
+    /// The main ones, the first first.
+    pub actors: Vec<String>,
+    /// Whether no more episodes will come.
+    pub has_ended: bool,
+    /// When the next episode comes, or came if this is old: `YYYY-MM-DD`.
+    pub next_aired: Option<String>,
     pub seasons: Vec<Season>,
 }
 

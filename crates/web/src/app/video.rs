@@ -8,7 +8,7 @@ use topcoat::router::{page as route_page, path_param};
 use topcoat::view::{View, class, component, view};
 
 use super::folders;
-use super::parts::{address, badges, page, picture_address, up};
+use super::parts::{about, address, badges, page, picture_address, up};
 use super::series::after;
 use super::{Web, words};
 use crate::client::Problem;
@@ -80,8 +80,13 @@ struct Told {
     original_title: Option<String>,
     /// The year of a film or the season of an episode.
     when: Option<String>,
+    /// The day an episode was first shown.
+    aired: Option<String>,
+    rating: Option<u8>,
     genres: Vec<String>,
     text: Option<String>,
+    people: Option<String>,
+    trailer: Option<String>,
     art: Art,
     file: File,
     /// One level up, and its name.
@@ -97,6 +102,10 @@ impl Told {
                 title: film.title,
                 original_title: film.original_title,
                 when: film.year.map(|year| year.to_string()),
+                aired: None,
+                rating: film.rating,
+                people: words::people("Directed by", &film.directors, &film.actors),
+                trailer: film.trailer,
                 genres: film.genres,
                 text: film.text,
                 art: film.art,
@@ -108,6 +117,10 @@ impl Told {
                 title: words::titled(&episode.place, episode.title.as_deref()),
                 original_title: None,
                 when: Some(words::season(episode.place.season)),
+                aired: episode.aired.as_deref().and_then(words::date),
+                rating: None,
+                people: None,
+                trailer: None,
                 genres: Vec::new(),
                 text: episode.text,
                 art: episode.art,
@@ -122,6 +135,10 @@ impl Told {
                 title: video.title,
                 original_title: None,
                 when: None,
+                aired: None,
+                rating: None,
+                people: None,
+                trailer: None,
                 genres: Vec::new(),
                 text: None,
                 art: video.art,
@@ -155,7 +172,8 @@ async fn video(
         None
     };
     let delete = file.deletable.then(|| format!("/delete?item={}", file.id));
-    let has_actions = can_play || next.is_some() || delete.is_some();
+    let trailer = told.trailer.filter(|_| Visitor::of(cx).opens_trailers);
+    let has_actions = can_play || next.is_some() || trailer.is_some() || delete.is_some();
     let delete_class = if can_play {
         "button button--quiet"
     } else {
@@ -200,6 +218,14 @@ async fn video(
                             }
                             " "
                             badges(names: file.badges)
+                            if let Some(rating) = told.rating {
+                                " "
+                                <span>(words::rating(rating))</span>
+                            }
+                            if let Some(aired) = told.aired {
+                                " "
+                                <span>(aired)</span>
+                            }
                             if let Some(genres) = genres {
                                 " "
                                 <span>(genres)</span>
@@ -217,6 +243,9 @@ async fn video(
                             if let Some(next) = next {
                                 <a class="button" data-next="" href=(next)>"Next episode"</a>
                             }
+                            if let Some(trailer) = trailer {
+                                <a class="button" href=(trailer) target="_blank" rel="noreferrer">"Trailer"</a>
+                            }
                             if let Some(delete) = delete {
                                 <a class=(delete_class) data-icon="delete" href=(delete)>"Delete"</a>
                             }
@@ -225,9 +254,7 @@ async fn video(
                     if can_play {
                         about_player()
                     }
-                    if let Some(text) = told.text {
-                        <p class="about" id="about" tabindex="0">(text)</p>
-                    }
+                    about(text: told.text, more: told.people)
                 </div>
                 if !facts.is_empty() {
                     <section class="facts" id="facts" tabindex="0">

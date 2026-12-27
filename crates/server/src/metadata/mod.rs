@@ -21,7 +21,7 @@ use tokio::sync::Notify;
 use tokio::task::{JoinSet, spawn_blocking};
 use tokio::time::{sleep, timeout};
 
-pub use self::plan::Shown;
+pub use self::plan::{DAY, Shown, day};
 use self::plan::{Plan, Purpose, picture_key};
 use self::seen::{Seen, Subject};
 use crate::artwork::{self, Artwork, Chosen, KeepError, Key};

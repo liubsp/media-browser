@@ -22,12 +22,19 @@ pub enum Device {
 const TOUCH_COOKIE: &str = "touch";
 pub const PLAYER_COOKIE: &str = "player";
 
+/// The app names itself with it, before its version.
+const APP: &str = "MediaBrowserApp/";
+/// The first version of the app that opens trailers.
+const OPENS_TRAILERS: [u32; 3] = [0, 1, 6];
+
 /// Whoever looks at a page.
 #[derive(Clone, Copy, Debug)]
 pub struct Visitor {
     pub device: Device,
     /// The Android app, on whatever it runs.
     pub is_app: bool,
+    /// Whether the address of a trailer opens there. In the app of an earlier version nothing comes of it.
+    pub opens_trailers: bool,
     /// Taken for a TV; `open.js` corrects that where the screen is touched with a finger.
     pub is_tv: bool,
     pub player: Player,
@@ -41,7 +48,8 @@ impl Visitor {
             .unwrap_or_default();
         let cookies = cookies(cx);
         let device = Device::of(agent, cookies.get(TOUCH_COOKIE).is_some());
-        let is_app = agent.contains("MediaBrowserApp/");
+        let app = agent.split_once(APP).map(|(_, version)| numbers(version));
+        let is_app = app.is_some();
         let chosen = cookies
             .get(PLAYER_COOKIE)
             .and_then(|player| Player::from_key(player.value()));
@@ -52,6 +60,7 @@ impl Visitor {
         Self {
             device,
             is_app,
+            opens_trailers: app.is_none_or(|version| version[..] >= OPENS_TRAILERS[..]),
             is_tv: is_app
                 || ["TV", "BRAVIA", "Chromecast"]
                     .iter()
@@ -59,6 +68,13 @@ impl Visitor {
             player,
         }
     }
+}
+
+/// Those of a version such as `0.1.6`.
+fn numbers(version: &str) -> Vec<u32> {
+    let end = version.find(|c: char| !c.is_ascii_digit() && c != '.');
+    let version = &version[..end.unwrap_or(version.len())];
+    version.split('.').map_while(|n| n.parse().ok()).collect()
 }
 
 impl Device {

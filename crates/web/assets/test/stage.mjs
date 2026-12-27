@@ -7,7 +7,7 @@ import { serve } from "./pages.mjs";
 const ANDROID = "Mozilla/5.0 (Linux; Android 16; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36";
 const MAC = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15";
 
-export const TV = { width: 960, height: 540, scale: 2, agent: `${ANDROID} MediaBrowserApp/0.1.0` }; // what a TV with 1080 lines gives a WebView
+export const TV = { width: 960, height: 540, scale: 2, agent: `${ANDROID} MediaBrowserApp/0.1.6` }; // what a TV with 1080 lines gives a WebView
 export const PHONE = { width: 390, height: 844, scale: 2, touch: true, agent: ANDROID };
 export const SMALL_PHONE = { width: 360, height: 640, touch: true, agent: ANDROID };
 export const PHONE_ON_ITS_SIDE = { width: 844, height: 390, touch: true, agent: ANDROID };
