@@ -115,22 +115,21 @@ async fn the_newest_come_first() {
     let shelf = Shelf::new(&["Media"]);
     let day = Duration::from_secs(24 * 60 * 60);
     let add = |path: &str, days: u32| {
-        let path = format!("Media/{path}");
-        shelf.video(&path, 50);
-        shelf.set_modified(&path, SystemTime::now() - days * day);
+        shelf.video(path, 50);
+        shelf.set_modified(path, SystemTime::now() - days * day);
     };
-    add("Brazil (1985).mkv", 9);
-    add("Contact (1997).mkv", 5);
-    add("Dark/Dark S01E01.mkv", 5);
+    add("Media/Brazil (1985).mkv", 9);
+    add("Media/Contact (1997).mkv", 5);
+    add("Media/Dark/Dark S01E01.mkv", 5);
     // A series is as new as its newest episode.
-    add("Severance/Severance S01E01.mkv", 9);
-    add("Severance/Severance S01E02.mkv", 3);
-    // A file shows only once it stayed the same for a while, which is after the first look.
-    let settling = || Options {
+    add("Media/Severance/Severance S01E01.mkv", 9);
+    add("Media/Severance/Severance S01E02.mkv", 3);
+    // Here a file shows only once it stayed the same for a while, which is after the first look.
+    let settling = Options {
         settle: Duration::from_millis(300),
         ..shelf.lengths()
     };
-    let site = Site::open(&shelf, settling(), no_pictures()).await;
+    let site = Site::open(&shelf, settling, no_pictures()).await;
     let shows = async |site: &Site, films: &[&str]| {
         let is_so = |home: &Home| {
             titles(&home.films) == films && titles(&home.series) == ["Severance", "Dark"]
@@ -141,16 +140,23 @@ async fn the_newest_come_first() {
         assert_eq!(titles(&series), ["Severance", "Dark"]);
     };
     shows(&site, &["Contact", "Brazil"]).await;
+    site.close().await;
 
     // From now on it counts when a film came, not how old its file is.
-    // Of those that came together the newer file is first.
-    add("Solaris (1972).mkv", 20);
-    add("Tremors (1990).mkv", 15);
+    // Of those that came together the newer file is first. So here one look finds and shows both.
+    let at_once = || Options {
+        settle: Duration::ZERO,
+        ..shelf.lengths()
+    };
+    let site = Site::open(&shelf, at_once(), no_pictures()).await;
+    add("Elsewhere/Solaris (1972).mkv", 20);
+    add("Elsewhere/Tremors (1990).mkv", 15);
+    shelf.rename("Elsewhere", "Media/New");
     site.library.rescan().await;
     let sorted = ["Tremors", "Solaris", "Contact", "Brazil"];
     shows(&site, &sorted).await;
     site.close().await;
-    let site = Site::open(&shelf, settling(), no_pictures()).await;
+    let site = Site::open(&shelf, at_once(), no_pictures()).await;
     shows(&site, &sorted).await;
 }
 
