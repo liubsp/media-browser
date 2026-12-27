@@ -319,6 +319,7 @@ button, input { font: inherit; color: inherit; }
   height: 100%;
   object-fit: cover;
 }
+[data-returning] img { display: none; } /* so the browser doesn't ask for them yet, see focus.js */
 
 .tile-name {
   position: absolute;

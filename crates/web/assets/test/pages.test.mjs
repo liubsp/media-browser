@@ -35,6 +35,14 @@ async function opens(page, start) {
   return page.opened.find((url) => url.startsWith(start));
 }
 
+/** A folder with pictures for the stand-in, for as long as the test `t` takes. */
+function drawn(t) {
+  const folder = mkdtempSync(join(tmpdir(), "pictures-"));
+  t.after(() => rmSync(folder, { recursive: true }));
+  for (let i = 0; i < 8; i++) for (const shape of ["wide", "poster"]) writeFileSync(join(folder, `${shape}-${i}.jpg`), PICTURE, "base64");
+  return folder;
+}
+
 describe("playing", { concurrency: 3 }, () => {
   test("OK on Play opens the player, and the video is the first one played", async () => {
     await plain.on(TV, "/film/3", async (page) => {
@@ -204,10 +212,42 @@ describe("keeping up with the library", { concurrency: 3 }, () => {
     assert.deepEqual(await page.look(), before);
   }, { order: { art: false } }));
 
+  test("whoever comes back gets the pictures around the selected tile first, then the others in sight", async (t) => {
+    // What was asked for, in this order, and how far each is from the selected tile, or null out of sight.
+    const asked = `(() => {
+      const middle = (box) => [box.left + box.width / 2, box.top + box.height / 2];
+      const [x, y] = middle(document.activeElement.querySelector(".tile-art").getBoundingClientRect());
+      const tiles = new Map([...document.images].map((image) => [image.currentSrc, image.parentElement]));
+      return performance.getEntriesByType("resource").filter(({ name }) => tiles.has(name)).map(({ name, startTime }) => {
+        const box = tiles.get(name).getBoundingClientRect();
+        const isSeen = box.bottom > 0 && box.right > 0 && box.top < innerHeight && box.left < innerWidth;
+        const [left, top] = middle(box);
+        return { startTime, far: isSeen ? Math.hypot(left - x, top - y) : null };
+      }).sort((a, b) => a.startTime - b.startTime // Chrome's clock goes in steps, so several may have the same time
+        || (a.far ?? Infinity) - (b.far ?? Infinity)).map(({ far }) => far);
+    })()`;
+    await plain.on(TV, "/films", async (page) => {
+      // What Chrome still has in memory is there at once, in no order.
+      await page.call("Network.enable");
+      await page.call("Network.setCacheDisabled", { cacheDisabled: true });
+      await page.keys(...Array(6).fill("ArrowDown"), "ArrowRight");
+      const link = await page.run(`document.activeElement.getAttribute("href")`);
+      await page.keys("Enter");
+      await at(page, link);
+      await page.key("Escape");
+      await at(page, "/films");
+      await page.until(`(${asked}).includes(null) && [...document.images].filter((image) => image.currentSrc)
+        .every((image) => image.complete)`); // those further down come too
+      const order = await page.run(asked);
+      const seen = order.slice(0, order.indexOf(null));
+      assert.ok(seen[0] < 1, `the selected one, not ${JSON.stringify(order)}`);
+      assert.ok(seen.length > 6 && order.slice(seen.length).every((far) => far === null), JSON.stringify(order));
+      assert.ok(seen.every((far, i) => !i || far > seen[i - 1] - 1), JSON.stringify(seen));
+    }, { pictures: drawn(t) });
+  });
+
   test("pictures that failed once come as soon as the server gives them", async (t) => {
-    const pictures = mkdtempSync(join(tmpdir(), "pictures-"));
-    t.after(() => rmSync(pictures, { recursive: true }));
-    for (let i = 0; i < 8; i++) for (const shape of ["wide", "poster"]) writeFileSync(join(pictures, `${shape}-${i}.jpg`), PICTURE, "base64");
+    const pictures = drawn(t);
     await plain.on(TV, "/", async (page) => {
       await page.call("Network.enable");
       await page.call("Network.setBlockedURLs", { urls: ["*/art/*"] });

@@ -600,6 +600,30 @@
     attributes: true, attributeFilter: ["hidden", "disabled", "href", "value"],
   });
 
+  /** A page one comes back to is drawn from its top before it is at its place again, and the browser would ask for the
+   *  pictures there first. So they wait until now: first come those in sight, the nearest to `start` before the others, and
+   *  then the browser goes on by itself. */
+  function letPicturesCome(start) {
+    if (!("returning" in root.dataset)) return;
+    const sight = { left: 0, top: 0, right: innerWidth, bottom: innerHeight };
+    const isSeen = (box) => box.bottom > 0 && box.right > 0 && box.top < sight.bottom && box.left < sight.right;
+    const boxOf = (element) => element.getBoundingClientRect();
+    const middle = ({ left, top, right, bottom }) => [(left + right) / 2, (top + bottom) / 2];
+    const [x, y] = middle(start ? boxOf(start.querySelector(".tile-art") || start) : sight);
+    const far = (box) => Math.hypot(middle(box)[0] - x, middle(box)[1] - y);
+    // Only what is in a part in sight is measured: the browser hasn't laid out the others.
+    [...document.querySelectorAll("[data-track], .part, .video-art")].filter((part) => isSeen(boxOf(part)))
+      .flatMap((part) => [...part.querySelectorAll("img")])
+      .map((picture) => ({ picture, box: boxOf(picture.parentElement) }))
+      .filter(({ box }) => isSeen(box))
+      .sort((a, b) => far(a.box) - far(b.box))
+      .forEach(({ picture }) => {
+        picture.loading = "eager"; // asks for it at once
+        picture.loading = "lazy"; // as the server sent it, or `merge` in library.js would take it for another
+      });
+    delete root.dataset.returning;
+  }
+
   // Opening the page
 
   history.scrollRestoration = "manual";
@@ -620,4 +644,5 @@
   } else if (!before && start && start.matches("[data-start=last]")) {
     reveal(start)(false);
   }
+  letPicturesCome(start);
 })();

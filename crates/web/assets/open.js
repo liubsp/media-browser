@@ -7,6 +7,7 @@
 //   data-no-answer  on a hidden .notice: what to say when the server didn't answer; data-no-player: when no player came up,
 //                   left out where the player's link is a file to download.
 //   data-gone       on <html>: the page of something that isn't there any more. Going back never stops there.
+//   data-returning  on <html>: the page isn't at its place yet, and its pictures wait. See `letPicturesCome` in focus.js.
 //   data-retry      on <main>: the server can't be reached. The page asks again until it can.
 
 (() => {
@@ -32,6 +33,7 @@
   const DELETED = "deleted"; // the queries of the questions that were answered with Delete in this tab
   const [visit] = performance.getEntriesByType("navigation");
   const isBack = visit && visit.type === "back_forward";
+  if (visit && visit.type !== "navigate") root.dataset.returning = "";
   const show = () => { root.style.opacity = ""; };
 
   const LEAVING = 30000; // ms that the next page may take to come
