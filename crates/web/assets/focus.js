@@ -58,7 +58,10 @@
   let lastAt = 0; // the number of its zone
   let lastStep = 0; // when the focus last moved
   let holding = false; // whether an arrow is being held
-  let glides = []; // where the scrolling that may still run will end; emptied when the page changes, as places move
+  // Where the scrolling that may still run will end, and where some that was ended has to stay. Both are emptied when the
+  // page changes, as places move.
+  let glides = [];
+  let rests = [];
   const places = new Map(); // for each zone's name, the place it had
   const tracks = new Map(); // for each row's name, its track and how far that is scrolled
 
@@ -221,18 +224,31 @@
   /** Ends the scrolling that still runs, so that quick steps are measured from where things come to rest. */
   function settle() {
     if (!glides.length) return;
-    const ended = glides;
-    const none = glides = [];
-    const end = () => ended.forEach(({ of, axis, to }) => of.scrollTo({ [axis]: to, behavior: "auto" }));
-    end();
     // Chrome may still add what the scrolling did meanwhile, and rest a little further on: a few pictures later it no
-    // longer does. Until then the place holds, unless anything else moves.
-    const start = performance.now();
-    requestAnimationFrame(function hold(now) {
-      if (glides !== none || none.length) return;
-      end();
-      if (now - start < 300) requestAnimationFrame(hold);
+    // longer does. Until then the place holds, unless something else moves it.
+    const until = performance.now() + 300;
+    const isHeld = rests.length > 0;
+    rests.push(...glides.map((glide) => ({ ...glide, until })));
+    glides = [];
+    const hold = () => rests.forEach(({ of, axis, to }) => of.scrollTo({ [axis]: to, behavior: "auto" }));
+    hold();
+    if (!isHeld) requestAnimationFrame(function next(now) {
+      hold();
+      rests = rests.filter((rest) => now < rest.until);
+      if (rests.length) requestAnimationFrame(next);
     });
+  }
+
+  function letGo() {
+    glides = [];
+    rests = [];
+  }
+
+  /** Something else is about to scroll this way. */
+  function letGoOf(of, axis) {
+    const isOther = (one) => one.of !== of || one.axis !== axis;
+    glides = glides.filter(isOther);
+    rests = rests.filter(isOther);
   }
 
   function go(item, smooth) {
@@ -275,13 +291,14 @@
     else if (start < before) to = at + start - before;
     else if (start + size > view - after) to = at + start + size + after - view;
     if (Math.abs(to - at) < 1) return;
+    letGoOf(of, axis);
     smooth = smooth && Math.abs(to - at) > 40; // Chrome may drop a short one, and nobody sees it glide
     if (smooth) { // begins with half of the item in view, never with the focus out of sight
       const half = Math.min(size, view) / 2;
       const near = Math.min(Math.max(at, at + start + half - view), at + start + size - half);
       if (Math.abs(near - at) >= 1) of.scrollTo({ [axis]: near, behavior: "auto" });
       glides.push({ of, axis, to });
-    } else glides = [];
+    }
     of.scrollTo({ [axis]: to, behavior: smooth ? "smooth" : "auto" });
   }
 
@@ -293,6 +310,7 @@
     const rest = sign > 0 ? box.bottom - bottom : top - box.top;
     if (box.height <= bottom - top || rest < 1) return false;
     const to = scrollY + sign * Math.min(rest, (bottom - top) * (holding ? 0.2 : 0.7));
+    letGoOf(window, "top");
     if (!calm.matches) glides.push({ of: window, axis: "top", to });
     scrollTo({ top: to, behavior: calm.matches ? "auto" : "smooth" });
     return true;
@@ -453,7 +471,7 @@
     }
     const arrow = ARROWS[event.key];
     const active = document.activeElement;
-    if (!arrow) glides = []; // it may scroll the page itself
+    if (!arrow) letGo(); // it may scroll the page itself
     if (!arrow || typing(active, arrow)) return;
     event.preventDefault();
     if (event.repeat && performance.now() - lastStep < HOLD_STEP) return;
@@ -479,10 +497,10 @@
     if (event.key === "Tab") using("keys");
   }, true);
   addEventListener("pointerdown", (event) => {
-    glides = [];
+    letGo();
     using(event.pointerType === "touch" ? "touch" : "mouse");
   }, true);
-  addEventListener("wheel", () => { glides = []; }, { passive: true });
+  addEventListener("wheel", letGo, { passive: true });
   addEventListener("pointermove", (event) => {
     if (event.pointerType === "mouse" && (event.movementX || event.movementY)) using("mouse");
   }, { passive: true });
@@ -526,7 +544,7 @@
   });
 
   addEventListener("resize", () => {
-    glides = [];
+    letGo();
     forget();
     fit();
   });
@@ -591,7 +609,7 @@
   new MutationObserver((records) => {
     const own = [spot, document.querySelector("[data-refresh]")].filter(Boolean);
     if (records.every(({ target }) => own.some((element) => element.contains(target)))) return;
-    glides = [];
+    letGo();
     forget();
     for (const [name, { track, by }] of tracks) if (!track.isConnected) scrollTrack(name, by);
     rescue();
