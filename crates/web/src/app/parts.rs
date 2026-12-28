@@ -118,7 +118,6 @@ pub async fn tile_heading(cx: &Cx, first: Heading) -> Result<impl View> {
     Ok(view! {
         <div class="spot" data-spot="" aria-hidden="true">
             <div class="spot-lines">
-                <p class="spot-over"></p>
                 <p class="spot-title" dir="auto">(first.title)</p>
                 <p class="spot-meta">(first.meta)</p>
                 <p class="spot-text">(first.text)</p>
@@ -127,13 +126,18 @@ pub async fn tile_heading(cx: &Cx, first: Heading) -> Result<impl View> {
     })
 }
 
-/// The heading of the page itself, which tells of a tile only while one has the focus, with `over` above that.
+/// The heading of the page itself, which tells of a tile only while one has the focus.
 #[component]
-pub async fn page_heading(cx: &Cx, own: Heading, #[default] over: String) -> Result<impl View> {
+pub async fn page_heading(
+    cx: &Cx,
+    own: Heading,
+    /// It never tells of a tile.
+    #[default]
+    is_still: bool,
+) -> Result<impl View> {
     Ok(view! {
-        <div class="spot spot--page" data-spot="" data-over=(over)>
+        <div class="spot spot--page" data-spot=(if is_still { "still" } else { "" })>
             <div class="spot-lines">
-                <p class="spot-over"></p>
                 <h1 class="spot-title" dir="auto">(own.title)</h1>
                 <p class="spot-meta">(own.meta)</p>
                 <p class="spot-text">(own.text)</p>

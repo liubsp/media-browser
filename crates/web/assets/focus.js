@@ -16,9 +16,9 @@
 //   data-next   on the link to the next episode. It takes this page's place in the history, so that after an evening of
 //               episodes one step back leads to where the first was opened, and there to the last one.
 //   data-spot   on the header that shows the details of the focused tile, see style.css. It holds elements with the
-//               classes spot-over, spot-title, spot-meta and spot-text; the server fills them for a page where no
-//               tile has the focus. `data-over` is the line above the title while a tile has the focus. A title
-//               that doesn't fit gets smaller type (the class is-long).
+//               classes spot-title, spot-meta and spot-text; the server fills them for a page where no tile has the
+//               focus. With data-spot="still" they stay like that whatever has the focus. A title that doesn't fit gets
+//               smaller type (the class is-long).
 //   data-text   on a tile: its description, for that header.
 //   data-screen="tv" on <html>: a television, for certain. Otherwise a screen without touch and mouse counts as one.
 //
@@ -319,17 +319,18 @@
   // The header with the focused tile's details
 
   const lines = {};
-  for (const name of ["over", "title", "meta", "text"]) {
+  for (const name of ["title", "meta", "text"]) {
     const element = spot && spot.querySelector(`.spot-${name}`);
     if (element) lines[name] = { element, own: element.textContent };
   }
+  const isStill = spot && spot.dataset.spot === "still";
   let shown = null;
   let isFirst = true; // what a page opens with has nothing to change from
   let showing = 0;
 
   function describe(item, wait) {
     clearTimeout(showing);
-    if (spot) showing = setTimeout(show, wait, item);
+    if (spot && !isStill) showing = setTimeout(show, wait, item);
   }
 
   function show(item) {
@@ -338,7 +339,6 @@
     shown = title ? item : null;
     const words = (kind) => [...item.querySelectorAll(kind)].map((element) => element.textContent.trim());
     const texts = title && {
-      over: spot.dataset.over || "",
       title: title.textContent.trim(),
       meta: [...words(".tile-away"), ...words(".tile-note"), ...words(".tile-time"), words(".badge").join(" ")]
         .filter(Boolean).join(" · "),

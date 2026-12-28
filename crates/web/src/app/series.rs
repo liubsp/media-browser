@@ -50,9 +50,9 @@ pub async fn series_page(cx: &Cx) -> Result<impl View> {
     let rows: Vec<_> = rows.collect();
     Ok(view! {
         page(
-            title: title.clone(),
+            title: title,
             up(address: "/series", name: "Series", delete: delete)
-            page_heading(own: heading, over: title)
+            page_heading(own: heading, is_still: true)
             <main>
                 about(text: series.text, more: more)
                 for (id, title, cards) in rows {
@@ -136,7 +136,6 @@ fn cards(season: Season, start: Option<&(String, &'static str)>) -> Vec<Card> {
             .unwrap_or_default(),
         badges: episode.file.badges,
         is_away: !episode.file.available,
-        text: episode.text.unwrap_or_default(),
         start: start.and_then(|(id, how)| (*id == episode.file.id).then_some(*how)),
         id: episode.file.id,
         art: episode.art,

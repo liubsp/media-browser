@@ -299,7 +299,7 @@ test("a description is there in full: below Play, and longer than the screen too
   }
 });
 
-test("a series opens at the last opened episode, a page's own heading returns above the rows", () => on(TV, "/series/s1", async (page) => {
+test("a series opens at the last opened episode", () => on(TV, "/series/s1", async (page) => {
   const { row, at, seen } = await page.look();
   assert.deepEqual([row, at], ["season-2", 4]);
   assert.ok(seen > 0.99);
@@ -307,8 +307,29 @@ test("a series opens at the last opened episode, a page's own heading returns ab
   assert.equal(await page.run("document.activeElement.id"), "about");
   await page.key("ArrowUp");
   assert.equal((await page.look()).row, "bar");
-  await page.until(`document.querySelector("h1").textContent === "Harbour Lights"`);
 }, { played: PLAYED_EPISODE }));
+
+test("the top of a series tells of the series, whichever episode is chosen", async () => {
+  for (const screen of [TV, COMPUTER]) {
+    await on(screen, "/series/s1", async (page) => {
+      const top = `document.querySelector(".spot").innerText`;
+      const text = await page.run(top);
+      assert.match(text, /^Harbour Lights\s+20\d\d · 3 seasons · .*★/);
+      const looks = [];
+      for (const key of ["ArrowRight", "ArrowDown", "ArrowRight", "ArrowUp"]) {
+        await page.key(key);
+        looks.push((await page.look()).link);
+        await new Promise((done) => setTimeout(done, 200)); // a tile's words come at once, and with a mouse after 80 ms
+        assert.equal(await page.run(top), text);
+      }
+      assert.ok(looks.every((link) => link.startsWith("/episode/")), looks.join());
+      const [x, y] = await page.run(`(() => { const box = document.activeElement.getBoundingClientRect(); return [box.left + 40, box.top + 40]; })()`);
+      await page.call("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
+      await new Promise((done) => setTimeout(done, 200));
+      assert.equal(await page.run(top), text);
+    }, { played: PLAYED_EPISODE });
+  }
+});
 
 test("a series that was never played opens at its first episode", async () => {
   await on(TV, "/series/s1", async (page) => {

@@ -17,10 +17,10 @@
  *             [<a class="up" data-icon="delete" href="…">Delete</a>]</header>
  *
  * Header  <div class="spot" data-spot aria-hidden="true"><div class="spot-lines">
- *           <p class="spot-over"></p> <p class="spot-title">…</p> <p class="spot-meta">…</p> <p class="spot-text">…</p>
+ *           <p class="spot-title">…</p> <p class="spot-meta">…</p> <p class="spot-text">…</p>
  *         Shows the focused tile on a TV or computer. The server fills it with the tile that has the focus first.
  *         With .spot--page (no aria-hidden, h1 for the title) it is the page's own heading, on every screen, and
- *         shows a tile only while one has the focus.
+ *         shows a tile only while one has the focus; with data-spot="still" it never does.
  *
  * Row     <section class="row tiles--wide" data-row id="played"><h2 class="row-title">Recently played</h2>
  *           <div class="track" data-track> tiles </div></section>
@@ -64,7 +64,7 @@
  *         One that can't be read yet is only in its folder. Its page has the file's name as title, a .notice with
  *         data-icon="later", .actions with Delete alone, no .video-meta and no .facts; data-start is on the way back.
  *
- * Series  .bar with Delete, .spot--page with the series' name and meta, and data-over with its name; <main> holds the
+ * Series  .bar with Delete, .spot--page with data-spot="still", the series' name and meta; <main> holds the
  *         description, an .about as on the page of a film, and a row of wide tiles per season, whose notes stay empty. The
  *         last opened episode has data-start="last"; where none was opened, the first one has data-start.
  *
@@ -236,7 +236,6 @@ button, input { font: inherit; color: inherit; }
 
 .spot { padding: 0.25rem var(--edge) 1rem; }
 .spot:not(.spot--page) { display: none; }
-.spot-over { display: none; }
 .spot-title { font: 700 2rem/1.1 var(--narrow); overflow-wrap: break-word; }
 .spot-meta { margin-top: 0.35rem; color: var(--word-dim); }
 .spot-text { margin-top: 0.6rem; }
@@ -652,8 +651,7 @@ main > .about { margin: 0 calc(var(--edge) - 0.75rem) 0.75rem; }
     background: linear-gradient(0deg, var(--night-0), var(--night) 0.7rem); /* tiles fade out below it */
     contain: size layout style;
   }
-  .spot-over { display: block; color: var(--word-dim); font-size: 0.85rem; line-height: 1.2; }
-  .spot-over:empty { display: none; }
+  .spot[data-spot=still] { height: 6.2rem; } /* it has no text */
   .spot-title { margin-top: -0.25rem; padding-top: 0.25rem; overflow: hidden; font-size: 2.1rem; line-height: 1.18; white-space: nowrap; text-overflow: ellipsis; }
   .spot-meta { margin-top: 0; }
   .head { padding-top: 1.2rem; }
